@@ -1,0 +1,1880 @@
+# NeoFlow 开发实施计划与 AI 开发任务拆解规范
+
+> **项目名称：** NeoFlow
+> **所属项目：** HelpenX
+> **项目定位：** Distributed Workflow Control Plane
+> **主要语言：** Go
+> **架构模式：** Control Plane + Distributed Execution Plane
+> **契约基线：** HelpenX Shared Contracts 0.1.0
+> **开发模式：** 从零开始，AI 辅助、分阶段实施
+> **文档版本：** 1.0.0
+
+# 1. 项目概述
+
+## 1.1 项目定位
+
+NeoFlow 是 HelpenX 的分布式工作流控制面，负责工作流生命周期管理、DAG 编排、全局任务调度、执行授权、执行状态管理、故障恢复和人工介入协调。
+
+NeoFlow 不直接执行 Agent，而是通过 Shared Contracts 与多个 NeoTask 执行实例通信，管理任务从创建到最终完成的完整生命周期。
+
+NeoFlow 是 HelpenX 中执行控制权的唯一权威。
+
+## 1.2 核心目标
+
+NeoFlow 必须具备：
+
+1. Workflow 创建与管理。
+2. Workflow 生命周期管理。
+3. DAG 解析与依赖推进。
+4. Node Execution 管理。
+5. 全局任务调度。
+6. 全局优先级管理。
+7. NeoTask 实例注册与发现。
+8. NeoTask 心跳监控。
+9. NeoTask 健康状态管理。
+10. Worker 能力与执行资源信息管理。
+11. Assignment 创建与管理。
+12. Assignment ACK 处理。
+13. Lease 管理。
+14. FencingToken 管理。
+15. 执行状态管理。
+16. Checkpoint 引用管理。
+17. 故障检测。
+18. 状态对账。
+19. Recovery 决策。
+20. 跨实例任务重新分配。
+21. Human Interaction 协调。
+22. Artifact 引用管理。
+23. 事件记录及状态审计。
+24. 多实例高可用运行。
+25. 分布式一致性及并发控制。
+
+## 1.3 架构原则
+
+### 控制面与执行面分离
+
+NeoFlow 是 Control Plane。
+
+NeoTask 是 Execution Plane。
+
+NeoFlow 管理执行决策，NeoTask 管理本地执行过程。
+
+### 控制权唯一
+
+同一时刻，只有有效授权对应的 Assignment 可以被认可为当前执行授权。
+
+NeoFlow 负责决定新的执行授权，NeoTask 负责执行授权校验。
+
+### 状态持久化优先
+
+不能仅依赖内存维护 Workflow、Execution、Assignment、Lease 等核心状态。
+
+数据库是控制面权威状态的持久化来源。
+
+### 事件驱动与状态对账并存
+
+事件用于及时推进状态。
+
+Reconciliation 用于发现并修正控制面与执行面之间的状态差异。
+
+不能仅依赖事件消息保证系统最终一致。
+
+### 故障检测与故障恢复分离
+
+实例心跳超时不等于任务失败。
+
+NeoFlow 必须先检测故障，再对账、判断执行安全性，最后决定是否恢复。
+
+### 不承诺天然 Exactly-once
+
+分布式任务可能发生重复消息、重复请求和执行重试。
+
+系统必须使用幂等键、唯一约束、Assignment、Lease、FencingToken 和状态机来控制重复执行及副作用。
+
+对于无法支持幂等或 fencing 的外部副作用，必须明确其恢复限制。
+
+# 2. 总体架构
+
+## 2.1 系统架构
+
+```
+flowchart TD
+    BP[Business Platform]:::blue
+    API[NeoFlow API]:::orange
+    WM[Workflow Manager]:::orange
+    DAG[DAG Engine]:::orange
+    EM[Execution Manager]:::orange
+    SCH[Scheduler]:::orange
+    PM[Priority Manager]:::orange
+    SR[Service Registry]:::green
+    HM[Health Monitor]:::green
+    AM[Assignment Manager]:::green
+    LM[Lease Manager]:::purple
+    RM[Recovery Manager]:::purple
+    RC[Reconciliation]:::purple
+    HI[Human Interaction]:::purple
+    DB[(Persistent Database)]:::blue
+    BUS[Transport / Message Adapter]:::blue
+    NT[NeoTask Instances]:::green
+
+    BP --> API
+    API --> WM
+    WM --> DAG
+    DAG --> EM
+    EM --> SCH
+    PM --> SCH
+    SR --> SCH
+    HM --> SR
+    SCH --> AM
+    AM --> LM
+    AM --> BUS
+    BUS <--> NT
+    RM --> RC
+    RC --> EM
+    RC --> AM
+    HI --> RM
+
+    WM --> DB
+    DAG --> DB
+    EM --> DB
+    SCH --> DB
+    AM --> DB
+    LM --> DB
+    RM --> DB
+```
+
+## 2.2 核心模块
+
+| 模块                      | 职责                         |
+| ------------------------- | ---------------------------- |
+| API Gateway               | 对外 API、认证、请求校验     |
+| Workflow Manager          | Workflow 生命周期            |
+| Workflow Definition       | Workflow 定义及版本          |
+| DAG Engine                | DAG 校验、依赖关系及节点推进 |
+| Execution Manager         | Execution 生命周期           |
+| Scheduler                 | 全局任务分配决策             |
+| Priority Manager          | 优先级管理                   |
+| Service Registry          | NeoTask 实例注册             |
+| Health Monitor            | 实例健康状态                 |
+| Capability Manager        | 执行能力与资源需求匹配       |
+| Assignment Manager        | Assignment 管理              |
+| Lease Manager             | Lease 生命周期及授权         |
+| Fencing Manager           | FencingToken 生成与管理      |
+| Checkpoint Manager        | Checkpoint 引用及版本管理    |
+| Recovery Manager          | 恢复决策                     |
+| Reconciliation Engine     | 状态对账                     |
+| Human Interaction Manager | 人工介入协调                 |
+| Artifact Manager          | ArtifactRef 管理             |
+| Event Manager             | 内部事件处理                 |
+| Persistence Layer         | 数据持久化                   |
+| Transport Layer           | 跨服务通信适配               |
+| Observability             | 日志、指标、追踪             |
+
+## 2.3 控制面核心数据流
+
+```
+sequenceDiagram
+    participant BP as Business Platform
+    participant NF as NeoFlow
+    participant DB as Database
+    participant NT as NeoTask
+    participant AG as Agent
+
+    BP->>NF: Create Workflow
+    NF->>DB: Persist Workflow
+    NF->>DB: Create Execution
+    NF->>DB: Initialize DAG State
+
+    NF->>NF: Evaluate Dependencies
+    NF->>NF: Schedule Node
+    NF->>DB: Create Assignment + Lease
+
+    NF->>NT: TaskAssignment
+    NT-->>NF: AssignmentAck
+
+    NT->>AG: Execute Agent
+    AG-->>NT: ExecutionProgress
+    NT-->>NF: ExecutionProgress
+
+    AG-->>NT: Execution Result
+    NT-->>NF: Execution Result
+
+    NF->>DB: Persist Result
+    NF->>NF: Update Node State
+    NF->>NF: Advance DAG
+
+    NF-->>BP: Workflow Status
+```
+
+# 3. 技术选型
+
+## 3.1 核心语言
+
+Go。
+
+建议使用当前稳定 Go 版本，并在仓库中固定版本要求。
+
+## 3.2 基础技术选型
+
+| 领域      | 建议                             | 说明                   |
+| --------- | -------------------------------- | ---------------------- |
+| 语言      | Go                               | 控制面核心语言         |
+| HTTP API  | 标准 net/http 或成熟 Go Web 框架 | 以团队现有技术栈为准   |
+| 数据库    | PostgreSQL                       | 核心状态持久化         |
+| SQL       | sqlc 或显式 Repository           | 避免过度 ORM 抽象      |
+| Migration | golang-migrate 或 Atlas          | 数据库版本管理         |
+| 缓存      | Redis（可选）                    | 缓存及非权威性临时数据 |
+| 消息传输  | Adapter 模式                     | 不在领域层绑定中间件   |
+| RPC       | HTTP/gRPC Adapter                | 根据部署需求选择       |
+| 日志      | slog 或结构化日志库              | 统一结构化日志         |
+| Metrics   | Prometheus                       | 运行指标               |
+| Tracing   | OpenTelemetry                    | 分布式追踪             |
+| 测试      | testing + testify 等             | 单元与集成测试         |
+| 配置      | 环境变量 + 配置文件              | 配置校验               |
+| 部署      | Docker                           | 初期部署               |
+| 高可用    | PostgreSQL + 多实例              | 分阶段建设             |
+
+## 3.3 数据存储原则
+
+PostgreSQL 是 NeoFlow 核心状态的权威存储。
+
+必须持久化：
+
+- Workflow。
+- Workflow Definition。
+- Workflow Execution。
+- Node Execution。
+- Assignment。
+- Lease。
+- FencingToken 相关状态。
+- Checkpoint Reference。
+- Recovery Record。
+- Human Interaction。
+- Event / Audit Record。
+- Scheduler 必要状态。
+
+Redis 可以用于：
+
+- 缓存。
+- 非权威性调度索引。
+- 分布式限流。
+- 短期临时数据。
+- 可重建的性能优化数据。
+
+不得将 Redis 中的缓存数据作为唯一的执行授权依据。
+
+不得将内存队列作为唯一的任务状态来源。
+
+## 3.4 消息传输原则
+
+Shared Contracts 定义消息内容和语义。
+
+NeoFlow 的 Transport Adapter 负责具体传输。
+
+初期可以选择 HTTP 或 gRPC 完成最小闭环。
+
+后续可扩展消息中间件。
+
+领域层不得直接依赖具体消息中间件 SDK。
+
+# 4. 领域模型与状态管理
+
+## 4.1 核心领域对象
+
+| 对象              | 说明                      |
+| ----------------- | ------------------------- |
+| Workflow          | 工作流定义及实例          |
+| WorkflowVersion   | 工作流定义版本            |
+| WorkflowExecution | 一次工作流运行            |
+| WorkflowNode      | 工作流中的节点定义        |
+| NodeExecution     | 某个节点的一次执行        |
+| Assignment        | 一次执行授权及分配        |
+| Lease             | Assignment 的有效执行租约 |
+| FencingToken      | 执行授权代际标识          |
+| NeoTaskInstance   | 执行服务实例              |
+| WorkerCapability  | Worker 执行能力描述       |
+| CheckpointRef     | Checkpoint 引用           |
+| RecoveryRecord    | 恢复过程记录              |
+| HumanInteraction  | 人工介入记录              |
+| ArtifactRef       | 执行产物引用              |
+| DomainEvent       | 领域状态变化事件          |
+
+## 4.2 标识符原则
+
+必须区分：
+
+- workflow_id：工作流定义标识。
+- workflow_execution_id：工作流运行实例标识。
+- node_id：工作流节点定义标识。
+- node_execution_id：节点运行实例标识。
+- execution_id：执行实例标识，若与 node_execution_id 使用不同概念，必须明确映射。
+- assignment_id：执行分配标识。
+- lease_id：执行租约标识。
+- recovery_id：恢复过程标识。
+- instance_id：NeoTask 实例标识。
+- worker_id：Worker 标识。
+- interaction_id：人工介入标识。
+
+不得混用 Workflow ID、Execution ID 和 Assignment ID。
+
+所有跨服务标识必须与 Shared Contracts 保持一致。
+
+## 4.3 Workflow 状态
+
+建议内部状态：
+
+- DRAFT。
+- VALIDATING。
+- READY。
+- RUNNING。
+- PAUSING。
+- PAUSED。
+- CANCELLING。
+- CANCELLED。
+- SUCCEEDED。
+- FAILED。
+- TIMED_OUT。
+
+具体跨服务状态必须遵循 Shared Contracts 定义。
+
+## 4.4 Node Execution 状态
+
+建议内部状态：
+
+- BLOCKED。
+- PENDING。
+- READY。
+- SCHEDULING。
+- ASSIGNED。
+- ACCEPTED。
+- RUNNING。
+- PAUSING。
+- PAUSED。
+- WAITING_HUMAN。
+- RECOVERING。
+- RETRY_WAIT。
+- CANCELLING。
+- CANCELLED。
+- SUCCEEDED。
+- FAILED。
+- SKIPPED。
+
+必须明确每个状态的合法转换。
+
+不得直接通过任意数据库字段更新跳过状态机。
+
+## 4.5 Assignment 状态
+
+建议：
+
+- CREATED。
+- DISPATCHING。
+- ACKNOWLEDGED。
+- ACCEPTED。
+- REJECTED。
+- RUNNING。
+- COMPLETED。
+- FAILED。
+- CANCELLED。
+- EXPIRED。
+- SUPERSEDED。
+
+Assignment 是一次执行授权，不等同于 Workflow Node。
+
+同一个 Node Execution 在不同恢复周期中可以存在多个 Assignment，但同一时刻只能有一个被控制面认可的有效执行授权。
+
+## 4.6 Lease 状态
+
+建议：
+
+- ACTIVE。
+- RENEWING。
+- EXPIRED。
+- REVOKED。
+
+Lease 与 Assignment 绑定。
+
+Lease 的续租、失效及撤销必须具备明确的并发控制。
+
+## 4.7 状态转换原则
+
+每个领域状态转换必须：
+
+1. 验证当前状态。
+2. 验证目标状态是否合法。
+3. 验证操作权限。
+4. 验证关联对象。
+5. 持久化状态。
+6. 记录必要事件。
+7. 产生后续动作。
+
+涉及数据库状态变更和事件发布时，应使用事务性 Outbox 或等价可靠机制。
+
+不得出现数据库已提交但必要事件永久丢失的情况。
+
+# 5. Workflow 与 DAG Engine
+
+## 5.1 Workflow Definition
+
+Workflow Definition 描述：
+
+- Workflow ID。
+- Workflow Version。
+- Workflow Metadata。
+- Node Definitions。
+- Dependency Definitions。
+- Execution Configuration。
+- Timeout Configuration。
+- Retry Configuration。
+- Priority。
+- Input / Output Definitions。
+
+具体跨服务结构必须遵循 Shared Contracts。
+
+## 5.2 DAG 校验
+
+Workflow 启动前必须进行：
+
+- 节点唯一性检查。
+- 依赖节点存在性检查。
+- DAG 环路检查。
+- 节点配置检查。
+- 输入输出关系检查。
+- 不支持依赖关系检查。
+- 必要能力声明检查。
+
+发现环路时必须拒绝启动。
+
+## 5.3 DAG 推进
+
+节点满足所有前置依赖后才能进入 READY。
+
+DAG Engine 负责判断节点是否具备执行条件。
+
+Scheduler 负责决定分配给哪个 NeoTask。
+
+两者必须保持职责分离。
+
+## 5.4 节点依赖
+
+初期建议支持：
+
+- ALL_SUCCESS。
+- ALL_COMPLETED。
+
+后续可以扩展：
+
+- ANY_SUCCESS。
+- 条件分支。
+- 显式跳过。
+- 动态子图。
+
+不要在 MVP 阶段实现过度复杂的 DAG 语义。
+
+## 5.5 并行执行
+
+多个互不依赖的节点可以并行执行。
+
+必须考虑：
+
+- Workflow 并发上限。
+- 租户并发限制。
+- 全局并发限制。
+- Node 并发限制。
+- Worker Capacity。
+- NeoTask 实例健康状态。
+
+# 6. Scheduler
+
+## 6.1 调度职责
+
+Scheduler 负责从 READY Node Execution 中选择任务，并确定目标 NeoTask 实例。
+
+调度决策必须考虑：
+
+- Workflow Priority。
+- Node Priority。
+- 租户限制。
+- 全局并发限制。
+- NeoTask 健康状态。
+- NeoTask 可用容量。
+- Agent Capability。
+- Worker Capability。
+- 资源需求。
+- 区域或部署约束。
+- 任务类型。
+- 任务亲和性及排斥性。
+
+## 6.2 优先级规则
+
+Workflow 优先级是节点默认优先级来源。
+
+Node 可以继承 Workflow Priority，也可以根据 Workflow Definition 的明确规则调整。
+
+建议优先级模型：
+
+1. 人工提交后等待恢复的任务。
+2. 人工介入完成后需要恢复的任务。
+3. 普通高优先级任务。
+4. 普通任务。
+5. 低优先级任务。
+
+以上顺序是系统策略，不应把人工介入前的等待任务误当成正在执行的高优先级任务。
+
+人工待办和恢复任务的优先级应区分：
+
+- 等待人工：不占用 Worker，不参与普通执行队列。
+- 人工提交后恢复：进入最高优先级恢复队列。
+
+优先级必须支持公平性机制，避免低优先级任务永久饥饿。
+
+## 6.3 调度决策
+
+Scheduler 必须：
+
+1. 获取 READY Node Execution。
+2. 获取有效优先级。
+3. 获取可用 NeoTask 实例。
+4. 过滤不健康实例。
+5. 匹配能力。
+6. 匹配资源。
+7. 检查并发限制。
+8. 选择目标实例。
+9. 创建 Assignment。
+10. 创建 Lease。
+11. 分配递增 FencingToken。
+12. 持久化调度结果。
+13. 投递 Assignment。
+
+Assignment、Lease、FencingToken 的创建和持久化必须具备事务一致性。
+
+## 6.4 调度公平性
+
+至少考虑：
+
+- Priority。
+- Tenant Fairness。
+- Queue Fairness。
+- Starvation Prevention。
+- Capacity Limits。
+
+初期可以采用优先级队列与公平性权重的组合，不必实现复杂的资源优化算法。
+
+## 6.5 调度与执行分离
+
+Scheduler 只负责决策。
+
+Assignment Manager 负责分配状态和通信。
+
+Execution Manager 负责执行生命周期。
+
+不得把所有逻辑塞进一个 Scheduler 方法。
+
+# 7. NeoTask Registry 与 Health Monitor
+
+## 7.1 Service Registry
+
+管理每一个 NeoTask 实例。
+
+至少维护：
+
+- service_id。
+- instance_id。
+- instance_name。
+- version。
+- capabilities。
+- resource_report。
+- heartbeat_at。
+- health_status。
+- runtime_status。
+- available_capacity。
+
+字段必须与 Shared Contracts 对齐。
+
+## 7.2 实例监控
+
+必须监控具体 instance_id，而不只是 service_id。
+
+同一个 service_id 可以对应多个实例。
+
+## 7.3 心跳超时
+
+心跳超时只是故障检测信号，不等于执行失败。
+
+需要区分：
+
+- 正常。
+- 延迟。
+- 不健康。
+- 疑似失联。
+- 确认失联。
+- 恢复通信。
+
+具体超时阈值可配置，并考虑网络抖动及心跳间隔。
+
+## 7.4 实例恢复
+
+实例恢复通信后，必须进行状态对账。
+
+不能直接把该实例此前的任务恢复成 RUNNING。
+
+必须检查：
+
+- 当前 Assignment。
+- Lease 状态。
+- FencingToken。
+- Execution 状态。
+- Checkpoint。
+- NeoFlow 当前认可的执行权。
+
+# 8. Assignment、Lease 与 FencingToken
+
+## 8.1 Assignment
+
+每次执行分配都创建唯一 Assignment。
+
+Assignment 需要关联：
+
+- Workflow Execution。
+- Node Execution。
+- Execution。
+- NeoTask Instance。
+- Agent。
+- Lease。
+- FencingToken。
+
+字段以 Shared Contracts 为准。
+
+## 8.2 Assignment ACK
+
+必须处理：
+
+- 已接收。
+- 已接纳。
+- 已拒绝。
+- ACK 超时。
+- 重复 ACK。
+- ACK 丢失。
+- 目标实例失联。
+
+ACK 不能直接等同于执行完成。
+
+## 8.3 Lease
+
+NeoFlow 是 Lease 的权威管理者。
+
+必须支持：
+
+- 创建。
+- 续租。
+- 到期。
+- 撤销。
+- 失效。
+- 与 Assignment 关联。
+
+Lease 更新必须具备并发保护。
+
+## 8.4 FencingToken
+
+FencingToken 必须单调递增，且其作用域必须明确。
+
+建议以 Node Execution 或其他明确的执行授权资源作为递增作用域。
+
+必须保证：
+
+- 不会因进程重启而回退。
+- 并发恢复不会产生相同的有效代际。
+- 新授权能够使旧授权失效。
+- 旧执行即使继续运行，也不能提交有效结果。
+
+对于要求强一致的场景，FencingToken 的生成必须依赖持久化的原子操作，而不是本地计数器。
+
+## 8.5 结果提交
+
+NeoFlow 接收结果时必须检查：
+
+- Assignment 是否有效。
+- Lease 是否有效。
+- FencingToken 是否为当前有效代际。
+- Execution 是否允许接收结果。
+- 是否已经完成。
+- 是否存在重复提交。
+
+不满足条件的结果不得覆盖当前有效状态。
+
+# 9. Recovery Manager
+
+## 9.1 恢复原则
+
+Recovery Manager 是 NeoFlow 的核心能力。
+
+它负责根据执行面状态和持久化状态，决定是否恢复、何时恢复以及恢复到哪里。
+
+## 9.2 故障场景
+
+至少支持：
+
+- NeoTask 心跳超时。
+- NeoTask 进程退出。
+- Worker 崩溃。
+- Agent 执行异常。
+- Assignment ACK 超时。
+- Lease 过期。
+- Execution 超时。
+- Checkpoint 不可用。
+- 网络分区。
+- NeoTask 恢复通信。
+- NeoFlow 自身重启。
+
+## 9.3 恢复流程
+
+```
+flowchart TD
+    A[检测到异常]:::orange
+    B[标记实例异常]:::orange
+    C[停止向该实例分配新任务]:::orange
+    D[查询相关 Assignment]:::blue
+    E[执行状态对账]:::blue
+    F{是否存在有效执行权?}:::orange
+    G[继续观察或等待状态]:::blue
+    H[判断 ReplaySafety]:::purple
+    I{是否可以安全恢复?}:::orange
+    J[创建 Recovery Record]:::purple
+    K[撤销旧授权]:::purple
+    L[递增 FencingToken]:::purple
+    M[创建新 Assignment]:::green
+    N[调度到健康实例]:::green
+    O[监控恢复结果]:::green
+
+    A --> B --> C --> D --> E --> F
+    F -->|是| G
+    F -->|否| H
+    H --> I
+    I -->|否| G
+    I -->|是| J --> K --> L --> M --> N --> O
+```
+
+## 9.4 恢复决策
+
+恢复前必须检查：
+
+- 当前 Node Execution 状态。
+- 旧 Assignment。
+- 旧 Lease。
+- 旧 FencingToken。
+- Checkpoint 是否存在。
+- Checkpoint 是否有效。
+- Agent ReplaySafety。
+- 是否有外部副作用。
+- 是否支持幂等恢复。
+- 是否已经产生最终结果。
+
+## 9.5 ReplaySafety
+
+必须区分：
+
+- SAFE。
+- CONDITIONAL。
+- UNSAFE。
+
+具体枚举及字段遵循 Shared Contracts。
+
+处理规则：
+
+- SAFE：满足其他恢复条件后可以自动恢复。
+- CONDITIONAL：必须满足附加条件。
+- UNSAFE：不得直接自动重放。
+
+## 9.6 Recovery Record
+
+每次恢复必须创建唯一 recovery_id。
+
+必须记录：
+
+- 原 Assignment。
+- 新 Assignment。
+- 原 NeoTask Instance。
+- 目标 NeoTask Instance。
+- Checkpoint Reference。
+- 原 FencingToken。
+- 新 FencingToken。
+- Recovery Reason。
+- Recovery Status。
+- Recovery Time。
+
+## 9.7 防止旧实例复活
+
+旧 NeoTask 实例恢复通信后：
+
+- 不能自动恢复旧 Assignment 的有效性。
+- 不能覆盖新 Assignment 的状态。
+- 不能提交旧 FencingToken 的有效结果。
+- 必须重新进行状态对账。
+- 必须识别已经被替代的 Assignment。
+
+# 10. Reconciliation
+
+## 10.1 设计目标
+
+Reconciliation 用于修复控制面与执行面之间的状态差异。
+
+它不是普通的定时任务扫描器，而是分布式执行可靠性的关键机制。
+
+## 10.2 对账范围
+
+至少包括：
+
+- Workflow。
+- Node Execution。
+- Assignment。
+- Lease。
+- NeoTask Instance。
+- Execution。
+- Checkpoint。
+- Human Interaction。
+
+## 10.3 对账场景
+
+例如：
+
+- NeoFlow 认为任务 RUNNING，但 NeoTask 已经失联。
+- NeoTask 认为任务 RUNNING，但 NeoFlow 已经撤销 Lease。
+- NeoFlow 已经创建 Assignment，但 NeoTask 没有收到。
+- NeoTask 已经执行完成，但结果消息丢失。
+- 旧 Assignment 仍在执行，但新 Assignment 已经创建。
+- NeoTask 重启后存在本地执行记录，控制面没有对应授权。
+
+## 10.4 对账原则
+
+- 以 NeoFlow 持久化状态为控制面权威。
+- 以 NeoTask 报告为执行面观测信息。
+- 以 Lease 和 FencingToken 判断执行授权。
+- 以 Checkpoint 和 ReplaySafety 判断恢复条件。
+- 不直接将两个状态覆盖为相同值。
+- 每种状态冲突必须有明确处理策略。
+- 不确定状态不得盲目自动恢复。
+
+## 10.5 对账周期
+
+必须支持：
+
+- 定时全量或分片对账。
+- 事件触发对账。
+- 实例恢复后对账。
+- NeoFlow 启动后对账。
+- Assignment 超时后对账。
+
+对账任务必须支持幂等、限流及并发控制。
+
+# 11. Human Interaction Manager
+
+## 11.1 职责
+
+NeoFlow 负责人工介入的全局协调。
+
+人工介入可能发生在：
+
+1. Workflow Node 边界。
+2. Agent 内部执行过程中。
+
+## 11.2 Agent 内部人工介入
+
+Agent 发起 Human Interaction Request 后：
+
+1. NeoTask 通知 NeoFlow。
+2. NeoFlow 记录 Human Interaction。
+3. NeoTask 将 Agent 推进到安全点。
+4. NeoTask 保存 Checkpoint。
+5. NeoTask 释放 Worker。
+6. NeoFlow 将 Execution 标记为等待人工。
+7. 等待人工结果。
+
+等待期间不得占用 Worker。
+
+## 11.3 人工提交结果
+
+人工提交后：
+
+1. 验证 Interaction ID。
+2. 验证 Interaction 状态。
+3. 保存人工提交结果。
+4. 更新 Interaction 状态。
+5. 生成恢复请求。
+6. 将恢复任务放入最高优先级队列。
+7. 创建新的 Assignment。
+8. 创建新的 Lease。
+9. 生成新的 FencingToken。
+10. 重新调度。
+11. 恢复 Agent 执行。
+
+## 11.4 优先级
+
+人工提交后的恢复任务优先级最高。
+
+但等待人工的任务不应长期占用普通调度队列和 Worker。
+
+## 11.5 超时
+
+必须支持：
+
+- Interaction Deadline。
+- Timeout Detection。
+- Timeout Policy。
+- Timeout Notification。
+- Timeout Cancellation。
+- Manual Escalation。
+
+超时后的具体业务决策由 Workflow 策略控制。
+
+# 12. Event Manager 与持久化
+
+## 12.1 事件驱动
+
+内部事件用于推进：
+
+- Workflow 状态。
+- DAG 状态。
+- Execution 状态。
+- Assignment 状态。
+- Recovery。
+- Human Interaction。
+
+## 12.2 Outbox
+
+数据库状态变更和消息投递必须避免双写不一致。
+
+建议使用 Transactional Outbox：
+
+1. 开启数据库事务。
+2. 更新业务状态。
+3. 写入 Outbox。
+4. 提交事务。
+5. 后台投递 Outbox。
+6. 成功后标记已投递。
+
+## 12.3 Inbox 与幂等
+
+对外部消息应考虑 Inbox 或等价去重机制。
+
+消息重复不能导致重复状态转换或重复创建有效执行授权。
+
+## 12.4 Event Sourcing 边界
+
+初期不建议将整个 NeoFlow 设计成完全 Event Sourcing。
+
+采用：
+
+- 关系型数据库保存当前状态。
+- Domain Event 记录重要变化。
+- Outbox 保障事件可靠发布。
+- 审计记录支持追踪。
+
+在明确需求之前，不引入复杂 Event Sourcing 基础设施。
+
+# 13. 数据库设计
+
+初期建议 PostgreSQL。
+
+建议核心表：
+
+| 表                  | 用途                  |
+| ------------------- | --------------------- |
+| workflows           | Workflow 定义及元数据 |
+| workflow_versions   | Workflow 版本         |
+| workflow_executions | Workflow 运行实例     |
+| workflow_nodes      | 节点定义              |
+| node_dependencies   | 节点依赖              |
+| node_executions     | 节点运行实例          |
+| assignments         | Assignment            |
+| leases              | Lease                 |
+| fencing_counters    | FencingToken 递增状态 |
+| neotask_instances   | NeoTask 实例          |
+| worker_capabilities | 执行能力              |
+| resource_reports    | 资源报告              |
+| checkpoints         | Checkpoint 引用       |
+| recovery_records    | 恢复记录              |
+| human_interactions  | 人工介入              |
+| artifacts           | Artifact 元数据或引用 |
+| domain_events       | 领域事件              |
+| outbox_messages     | Outbox                |
+| inbox_messages      | Inbox 去重            |
+| audit_logs          | 审计记录              |
+
+实际数据库结构应根据领域模型设计，不能为了对应上述清单而机械创建表。
+
+## 13.1 数据一致性要求
+
+必须考虑：
+
+- 唯一约束。
+- 外键约束。
+- 乐观锁或版本号。
+- 行级锁。
+- 事务边界。
+- 幂等键。
+- 递增计数器。
+- 状态转换条件。
+
+涉及 Assignment 与 FencingToken 的关键操作必须通过事务或原子操作保证一致性。
+
+# 14. API 与通信
+
+## 14.1 外部 API
+
+建议分为：
+
+### Workflow API
+
+- 创建 Workflow。
+- 查询 Workflow。
+- 启动 Workflow。
+- 暂停 Workflow。
+- 恢复 Workflow。
+- 取消 Workflow。
+- 查询 Workflow Execution。
+
+### Execution API
+
+- 查询 Execution。
+- 查询 Node Execution。
+- 查询执行进度。
+- 查询执行结果。
+
+### Human Interaction API
+
+- 查询待处理人工任务。
+- 提交人工结果。
+- 取消人工任务。
+
+### Operations API
+
+- 查询 NeoTask 实例。
+- 查询健康状态。
+- 查询调度状态。
+- 查询恢复记录。
+- 查询系统运行状态。
+
+所有 API 必须进行身份验证、授权和租户隔离。
+
+## 14.2 NeoTask 内部通信
+
+建议按功能分组：
+
+- Service Registration。
+- Heartbeat。
+- Resource Report。
+- Task Assignment。
+- Assignment ACK。
+- Execution Progress。
+- Execution Result。
+- Lease Renewal。
+- Checkpoint Report。
+- Human Interaction。
+- Cancellation。
+
+具体消息类型必须来自 Shared Contracts。
+
+## 14.3 传输抽象
+
+不得将 HTTP、gRPC 或消息中间件写死在领域服务中。
+
+建议：
+
+- Transport Interface。
+- Inbound Handler。
+- Outbound Client。
+- Message Encoder/Decoder。
+- Contract Validator。
+
+# 15. Go 项目结构
+
+建议采用清晰的分层结构。
+
+```
+neoflow/
+├── AGENTS.md
+├── README.md
+├── go.mod
+├── go.sum
+├── Makefile
+├── Dockerfile
+├── .env.example
+├── .gitignore
+│
+├── cmd/
+│   └── neoflow/
+│       └── main.go
+│
+├── configs/
+│   └── config.example.yaml
+│
+├── docs/
+│   ├── development-plan.md
+│   ├── architecture.md
+│   ├── domain-model.md
+│   ├── state-machine.md
+│   ├── scheduler.md
+│   ├── recovery.md
+│   ├── database.md
+│   ├── api.md
+│   ├── deployment.md
+│   └── operations.md
+│
+├── migrations/
+│
+├── internal/
+│   ├── bootstrap/
+│   ├── config/
+│   ├── api/
+│   │   ├── handler/
+│   │   ├── middleware/
+│   │   └── router/
+│   │
+│   ├── domain/
+│   │   ├── workflow/
+│   │   ├── dag/
+│   │   ├── execution/
+│   │   ├── assignment/
+│   │   ├── lease/
+│   │   ├── scheduler/
+│   │   ├── service/
+│   │   ├── recovery/
+│   │   ├── human/
+│   │   └── artifact/
+│   │
+│   ├── application/
+│   │   ├── workflow/
+│   │   ├── execution/
+│   │   ├── scheduling/
+│   │   ├── assignment/
+│   │   ├── recovery/
+│   │   └── human/
+│   │
+│   ├── infrastructure/
+│   │   ├── persistence/
+│   │   ├── transport/
+│   │   ├── messaging/
+│   │   ├── registry/
+│   │   ├── clock/
+│   │   └── storage/
+│   │
+│   ├── contracts/
+│   │   ├── loader/
+│   │   ├── validator/
+│   │   └── mapper/
+│   │
+│   ├── scheduler/
+│   │   ├── queue/
+│   │   ├── policy/
+│   │   └── dispatcher/
+│   │
+│   ├── reconciliation/
+│   ├── observability/
+│   └── shared/
+│
+├── pkg/
+│   └── [仅放确实需要公开复用的包]
+│
+├── tests/
+│   ├── integration/
+│   ├── contract/
+│   ├── fault/
+│   ├── concurrency/
+│   └── e2e/
+│
+└── .github/
+    └── workflows/
+```
+
+## 15.1 目录约束
+
+- `domain` 不依赖具体数据库和通信 SDK。
+- `application` 编排领域用例。
+- `infrastructure` 实现数据库、通信及外部依赖。
+- `api` 只处理接口适配。
+- `scheduler` 实现调度策略与队列机制。
+- `reconciliation` 实现状态对账。
+- `contracts` 负责跨语言协议校验及映射。
+- `cmd` 负责程序入口。
+- `pkg` 仅放确实需要对外复用的包。
+
+不得为了追求目录完整而提前创建大量空包。
+
+# 16. 开发阶段
+
+## Phase 0：项目初始化
+
+目标：建立可运行、可测试、可扩展的 Go 项目基础。
+
+任务：
+
+- NF-000：技术栈与架构初始化审查。
+- NF-001：Go 项目初始化。
+- NF-002：配置管理。
+- NF-003：日志与错误处理。
+- NF-004：应用生命周期。
+- NF-005：HTTP API 基础。
+- NF-006：数据库连接。
+- NF-007：数据库迁移。
+- NF-008：健康检查。
+- NF-009：CI 与测试框架。
+- NF-010：Shared Contracts 接入。
+
+验收：
+
+- 服务可以启动和关闭。
+- 配置可以加载和验证。
+- 数据库连接正常。
+- Migration 可执行。
+- API 可以正常工作。
+- 日志和错误处理统一。
+- CI 可以执行。
+- Shared Contracts Schema 可以加载和验证。
+
+## Phase 1：领域模型与持久化
+
+目标：建立核心领域对象及状态管理基础。
+
+任务：
+
+- NF-011：Workflow Domain Model。
+- NF-012：Workflow Version。
+- NF-013：Workflow Execution Model。
+- NF-014：Workflow Node Model。
+- NF-015：Node Execution Model。
+- NF-016：Assignment Model。
+- NF-017：Lease Model。
+- NF-018：Recovery Record Model。
+- NF-019：Human Interaction Model。
+- NF-020：Repository Interfaces。
+- NF-021：PostgreSQL Repository。
+- NF-022：状态机基础设施。
+- NF-023：事务及并发控制。
+
+验收：
+
+- 核心对象模型明确。
+- 状态转换合法。
+- Repository 正常。
+- 数据持久化正常。
+- 事务和并发测试通过。
+
+## Phase 2：Workflow Manager
+
+目标：实现 Workflow 定义及生命周期。
+
+任务：
+
+- NF-024：Workflow Create。
+- NF-025：Workflow Query。
+- NF-026：Workflow Version Management。
+- NF-027：Workflow Validation。
+- NF-028：Workflow Start。
+- NF-029：Workflow Pause。
+- NF-030：Workflow Resume。
+- NF-031：Workflow Cancel。
+- NF-032：Workflow Status。
+- NF-033：Workflow Execution History。
+
+验收：
+
+- Workflow 生命周期完整。
+- Workflow 版本可管理。
+- Workflow 定义可校验。
+- Workflow 状态可查询。
+- 重复操作具备幂等性。
+
+## Phase 3：DAG Engine
+
+目标：实现 Workflow DAG 解析及节点依赖推进。
+
+任务：
+
+- NF-034：DAG Model。
+- NF-035：DAG Validation。
+- NF-036：Cycle Detection。
+- NF-037：Dependency Resolver。
+- NF-038：Node Readiness。
+- NF-039：Node State Transition。
+- NF-040：Parallel Node Execution。
+- NF-041：Node Completion Propagation。
+- NF-042：Workflow Completion Evaluation。
+- NF-043：DAG Recovery After Restart。
+
+验收：
+
+- DAG 环路检测正常。
+- 节点依赖正确。
+- 并行节点推进正确。
+- 节点完成后下游推进正确。
+- 重启后 DAG 状态可以恢复。
+
+## Phase 4：NeoTask Registry
+
+目标：实现执行实例注册和监控。
+
+任务：
+
+- NF-044：Service Registration。
+- NF-045：Instance Identity。
+- NF-046：Heartbeat Receiver。
+- NF-047：Health State。
+- NF-048：Resource Report。
+- NF-049：Capability Registry。
+- NF-050：Instance Timeout Detection。
+- NF-051：Instance Recovery Detection。
+
+验收：
+
+- 能管理多个 NeoTask 实例。
+- 能区分逻辑服务与具体实例。
+- 能检测心跳超时。
+- 能获取资源及能力信息。
+- 实例恢复通信后能够触发对账。
+
+## Phase 5：Scheduler
+
+目标：实现全局任务调度。
+
+任务：
+
+- NF-052：Ready Node Queue。
+- NF-053：Priority Model。
+- NF-054：Priority Queue。
+- NF-055：Tenant Fairness。
+- NF-056：Capacity Matching。
+- NF-057：Capability Matching。
+- NF-058：Resource Matching。
+- NF-059：Target Instance Selection。
+- NF-060：Scheduling Policy。
+- NF-061：Scheduling Concurrency Control。
+
+验收：
+
+- 只调度 READY 节点。
+- 不调度不健康实例。
+- 能匹配能力与资源。
+- 支持优先级。
+- 支持并发限制。
+- 不发生无授权重复调度。
+
+## Phase 6：Assignment Manager
+
+目标：实现任务分配及执行授权。
+
+任务：
+
+- NF-062：Assignment Creation。
+- NF-063：Assignment Persistence。
+- NF-064：Assignment Dispatch。
+- NF-065：Assignment ACK。
+- NF-066：Assignment Reject。
+- NF-067：Assignment Timeout。
+- NF-068：Assignment Retry。
+- NF-069：Duplicate Message Handling。
+- NF-070：Assignment State Machine。
+- NF-071：Transactional Outbox。
+
+验收：
+
+- Assignment 可以可靠创建。
+- Assignment 可以发送。
+- ACK 可以正确处理。
+- 重复消息不会重复授权。
+- 网络失败后可以安全重试。
+- 数据库状态与消息投递具备可靠性保障。
+
+## Phase 7：Lease & FencingToken
+
+目标：建立执行授权控制。
+
+任务：
+
+- NF-072：Lease Manager。
+- NF-073：Lease Creation。
+- NF-074：Lease Renewal。
+- NF-075：Lease Expiration。
+- NF-076：Lease Revocation。
+- NF-077：FencingToken Generator。
+- NF-078：FencingToken Persistence。
+- NF-079：FencingToken Validation。
+- NF-080：Stale Assignment Protection。
+- NF-081：Concurrent Assignment Protection。
+
+验收：
+
+- Lease 生命周期完整。
+- FencingToken 单调递增。
+- 数据库并发条件下不会产生重复有效代际。
+- 旧 Assignment 不能覆盖新授权。
+- Lease 过期后不能继续认可旧结果。
+
+## Phase 8：Execution Manager
+
+目标：实现执行状态及结果管理。
+
+任务：
+
+- NF-082：Execution State Machine。
+- NF-083：Execution Progress。
+- NF-084：Execution Result。
+- NF-085：Execution Failure。
+- NF-086：Execution Cancellation。
+- NF-087：Execution Timeout。
+- NF-088：Execution Idempotency。
+- NF-089：Execution Finalization。
+- NF-090：Result Validation。
+
+验收：
+
+- Execution 状态转换正确。
+- Progress 可处理。
+- Result 可验证。
+- 重复结果不覆盖有效结果。
+- 超时及取消正常。
+- 旧授权结果被拒绝。
+
+## Phase 9：Recovery Manager
+
+目标：实现执行故障检测、状态对账和恢复决策。
+
+任务：
+
+- NF-091：Recovery Record。
+- NF-092：Failure Detection。
+- NF-093：Assignment Reconciliation。
+- NF-094：Execution Reconciliation。
+- NF-095：Lease Reconciliation。
+- NF-096：Checkpoint Inspection。
+- NF-097：ReplaySafety Evaluation。
+- NF-098：Recovery Decision。
+- NF-099：Old Assignment Revocation。
+- NF-100：New Assignment Creation。
+- NF-101：Recovery Scheduling。
+- NF-102：Recovery Result Tracking。
+- NF-103：Instance Rejoin Reconciliation。
+
+验收：
+
+- 心跳超时不直接认定任务失败。
+- 恢复前执行状态对账。
+- 恢复前检查 ReplaySafety。
+- 恢复产生新 Assignment。
+- 恢复产生新 Lease。
+- 恢复生成新的 FencingToken。
+- 旧实例恢复后不能恢复旧授权。
+- 不安全任务不会被盲目重放。
+
+## Phase 10：Checkpoint Manager
+
+目标：管理 Checkpoint 引用及恢复上下文。
+
+任务：
+
+- NF-104：Checkpoint Reference。
+- NF-105：Checkpoint Registration。
+- NF-106：Checkpoint Validation。
+- NF-107：Checkpoint Version。
+- NF-108：Checkpoint Lifecycle。
+- NF-109：Checkpoint Recovery Context。
+
+验收：
+
+- Checkpoint 引用可持久化。
+- Checkpoint 与 Execution 关联。
+- Checkpoint 可验证。
+- 不兼容 Checkpoint 不会直接恢复。
+
+## Phase 11：Human Interaction
+
+目标：实现人工介入协调。
+
+任务：
+
+- NF-110：Human Interaction Registration。
+- NF-111：Interaction State Machine。
+- NF-112：Interaction Query。
+- NF-113：Human Result Submission。
+- NF-114：Interaction Validation。
+- NF-115：Interaction Timeout。
+- NF-116：Resume Scheduling。
+- NF-117：Highest Priority Recovery Queue。
+
+验收：
+
+- 人工介入可以持久化。
+- 人工提交结果可验证。
+- 人工等待期间不占用 Worker。
+- 提交后恢复任务进入最高优先级队列。
+- 恢复使用新 Assignment、Lease、FencingToken。
+
+## Phase 12：Artifact Manager
+
+目标：管理执行产物引用。
+
+任务：
+
+- NF-118：Artifact Reference。
+- NF-119：Artifact Registration。
+- NF-120：Artifact Validation。
+- NF-121：Artifact Association。
+- NF-122：Artifact Lifecycle。
+
+验收：
+
+- ArtifactRef 与契约一致。
+- Artifact 可关联 Execution。
+- 不通过普通消息传输大文件。
+- 产物引用具备基本安全校验。
+
+## Phase 13：Transport & Messaging
+
+目标：完善与 NeoTask 的通信层。
+
+任务：
+
+- NF-123：Transport Interface。
+- NF-124：Inbound Message Handler。
+- NF-125：Outbound Message Client。
+- NF-126：Message Encoder/Decoder。
+- NF-127：Message Schema Validation。
+- NF-128：Retry & Backoff。
+- NF-129：Message Deduplication。
+- NF-130：Inbox Processing。
+- NF-131：Outbox Delivery。
+- NF-132：Transport Failure Handling。
+
+验收：
+
+- 传输与领域逻辑解耦。
+- 消息可验证。
+- 消息重试安全。
+- 重复消息可处理。
+- Outbox 可以恢复投递。
+- 传输中断不会丢失权威状态。
+
+## Phase 14：Reconciliation Engine
+
+目标：完善长期状态对账能力。
+
+任务：
+
+- NF-133：Reconciliation Framework。
+- NF-134：Instance Reconciliation。
+- NF-135：Assignment Reconciliation。
+- NF-136：Execution Reconciliation。
+- NF-137：Lease Reconciliation。
+- NF-138：Checkpoint Reconciliation。
+- NF-139：Human Interaction Reconciliation。
+- NF-140：Reconciliation Scheduling。
+- NF-141：Reconciliation Concurrency Control。
+
+验收：
+
+- 定时对账正常。
+- 事件触发对账正常。
+- 对账具备幂等性。
+- 对账不会无条件覆盖状态。
+- 冲突可以记录和追踪。
+
+## Phase 15：High Availability
+
+目标：支持 NeoFlow 多实例部署。
+
+任务：
+
+- NF-142：Multi-Instance Runtime。
+- NF-143：Leader Election / Ownership。
+- NF-144：Scheduler Ownership。
+- NF-145：Distributed Concurrency Control。
+- NF-146：Leader Failover。
+- NF-147：Startup Recovery。
+- NF-148：Outbox Multi-Instance Safety。
+- NF-149：Background Job Ownership。
+
+验收：
+
+- 多实例可同时运行 API。
+- 调度权不会被无保护地重复持有。
+- 后台任务有明确所有权。
+- Leader 变更后可恢复。
+- 进程重启不会丢失核心状态。
+
+## Phase 16：Observability & Security
+
+任务：
+
+- NF-150：Structured Logging。
+- NF-151：Metrics。
+- NF-152：Distributed Tracing。
+- NF-153：Audit Logging。
+- NF-154：Authentication。
+- NF-155：Authorization。
+- NF-156：Tenant Isolation。
+- NF-157：Secret Management。
+- NF-158：API Rate Limiting。
+
+验收：
+
+- 核心任务可追踪。
+- 调度和恢复指标可观测。
+- 审计记录完整。
+- API 有身份验证。
+- 租户数据隔离。
+- Secrets 不泄露。
+
+## Phase 17：Deployment & Operations
+
+任务：
+
+- NF-159：Dockerfile。
+- NF-160：Docker Compose。
+- NF-161：Configuration Documentation。
+- NF-162：Database Backup / Restore。
+- NF-163：Operational Health API。
+- NF-164：Graceful Shutdown。
+- NF-165：Deployment Documentation。
+
+验收：
+
+- Docker 可运行。
+- 配置可管理。
+- 数据可备份和恢复。
+- 服务可优雅关闭。
+- 部署文档完整。
+
+## Phase 18：Integration & Fault Testing
+
+任务：
+
+- NF-166：Contract Tests。
+- NF-167：Workflow Integration Tests。
+- NF-168：DAG Tests。
+- NF-169：Scheduler Tests。
+- NF-170：Assignment Tests。
+- NF-171：Lease/Fencing Tests。
+- NF-172：Recovery Tests。
+- NF-173：Human Interaction Tests。
+- NF-174：Reconciliation Tests。
+- NF-175：Multi-Instance Tests。
+- NF-176：Fault Injection Tests。
+- NF-177：End-to-End Tests。
+
+验收：
+
+- 契约测试通过。
+- DAG 测试通过。
+- 调度测试通过。
+- 恢复测试通过。
+- 并发测试通过。
+- 故障测试通过。
+- 多实例测试通过。
+- 端到端测试通过。
+
+# 17. MVP 实施范围
+
+不建议第一阶段实现所有功能。
+
+先完成最小可用控制面。
+
+## 17.1 MVP 功能
+
+### 基础设施
+
+- Go 服务启动。
+- 配置管理。
+- PostgreSQL。
+- Migration。
+- HTTP API。
+- 日志。
+- Health。
+
+### Workflow
+
+- Workflow Create。
+- Workflow Query。
+- Workflow Start。
+- Workflow Status。
+
+### DAG
+
+- DAG Validation。
+- Dependency Resolver。
+- Node Readiness。
+- Sequential Execution。
+- Parallel Execution。
+
+### NeoTask
+
+- Service Registration。
+- Heartbeat。
+- Health Monitoring。
+- Resource Report。
+
+### Scheduler
+
+- READY Node Queue。
+- Priority。
+- Capability Matching。
+- Capacity Matching。
+- Instance Selection。
+
+### Assignment
+
+- Assignment Creation。
+- Assignment Dispatch。
+- Assignment ACK。
+- Assignment Retry。
+- Duplicate Protection。
+
+### Execution
+
+- Execution Status。
+- Execution Progress。
+- Execution Result。
+- Execution Failure。
+
+### Contract
+
+- Shared Contracts 0.1.0。
+- Schema Validation。
+- Contract Fixtures。
+
+## 17.2 MVP 暂不要求
+
+- 多 NeoFlow 实例高可用。
+- 完整跨实例 Recovery。
+- 复杂 DAG 条件分支。
+- 复杂租户公平调度。
+- 多种消息中间件。
+- 完整人工介入流程。
+- 复杂资源优化算法。
+- 完整审计平台。
+- Kubernetes Operator。
+
+但是，MVP 必须从架构上为这些功能预留合理扩展边界，不能通过后期推倒重来才能实现。
+
+## 17.3 MVP 验收闭环
+
+```
+sequenceDiagram
+    participant BP as Business Platform Mock
+    participant NF as NeoFlow
+    participant DB as PostgreSQL
+    participant NT as NeoTask Mock
+    participant AG as Test Agent
+
+    BP->>NF: Create Workflow
+    NF->>DB: Persist Workflow
+    BP->>NF: Start Workflow
+
+    NF->>DB: Create Workflow Execution
+    NF->>NF: Evaluate DAG
+    NF->>NF: Schedule Node
+    NF->>DB: Persist Assignment
+
+    NF->>NT: TaskAssignment
+    NT-->>NF: AssignmentAck
+
+    NT->>AG: Execute
+    AG-->>NT: Progress
+    NT-->>NF: ExecutionProgress
+
+    AG-->>NT: Result
+    NT-->>NF: Execution Result
+
+    NF->>DB: Persist Result
+    NF->>NF: Advance DAG
+    NF-->>BP: Workflow Completed
+```
+
+# 18. 任务管理清单
+
+| Task ID         | 任务                        | 阶段     |
+| --------------- | --------------------------- | -------- |
+| NF-000 ~ NF-010 | 项目初始化与契约接入        | Phase 0  |
+| NF-011 ~ NF-023 | 领域模型与持久化            | Phase 1  |
+| NF-024 ~ NF-033 | Workflow Manager            | Phase 2  |
+| NF-034 ~ NF-043 | DAG Engine                  | Phase 3  |
+| NF-044 ~ NF-051 | NeoTask Registry            | Phase 4  |
+| NF-052 ~ NF-061 | Scheduler                   | Phase 5  |
+| NF-062 ~ NF-071 | Assignment Manager          | Phase 6  |
+| NF-072 ~ NF-081 | Lease & FencingToken        | Phase 7  |
+| NF-082 ~ NF-090 | Execution Manager           | Phase 8  |
+| NF-091 ~ NF-103 | Recovery Manager            | Phase 9  |
+| NF-104 ~ NF-109 | Checkpoint Manager          | Phase 10 |
+| NF-110 ~ NF-117 | Human Interaction           | Phase 11 |
+| NF-118 ~ NF-122 | Artifact Manager            | Phase 12 |
+| NF-123 ~ NF-132 | Transport & Messaging       | Phase 13 |
+| NF-133 ~ NF-141 | Reconciliation              | Phase 14 |
+| NF-142 ~ NF-149 | High Availability           | Phase 15 |
+| NF-150 ~ NF-158 | Observability & Security    | Phase 16 |
+| NF-159 ~ NF-165 | Deployment & Operations     | Phase 17 |
+| NF-166 ~ NF-177 | Integration & Fault Testing | Phase 18 |
+
+任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
+
+# 19. 开发完成标准
+
+NeoFlow 的完成标准不是能够将任务发送给 NeoTask。
+
+最终必须能够：
+
+1. 创建并管理 Workflow。
+2. 校验 Workflow Definition。
+3. 正确推进 DAG。
+4. 管理 Workflow Execution。
+5. 管理 Node Execution。
+6. 发现 NeoTask 实例。
+7. 监控实例心跳和健康状态。
+8. 根据能力和资源调度任务。
+9. 管理优先级。
+10. 创建 Assignment。
+11. 处理 ACK。
+12. 管理 Lease。
+13. 生成 FencingToken。
+14. 管理 Execution 状态。
+15. 验证执行结果。
+16. 检测实例故障。
+17. 进行状态对账。
+18. 判断是否能够安全恢复。
+19. 创建新的 Recovery Assignment。
+20. 防止旧实例继续提交有效结果。
+21. 协调人工介入。
+22. 管理 Checkpoint 引用。
+23. 管理 Artifact 引用。
+24. 支持多实例运行。
+25. 支持故障恢复。
+26. 支持并发控制。
+27. 支持完整审计与可观测性。
+28. 通过跨语言契约测试。
+
+# 20. 实施建议
+
+NeoFlow 从零开始，应严格按照以下顺序推进：
+
+第一批：基础设施、领域模型、数据库、Shared Contracts。
+
+第二批：Workflow Manager、DAG Engine。
+
+第三批：NeoTask Registry、Heartbeat、Health Monitoring。
+
+第四批：Scheduler、Priority、Assignment。
+
+第五批：Execution、Lease、FencingToken。
+
+第六批：Recovery、Reconciliation、Checkpoint。
+
+第七批：Human Interaction、Artifact。
+
+第八批：多实例高可用、Security、Observability。
+
+第九批：跨服务集成与故障测试。
+
+其中，建议在第三批完成后就与 NeoTask 建立早期联调，不必等到所有模块开发完成。
+
+**NeoFlow 的核心不是调度算法，而是可持久化、可恢复、可审计的执行控制权。**
+
+这应当成为整个项目的设计主线。
+
+**文档结束**
