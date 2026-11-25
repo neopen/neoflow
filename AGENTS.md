@@ -1,9 +1,11 @@
 # NeoFlow AI Development Rules
 
-> Project: HelpenX NeoFlow
-> Language: Go
-> Role: Distributed Workflow Control Plane
+> Project: HelpenX NeoFlow  
+> Language: Go  
+> Role: Distributed Workflow Control Plane  
 > Contract: HelpenX Shared Contracts 0.1.0
+
+---
 
 # 1. 项目身份
 
@@ -78,15 +80,11 @@ HelpenX 由以下部分组成：
 
 当前契约仓库：
 
-```
-helpenx-shared-contracts
-```
+`helpenx-shared-contracts`
 
 当前开发基线：
 
-```
-0.1.0
-```
+`0.1.0`
 
 所有跨服务协议必须遵循 Shared Contracts。
 
@@ -466,6 +464,9 @@ Redis 只能作为缓存或可重建的辅助设施，不能替代核心状态�
 - 没有超出开发范围。
 - 文档按需更新。
 
+---
+
 **本文件是 NeoFlow 仓库的 AI 开发约束。**
 
 所有 AI 编程工具在修改 NeoFlow 代码前，必须遵守本文件。
+
