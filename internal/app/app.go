@@ -12,10 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/neopen/neoflow/internal/api"
+	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/config"
 	"github.com/neopen/neoflow/internal/contracts"
 	"github.com/neopen/neoflow/internal/health"
 	"github.com/neopen/neoflow/internal/infrastructure/postgres"
+	"github.com/neopen/neoflow/internal/platform/clock"
+	"github.com/neopen/neoflow/internal/platform/idgen"
 	"github.com/neopen/neoflow/internal/version"
 )
 
@@ -40,15 +43,23 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	checkers := []health.Checker{contracts.NewRegistryChecker(registry)}
 
 	var pool *pgxpool.Pool
+	var workflows api.WorkflowService
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
 		if err != nil {
 			return nil, err
 		}
 		checkers = append(checkers, postgres.NewPoolChecker(pool))
+
+		transactor := postgres.NewTransactor(pool)
+		workflows, err = workflowapp.NewService(transactor, idgen.UUIDv7{}, clock.System{})
+		if err != nil {
+			pool.Close()
+			return nil, fmt.Errorf("create workflow service: %w", err)
+		}
 		logger.Info("database connected", "max_conns", cfg.Database.MaxConns)
 	} else {
-		logger.Warn("database dsn not configured; readiness excludes database")
+		logger.Warn("database dsn not configured; workflow API disabled and readiness excludes database")
 	}
 
 	server := &http.Server{
@@ -58,6 +69,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			Health:        health.New(readinessTimeout, checkers...),
 			Version:       version.Get(),
 			ContractCount: registry.SchemaCount(),
+			Workflows:     workflows,
+			ResolveTenant: api.HeaderTenantResolver(api.TenantHeader),
 		}),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.Server.ReadTimeout.Std(),

@@ -149,6 +149,36 @@ func (s *Service) GetDefinition(ctx context.Context, tenantID, workflowID string
 	return result, nil
 }
 
+// DefinitionView 组合工作流摘要与当前定义版本投影，供对外查询一次读取。
+type DefinitionView struct {
+	Workflow   *workflow.Workflow
+	Definition ports.Definition
+}
+
+// GetDefinitionView 在同一事务内读取租户下的工作流与当前定义版本，避免摘要与投影错位。
+func (s *Service) GetDefinitionView(ctx context.Context, tenantID, workflowID string) (DefinitionView, error) {
+	var result DefinitionView
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
+		if err != nil {
+			return err
+		}
+		version, err := strconv.ParseUint(item.DefinitionVersion, 10, 64)
+		if err != nil {
+			return fmt.Errorf("workflow %s: invalid stored definition version %q: %w", item.ID, item.DefinitionVersion, err)
+		}
+		snapshot, err := store.Definitions().Get(ctx, workflowID, version)
+		if err != nil {
+			return err
+		}
+		result = DefinitionView{Workflow: item, Definition: snapshot}
+		return nil
+	}); err != nil {
+		return DefinitionView{}, fmt.Errorf("get definition view: %w", err)
+	}
+	return result, nil
+}
+
 // PublishDefinition 为未运行的工作流发布更高版本的定义，定义快照与
 // 聚合指向在同一事务内写入；版本必须单调递增且名称保持一致。
 func (s *Service) PublishDefinition(ctx context.Context, tenantID, workflowID string, document []byte) (*workflow.Workflow, error) {

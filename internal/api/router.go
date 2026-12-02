@@ -16,6 +16,8 @@ type Deps struct {
 	Health        *health.Service
 	Version       version.Info
 	ContractCount int
+	Workflows     WorkflowService
+	ResolveTenant func(*http.Request) (string, error)
 }
 
 // NewRouter 装配路由与中间件。
@@ -24,6 +26,7 @@ func NewRouter(deps Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", handleLiveness)
 	mux.HandleFunc("GET /readyz", handleReadiness(deps.Health))
 	mux.HandleFunc("GET /version", handleVersion(deps))
+	registerWorkflowRoutes(mux, deps)
 	mux.HandleFunc("/", handleNotFound)
 
 	var handler http.Handler = mux

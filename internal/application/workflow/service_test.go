@@ -282,6 +282,33 @@ func TestGetDefinition(t *testing.T) {
 	}
 }
 
+func TestGetDefinitionView(t *testing.T) {
+	service, _, fakeClock, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	fakeClock.Advance(time.Minute)
+	if _, err := service.PublishDefinition(context.Background(), "tenant-1", item.ID, documentWithVersion(2)); err != nil {
+		t.Fatalf("PublishDefinition() error = %v", err)
+	}
+
+	view, err := service.GetDefinitionView(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("GetDefinitionView() error = %v", err)
+	}
+	if view.Workflow.DefinitionVersion != "2" || view.Definition.Version != 2 {
+		t.Fatalf("summary and definition versions diverge: %+v / %+v", view.Workflow, view.Definition)
+	}
+	if view.Definition.Name != view.Workflow.Name || len(view.Definition.Nodes) != 2 {
+		t.Fatalf("unexpected definition: %+v", view.Definition)
+	}
+
+	if _, err := service.GetDefinitionView(context.Background(), "tenant-2", item.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("cross-tenant error = %v, want ErrNotFound", err)
+	}
+}
+
 func TestGetDefinitionEnforcesTenantIsolation(t *testing.T) {
 	service, _, _, _ := newTestService(t)
 	item, err := service.Create(context.Background(), validInput())
