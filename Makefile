@@ -6,13 +6,16 @@ LDFLAGS := -X github.com/neopen/neoflow/internal/version.Version=$(VERSION) \
 	-X github.com/neopen/neoflow/internal/version.Commit=$(COMMIT) \
 	-X github.com/neopen/neoflow/internal/version.BuildDate=$(BUILD_DATE)
 
-.PHONY: build run test test-race vet fmt check lint tidy docker-build
+.PHONY: build run migrate test test-race vet fmt check lint tidy docker-build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/neoflow
 
 run:
 	go run ./cmd/neoflow
+
+migrate:
+	go run ./cmd/neoflow migrate
 
 test:
 	go test ./...

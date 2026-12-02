@@ -18,6 +18,8 @@
 - UUIDv7 标识生成与可控时钟。
 - 开源工程文件：Dockerfile、docker-compose、golangci-lint、goreleaser、CI、CodeQL、Dependabot、Issue/PR 模板。
 - 架构、领域模型、状态机、数据库、API、部署与运维文档。
+- 数据库迁移执行器：内嵌 SQL + `golang-migrate`，`neoflow migrate` 子命令；首批迁移创建 `workflows`、`outbox_messages`、`inbox_messages`。
+- PostgreSQL 集成测试按 `NEOFLOW_TEST_DSN` 门控，CI 增加 PostgreSQL 服务实跑连接池与迁移测试。
 
 ### Changed
 

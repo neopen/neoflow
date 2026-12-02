@@ -1,8 +1,9 @@
-// Package main 启动 NeoFlow 控制面服务。
+// Package main 启动 NeoFlow 控制面服务，并提供数据库迁移命令。
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,17 +11,34 @@ import (
 
 	"github.com/neopen/neoflow/internal/app"
 	"github.com/neopen/neoflow/internal/config"
+	"github.com/neopen/neoflow/internal/infrastructure/postgres"
 	"github.com/neopen/neoflow/internal/observability"
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "neoflow:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
+	command := "serve"
+	if len(args) > 0 {
+		command = args[0]
+	}
+
+	switch command {
+	case "serve":
+		return serve()
+	case "migrate":
+		return migrateDatabase()
+	default:
+		return fmt.Errorf("unknown command %q; supported commands: serve, migrate", command)
+	}
+}
+
+func serve() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -39,4 +57,25 @@ func run() error {
 		return err
 	}
 	return application.Run(ctx)
+}
+
+func migrateDatabase() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	if cfg.Database.DSN == "" {
+		return errors.New("database dsn is required; set NEOFLOW_DB_DSN or database.dsn")
+	}
+
+	logger, err := observability.NewLogger(os.Stdout, cfg.Log.Level, cfg.Environment)
+	if err != nil {
+		return fmt.Errorf("create logger: %w", err)
+	}
+
+	if err := postgres.Migrate(cfg.Database.DSN); err != nil {
+		return err
+	}
+	logger.Info("database migrated", "component", "migrations")
+	return nil
 }
