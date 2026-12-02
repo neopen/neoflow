@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -22,6 +23,7 @@ var (
 // Store 暴露一次事务内可用的仓储集合。
 type Store interface {
 	Workflows() WorkflowRepository
+	Definitions() DefinitionRepository
 	Outbox() OutboxRepository
 }
 
@@ -30,6 +32,23 @@ type WorkflowRepository interface {
 	Create(ctx context.Context, item *workflow.Workflow) error
 	Get(ctx context.Context, tenantID, workflowID string) (*workflow.Workflow, error)
 	Update(ctx context.Context, item *workflow.Workflow, expectedRevision uint64) error
+}
+
+// Definition 是不可变的工作流定义版本快照。
+type Definition struct {
+	ID         string
+	WorkflowID string
+	Version    uint64
+	Name       string
+	Nodes      []dag.Node
+	Edges      []dag.Edge
+	CreatedAt  time.Time
+}
+
+// DefinitionRepository 以不可变方式持久化定义版本：只允许新增与读取。
+type DefinitionRepository interface {
+	Create(ctx context.Context, item Definition) error
+	Get(ctx context.Context, workflowID string, version uint64) (Definition, error)
 }
 
 // OutboxMessage 是待投递的可靠事件，与业务状态同事务写入。

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"sync"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -19,13 +21,17 @@ type Store struct {
 }
 
 type state struct {
-	workflows map[string]*workflow.Workflow
-	outbox    []ports.OutboxMessage
+	workflows   map[string]*workflow.Workflow
+	definitions map[string]ports.Definition
+	outbox      []ports.OutboxMessage
 }
 
 // NewStore 创建空的内存存储。
 func NewStore() *Store {
-	return &Store{state: &state{workflows: make(map[string]*workflow.Workflow)}}
+	return &Store{state: &state{
+		workflows:   make(map[string]*workflow.Workflow),
+		definitions: make(map[string]ports.Definition),
+	}}
 }
 
 // WithinTx 在快照副本上执行回调，成功后才替换当前状态。
@@ -34,8 +40,9 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 	defer s.mu.Unlock()
 
 	staged := &state{
-		workflows: cloneWorkflows(s.state.workflows),
-		outbox:    append([]ports.OutboxMessage(nil), s.state.outbox...),
+		workflows:   cloneWorkflows(s.state.workflows),
+		definitions: cloneDefinitions(s.state.definitions),
+		outbox:      append([]ports.OutboxMessage(nil), s.state.outbox...),
 	}
 	if err := fn(ctx, transaction{state: staged}); err != nil {
 		return err
@@ -61,8 +68,9 @@ type transaction struct {
 	state *state
 }
 
-func (t transaction) Workflows() ports.WorkflowRepository { return workflowRepository(t) }
-func (t transaction) Outbox() ports.OutboxRepository      { return outboxRepository(t) }
+func (t transaction) Workflows() ports.WorkflowRepository     { return workflowRepository(t) }
+func (t transaction) Definitions() ports.DefinitionRepository { return definitionRepository(t) }
+func (t transaction) Outbox() ports.OutboxRepository          { return outboxRepository(t) }
 
 type workflowRepository struct {
 	state *state
@@ -98,6 +106,27 @@ func (r workflowRepository) Update(_ context.Context, item *workflow.Workflow, e
 	return nil
 }
 
+type definitionRepository struct {
+	state *state
+}
+
+func (r definitionRepository) Create(_ context.Context, item ports.Definition) error {
+	key := definitionKey(item.WorkflowID, item.Version)
+	if _, exists := r.state.definitions[key]; exists {
+		return fmt.Errorf("%w: %s v%d", ports.ErrAlreadyExists, item.WorkflowID, item.Version)
+	}
+	r.state.definitions[key] = cloneDefinition(item)
+	return nil
+}
+
+func (r definitionRepository) Get(_ context.Context, workflowID string, version uint64) (ports.Definition, error) {
+	item, exists := r.state.definitions[definitionKey(workflowID, version)]
+	if !exists {
+		return ports.Definition{}, fmt.Errorf("%w: %s v%d", ports.ErrNotFound, workflowID, version)
+	}
+	return cloneDefinition(item), nil
+}
+
 type outboxRepository struct {
 	state *state
 }
@@ -110,6 +139,24 @@ func (r outboxRepository) Append(_ context.Context, message ports.OutboxMessage)
 
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
+}
+
+func definitionKey(workflowID string, version uint64) string {
+	return workflowID + "\x00" + strconv.FormatUint(version, 10)
+}
+
+func cloneDefinition(item ports.Definition) ports.Definition {
+	item.Nodes = append([]dag.Node(nil), item.Nodes...)
+	item.Edges = append([]dag.Edge(nil), item.Edges...)
+	return item
+}
+
+func cloneDefinitions(source map[string]ports.Definition) map[string]ports.Definition {
+	cloned := make(map[string]ports.Definition, len(source))
+	for key, item := range source {
+		cloned[key] = cloneDefinition(item)
+	}
+	return cloned
 }
 
 func cloneWorkflows(source map[string]*workflow.Workflow) map[string]*workflow.Workflow {

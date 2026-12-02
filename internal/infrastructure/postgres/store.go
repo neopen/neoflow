@@ -12,7 +12,10 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 )
 
-const uniqueViolationCode = "23505"
+const (
+	uniqueViolationCode     = "23505"
+	foreignKeyViolationCode = "23503"
+)
 
 // Transactor 以单个数据库事务执行用例；提交前状态对外不可见。
 type Transactor struct {
@@ -43,6 +46,7 @@ func (t *Transactor) WithinTx(ctx context.Context, fn func(ctx context.Context, 
 // querier 是事务内仓储可用到的最小查询接口。
 type querier interface {
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
@@ -50,10 +54,16 @@ type store struct {
 	tx pgx.Tx
 }
 
-func (s *store) Workflows() ports.WorkflowRepository { return &workflowRepository{query: s.tx} }
-func (s *store) Outbox() ports.OutboxRepository      { return &outboxRepository{query: s.tx} }
+func (s *store) Workflows() ports.WorkflowRepository     { return &workflowRepository{query: s.tx} }
+func (s *store) Definitions() ports.DefinitionRepository { return &definitionRepository{query: s.tx} }
+func (s *store) Outbox() ports.OutboxRepository          { return &outboxRepository{query: s.tx} }
 
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolationCode
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolationCode
 }
