@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout neoflow
+        uses: actions/checkout@v4
+        with:
+          path: neoflow
+
+      - name: Checkout shared contracts
+        uses: actions/checkout@v4
+        with:
+          repository: HelpenX/helpenx-shared-contracts
+          path: helpenx-shared-contracts
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: neoflow/go.mod
+          cache-dependency-path: neoflow/go.sum
+
+      - name: Check formatting
+        working-directory: neoflow
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        working-directory: neoflow
+        run: go vet ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          working-directory: neoflow
+
+      - name: Test
+        working-directory: neoflow
+        env:
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-shared-contracts/schemas
+        run: go test -race ./...
+
+      - name: Build
+        working-directory: neoflow
+        run: go build ./cmd/neoflow

@@ -1,0 +1,46 @@
+version: 2
+
+project_name: neoflow
+
+builds:
+  - id: neoflow
+    main: ./cmd/neoflow
+    binary: neoflow
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/neopen/neoflow/internal/version.Version={{.Version}}
+      - -X github.com/neopen/neoflow/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/neopen/neoflow/internal/version.BuildDate={{.Date}}
+
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"

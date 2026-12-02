@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/neopen/neoflow/security/advisories/new
+    about: 请通过私密渠道报告安全漏洞，不要公开 Issue。
+  - name: 使用与设计讨论
+    url: https://github.com/neopen/neoflow/discussions
+    about: 架构、部署与使用问题可在此讨论。
