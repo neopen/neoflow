@@ -80,6 +80,28 @@ func (w *Workflow) TransitionTo(next Status, now time.Time) error {
 	return nil
 }
 
+// PublishDefinition 将工作流指向新的定义版本；仅未运行的 DRAFT/READY 可发布。
+// 版本只允许向前移动，具体单调性由应用层校验。
+func (w *Workflow) PublishDefinition(version string, now time.Time) error {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return fmt.Errorf("workflow: definition version must not be empty")
+	}
+	if now.IsZero() {
+		return fmt.Errorf("workflow: publish time must not be zero")
+	}
+	if w.Status != StatusDraft && w.Status != StatusReady {
+		return fmt.Errorf("workflow: cannot publish definition in status %s", w.Status)
+	}
+	if version == w.DefinitionVersion {
+		return fmt.Errorf("workflow: definition version must change, got %s", version)
+	}
+	w.DefinitionVersion = version
+	w.Revision++
+	w.UpdatedAt = now.UTC()
+	return nil
+}
+
 // Clone 返回聚合副本，避免调用方绕过状态机修改内部状态。
 func (w *Workflow) Clone() *Workflow {
 	clone := *w

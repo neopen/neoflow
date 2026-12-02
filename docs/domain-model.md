@@ -50,7 +50,9 @@
 - 失败迁移不改变任何字段。
 - 终态不可再迁移。
 
-变更入口只有两个：`New` 与 `TransitionTo`。不存在直接赋值修改状态的路径。
+变更入口只有三个：`New`、`TransitionTo` 与 `PublishDefinition`。不存在直接赋值修改状态的路径。
+
+`PublishDefinition` 仅允许 `DRAFT` / `READY` 状态调用，将 `DefinitionVersion` 指向新版本并递增 `Revision`；运行中与终态工作流拒绝发布，避免影响已启动的执行实例。
 
 ## 3. 聚合：规划中
 

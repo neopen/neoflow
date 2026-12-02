@@ -4,6 +4,7 @@ package workflowapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -11,6 +12,13 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/workflow"
+)
+
+var (
+	// ErrDefinitionNameMismatch 表示待发布定义与工作流名称不一致。
+	ErrDefinitionNameMismatch = errors.New("definition name does not match workflow")
+	// ErrDefinitionVersionNotAdvanced 表示待发布版本未高于当前版本。
+	ErrDefinitionVersionNotAdvanced = errors.New("definition version must be greater than current")
 )
 
 const (
@@ -139,6 +147,64 @@ func (s *Service) GetDefinition(ctx context.Context, tenantID, workflowID string
 		return ports.Definition{}, fmt.Errorf("get definition: %w", err)
 	}
 	return result, nil
+}
+
+// PublishDefinition 为未运行的工作流发布更高版本的定义，定义快照与
+// 聚合指向在同一事务内写入；版本必须单调递增且名称保持一致。
+func (s *Service) PublishDefinition(ctx context.Context, tenantID, workflowID string, document []byte) (*workflow.Workflow, error) {
+	parsed, err := definition.Parse(document)
+	if err != nil {
+		return nil, fmt.Errorf("parse definition: %w", err)
+	}
+	definitionID, err := s.ids.New()
+	if err != nil {
+		return nil, fmt.Errorf("generate definition id: %w", err)
+	}
+	now := s.clock.Now()
+
+	var updated *workflow.Workflow
+	err = s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
+		if err != nil {
+			return err
+		}
+		if item.Name != parsed.Name {
+			return fmt.Errorf("%w: workflow %q, definition %q", ErrDefinitionNameMismatch, item.Name, parsed.Name)
+		}
+		current, err := strconv.ParseUint(item.DefinitionVersion, 10, 64)
+		if err != nil {
+			return fmt.Errorf("workflow %s: invalid stored definition version %q: %w", item.ID, item.DefinitionVersion, err)
+		}
+		if parsed.Version <= current {
+			return fmt.Errorf("%w: current %d, incoming %d", ErrDefinitionVersionNotAdvanced, current, parsed.Version)
+		}
+
+		expectedRevision := item.Revision
+		if err := item.PublishDefinition(strconv.FormatUint(parsed.Version, 10), now); err != nil {
+			return err
+		}
+		if err := store.Workflows().Update(ctx, item, expectedRevision); err != nil {
+			return err
+		}
+		snapshot := ports.Definition{
+			ID:         definitionID,
+			WorkflowID: workflowID,
+			Version:    parsed.Version,
+			Name:       parsed.Name,
+			Nodes:      parsed.Graph.Nodes(),
+			Edges:      parsed.Graph.Edges(),
+			CreatedAt:  now,
+		}
+		if err := store.Definitions().Create(ctx, snapshot); err != nil {
+			return err
+		}
+		updated = item
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("publish definition: %w", err)
+	}
+	return updated, nil
 }
 
 // Start 将就绪的工作流迁移到 RUNNING。

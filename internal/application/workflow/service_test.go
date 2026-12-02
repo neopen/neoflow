@@ -69,6 +69,29 @@ func validInput() CreateInput {
 	return CreateInput{TenantID: "tenant-1", Document: []byte(validDocument)}
 }
 
+func documentWithVersion(version uint64) []byte {
+	return []byte(fmt.Sprintf(`apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  name: pipeline
+  version: %d
+spec:
+  nodes:
+    - id: a
+      taskType: noop
+    - id: b
+      taskType: noop
+      agent: agent-1
+  edges:
+    - from: START
+      to: a
+    - from: a
+      to: b
+    - from: b
+      to: END
+`, version))
+}
+
 func loadDefinition(t *testing.T, store *memory.Store, workflowID string, version uint64) (ports.Definition, error) {
 	t.Helper()
 	var result ports.Definition
@@ -280,6 +303,132 @@ func TestGetDefinitionRejectsMissingVersion(t *testing.T) {
 
 	if _, err := service.GetDefinition(context.Background(), "tenant-1", item.ID, 2); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPublishDefinition(t *testing.T) {
+	service, store, fakeClock, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	fakeClock.Advance(time.Minute)
+
+	updated, err := service.PublishDefinition(context.Background(), "tenant-1", item.ID, documentWithVersion(2))
+	if err != nil {
+		t.Fatalf("PublishDefinition() error = %v", err)
+	}
+	if updated.DefinitionVersion != "2" || updated.Revision != 3 {
+		t.Errorf("unexpected workflow after publish: %+v", updated)
+	}
+
+	latest, err := loadDefinition(t, store, item.ID, 2)
+	if err != nil {
+		t.Fatalf("load v2 error = %v", err)
+	}
+	if latest.Name != "pipeline" || len(latest.Nodes) != 2 {
+		t.Errorf("unexpected v2 definition: %+v", latest)
+	}
+	if _, err := loadDefinition(t, store, item.ID, 1); err != nil {
+		t.Errorf("v1 must remain readable: %v", err)
+	}
+	if len(store.OutboxMessages()) != 1 {
+		t.Errorf("publish must not emit lifecycle event, outbox = %d", len(store.OutboxMessages()))
+	}
+}
+
+func TestPublishDefinitionRejectsStaleVersion(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	_, err = service.PublishDefinition(context.Background(), "tenant-1", item.ID, documentWithVersion(1))
+	if !errors.Is(err, ErrDefinitionVersionNotAdvanced) {
+		t.Fatalf("error = %v, want ErrDefinitionVersionNotAdvanced", err)
+	}
+
+	reloaded, err := service.Get(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if reloaded.DefinitionVersion != "1" || reloaded.Revision != 2 {
+		t.Errorf("workflow changed on rejected publish: %+v", reloaded)
+	}
+	if _, err := loadDefinition(t, store, item.ID, 1); err != nil {
+		t.Errorf("v1 must remain readable: %v", err)
+	}
+}
+
+func TestPublishDefinitionRejectsNameMismatch(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	document := []byte(`apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  name: other
+  version: 2
+spec:
+  nodes:
+    - id: a
+      taskType: noop
+  edges:
+    - from: START
+      to: a
+    - from: a
+      to: END
+`)
+	if _, err := service.PublishDefinition(context.Background(), "tenant-1", item.ID, document); !errors.Is(err, ErrDefinitionNameMismatch) {
+		t.Fatalf("error = %v, want ErrDefinitionNameMismatch", err)
+	}
+	if _, err := loadDefinition(t, store, item.ID, 2); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("v2 must not be persisted, error = %v", err)
+	}
+}
+
+func TestPublishDefinitionRejectsRunningWorkflow(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if _, err := service.Start(context.Background(), "tenant-1", item.ID); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	if _, err := service.PublishDefinition(context.Background(), "tenant-1", item.ID, documentWithVersion(2)); err == nil {
+		t.Fatal("expected error publishing while running")
+	}
+
+	reloaded, err := service.Get(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if reloaded.DefinitionVersion != "1" || reloaded.Revision != 3 {
+		t.Errorf("workflow changed on rejected publish: %+v", reloaded)
+	}
+	if _, err := loadDefinition(t, store, item.ID, 2); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("v2 must not be persisted, error = %v", err)
+	}
+}
+
+func TestPublishDefinitionEnforcesTenantIsolation(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if _, err := service.PublishDefinition(context.Background(), "tenant-2", item.ID, documentWithVersion(2)); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+	if _, err := loadDefinition(t, store, item.ID, 2); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("v2 must not be persisted, error = %v", err)
 	}
 }
 
