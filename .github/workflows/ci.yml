@@ -11,6 +11,20 @@ permissions:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: neoflow
+          POSTGRES_PASSWORD: neoflow
+          POSTGRES_DB: neoflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U neoflow -d neoflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout neoflow
         uses: actions/checkout@v4
@@ -47,6 +61,7 @@ jobs:
         working-directory: neoflow
         env:
           NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-shared-contracts/schemas
+          NEOFLOW_TEST_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
         run: go test -race ./...
 
       - name: Build
