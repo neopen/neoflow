@@ -1,5 +1,10 @@
 # NeoTask ↔ 编排服务通信与数据协议
 
+> **已废弃（Superseded）**：本文件是早期 Redis 专用草案，不再是 NeoFlow 与 NeoTask 的权威接口。
+> 权威执行接口见 [`helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`](../../helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md)；
+> 数据结构与协议语义以 `helpenx-shared-contracts/schemas/` 和 `specs/` 为准。
+> 实现 NeoFlow 时不得按本文的字段、Redis 键布局或事件名落地。
+
 **版本**：v1.0
 **前提**：Redis 为唯一基础设施；双方不直接网络互连。
 

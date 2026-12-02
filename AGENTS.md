@@ -84,7 +84,7 @@ HelpenX 由以下部分组成：
 
 当前开发基线：
 
-`0.1.0`
+`0.6.0`
 
 所有跨服务协议必须遵循 Shared Contracts。
 
@@ -93,6 +93,7 @@ HelpenX 由以下部分组成：
 - README.md。
 - VERSIONING.md。
 - 架构与职责规范。
+- `docs/integration/neoflow-neotask-protocol.md`（NeoFlow ↔ NeoTask 执行接口）。
 - 运行时协议。
 - 消息规范。
 - 调度恢复人工介入规范。
