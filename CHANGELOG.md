@@ -29,6 +29,7 @@
 - 工作流创建用例：以 `neoflow.io/v1alpha1` YAML 为入口，校验通过后聚合、定义版本与 outbox 事件同事务写入，名称与版本由文档推导。
 - 定义查询用例：先校验工作流租户归属，再读取指定版本的定义快照；跨租户与缺失版本统一返回 `ErrNotFound`。
 - 定义版本发布：`PublishDefinition` 允许 DRAFT/READY 工作流发布更高版本；名称一致性与版本单调性由用例校验，聚合更新与定义快照同事务写入，运行中拒绝发布。
+- 定义校验入口：`definition.Validate` 将 YAML 与 DAG 错误归一化为稳定 `code`，新增 `neoflow validate <file>` 子命令输出 JSON 报告，非法定义以非零码退出。
 
 ### Changed
 

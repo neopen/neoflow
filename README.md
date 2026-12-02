@@ -81,8 +81,11 @@ export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 docker compose up -d postgres
 go run ./cmd/neoflow migrate   # 执行数据库迁移（显式执行，启动不自动迁移）
+go run ./cmd/neoflow validate workflow.yaml   # 校验 YAML 定义并输出结构化 JSON
 go run ./cmd/neoflow
 ```
+
+`validate` 成功输出 `{"valid":true,...}`；定义非法时输出带稳定 `code` 的 `issues` 列表并以非零码退出，便于 CI 拦截。
 
 或用 Make：
 

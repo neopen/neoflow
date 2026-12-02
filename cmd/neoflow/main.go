@@ -33,8 +33,10 @@ func run(args []string) error {
 		return serve()
 	case "migrate":
 		return migrateDatabase()
+	case "validate":
+		return validateDefinition(os.Stdout, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q; supported commands: serve, migrate", command)
+		return fmt.Errorf("unknown command %q; supported commands: serve, migrate, validate", command)
 	}
 }
 
