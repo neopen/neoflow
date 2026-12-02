@@ -36,11 +36,12 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 
 // Config 是 NeoFlow 的完整运行配置。
 type Config struct {
-	Environment string         `yaml:"environment"`
-	Server      ServerConfig   `yaml:"server"`
-	Log         LogConfig      `yaml:"log"`
-	Database    DatabaseConfig `yaml:"database"`
-	Contracts   ContractConfig `yaml:"contracts"`
+	Environment string          `yaml:"environment"`
+	Server      ServerConfig    `yaml:"server"`
+	Log         LogConfig       `yaml:"log"`
+	Database    DatabaseConfig  `yaml:"database"`
+	Contracts   ContractConfig  `yaml:"contracts"`
+	Transport   TransportConfig `yaml:"transport"`
 }
 
 // ServerConfig 控制 HTTP 服务端与关闭行为。
@@ -70,6 +71,28 @@ type ContractConfig struct {
 	Dir string `yaml:"dir"`
 }
 
+// TransportConfig 选择跨服务消息传输适配器；当前仅实现 Redis Streams。
+type TransportConfig struct {
+	Redis RedisConfig `yaml:"redis"`
+}
+
+// RedisConfig 配置 Redis Streams 连接、消费组与重投策略。
+type RedisConfig struct {
+	URL           string   `yaml:"url"`
+	Prefix        string   `yaml:"prefix"`
+	ConsumerGroup string   `yaml:"consumer_group"`
+	ConsumerName  string   `yaml:"consumer_name"`
+	PoolSize      int      `yaml:"pool_size"`
+	DialTimeout   Duration `yaml:"dial_timeout"`
+	ReadTimeout   Duration `yaml:"read_timeout"`
+	WriteTimeout  Duration `yaml:"write_timeout"`
+	ClaimMinIdle  Duration `yaml:"claim_min_idle"`
+	ReadBlock     Duration `yaml:"read_block"`
+	StreamMaxLen  int64    `yaml:"stream_max_len"`
+	DeliveryBatch int64    `yaml:"delivery_batch"`
+	MaxDeliveries int64    `yaml:"max_deliveries"`
+}
+
 // Defaults 返回可直接运行的默认配置。
 func Defaults() Config {
 	return Config{
@@ -88,6 +111,19 @@ func Defaults() Config {
 			ConnectTimeout: Duration(5 * time.Second),
 		},
 		Contracts: ContractConfig{Dir: "../helpenx-shared-contracts/schemas"},
+		Transport: TransportConfig{Redis: RedisConfig{
+			Prefix:        "neoflow",
+			ConsumerGroup: "neoflow",
+			PoolSize:      10,
+			DialTimeout:   Duration(5 * time.Second),
+			ReadTimeout:   Duration(5 * time.Second),
+			WriteTimeout:  Duration(5 * time.Second),
+			ClaimMinIdle:  Duration(30 * time.Second),
+			ReadBlock:     Duration(5 * time.Second),
+			StreamMaxLen:  10000,
+			DeliveryBatch: 16,
+			MaxDeliveries: 5,
+		}},
 	}
 }
 
@@ -155,7 +191,62 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 		}
 		cfg.Database.ConnectTimeout = Duration(d)
 	}
+
+	setString("NEOFLOW_REDIS_URL", &cfg.Transport.Redis.URL)
+	setString("NEOFLOW_REDIS_PREFIX", &cfg.Transport.Redis.Prefix)
+	setString("NEOFLOW_REDIS_CONSUMER_GROUP", &cfg.Transport.Redis.ConsumerGroup)
+	setString("NEOFLOW_REDIS_CONSUMER_NAME", &cfg.Transport.Redis.ConsumerName)
+	if err := setRedisConfig(lookup, &cfg.Transport.Redis); err != nil {
+		return err
+	}
 	cfg.Log.Level = strings.ToLower(cfg.Log.Level)
+	return nil
+}
+
+func setRedisConfig(lookup func(string) (string, bool), cfg *RedisConfig) error {
+	durations := map[string]*Duration{
+		"NEOFLOW_REDIS_DIAL_TIMEOUT":   &cfg.DialTimeout,
+		"NEOFLOW_REDIS_READ_TIMEOUT":   &cfg.ReadTimeout,
+		"NEOFLOW_REDIS_WRITE_TIMEOUT":  &cfg.WriteTimeout,
+		"NEOFLOW_REDIS_CLAIM_MIN_IDLE": &cfg.ClaimMinIdle,
+		"NEOFLOW_REDIS_READ_BLOCK":     &cfg.ReadBlock,
+	}
+	for key, target := range durations {
+		raw := lookupValue(lookup, key)
+		if raw == "" {
+			continue
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		*target = Duration(d)
+	}
+
+	integers := map[string]*int64{
+		"NEOFLOW_REDIS_STREAM_MAX_LEN": &cfg.StreamMaxLen,
+		"NEOFLOW_REDIS_DELIVERY_BATCH": &cfg.DeliveryBatch,
+		"NEOFLOW_REDIS_MAX_DELIVERIES": &cfg.MaxDeliveries,
+	}
+	for key, target := range integers {
+		raw := lookupValue(lookup, key)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		*target = n
+	}
+
+	if raw := lookupValue(lookup, "NEOFLOW_REDIS_POOL_SIZE"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			return fmt.Errorf("NEOFLOW_REDIS_POOL_SIZE: %w", err)
+		}
+		cfg.PoolSize = int(n) //nolint:gosec // ParseInt with bitSize 32 bounds the value
+	}
 	return nil
 }
 
@@ -189,6 +280,47 @@ func (c Config) validate() error {
 	}
 	if strings.TrimSpace(c.Contracts.Dir) == "" {
 		return fmt.Errorf("contracts.dir must not be empty")
+	}
+	if err := c.validateRedis(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c Config) validateRedis() error {
+	redisCfg := c.Transport.Redis
+	if strings.TrimSpace(redisCfg.URL) == "" {
+		return nil
+	}
+	if strings.TrimSpace(redisCfg.Prefix) == "" {
+		return fmt.Errorf("transport.redis.prefix must not be empty")
+	}
+	if strings.TrimSpace(redisCfg.ConsumerGroup) == "" {
+		return fmt.Errorf("transport.redis.consumer_group must not be empty")
+	}
+	if redisCfg.PoolSize < 1 || redisCfg.PoolSize > 100 {
+		return fmt.Errorf("transport.redis.pool_size must be between 1 and 100")
+	}
+	durations := map[string]Duration{
+		"transport.redis.dial_timeout":   redisCfg.DialTimeout,
+		"transport.redis.read_timeout":   redisCfg.ReadTimeout,
+		"transport.redis.write_timeout":  redisCfg.WriteTimeout,
+		"transport.redis.claim_min_idle": redisCfg.ClaimMinIdle,
+		"transport.redis.read_block":     redisCfg.ReadBlock,
+	}
+	for name, value := range durations {
+		if value <= 0 {
+			return fmt.Errorf("%s must be positive", name)
+		}
+	}
+	if redisCfg.StreamMaxLen <= 0 {
+		return fmt.Errorf("transport.redis.stream_max_len must be positive")
+	}
+	if redisCfg.DeliveryBatch <= 0 {
+		return fmt.Errorf("transport.redis.delivery_batch must be positive")
+	}
+	if redisCfg.MaxDeliveries <= 0 {
+		return fmt.Errorf("transport.redis.max_deliveries must be positive")
 	}
 	return nil
 }

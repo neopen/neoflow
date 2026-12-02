@@ -10,6 +10,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -24,6 +25,8 @@ type state struct {
 	workflows   map[string]*workflow.Workflow
 	definitions map[string]ports.Definition
 	outbox      []ports.OutboxMessage
+	workers     map[string]*registry.WorkerInstance
+	inbox       map[string]struct{}
 }
 
 // NewStore 创建空的内存存储。
@@ -31,6 +34,8 @@ func NewStore() *Store {
 	return &Store{state: &state{
 		workflows:   make(map[string]*workflow.Workflow),
 		definitions: make(map[string]ports.Definition),
+		workers:     make(map[string]*registry.WorkerInstance),
+		inbox:       make(map[string]struct{}),
 	}}
 }
 
@@ -43,6 +48,8 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		workflows:   cloneWorkflows(s.state.workflows),
 		definitions: cloneDefinitions(s.state.definitions),
 		outbox:      append([]ports.OutboxMessage(nil), s.state.outbox...),
+		workers:     cloneWorkers(s.state.workers),
+		inbox:       cloneInbox(s.state.inbox),
 	}
 	if err := fn(ctx, transaction{state: staged}); err != nil {
 		return err
@@ -71,6 +78,8 @@ type transaction struct {
 func (t transaction) Workflows() ports.WorkflowRepository     { return workflowRepository(t) }
 func (t transaction) Definitions() ports.DefinitionRepository { return definitionRepository(t) }
 func (t transaction) Outbox() ports.OutboxRepository          { return outboxRepository(t) }
+func (t transaction) Workers() ports.WorkerRepository         { return workerRepository(t) }
+func (t transaction) Inbox() ports.InboxRepository            { return inboxRepository(t) }
 
 type workflowRepository struct {
 	state *state
@@ -137,6 +146,71 @@ func (r outboxRepository) Append(_ context.Context, message ports.OutboxMessage)
 	return nil
 }
 
+type workerRepository struct {
+	state *state
+}
+
+func (r workerRepository) Create(_ context.Context, item *registry.WorkerInstance) error {
+	if _, exists := r.state.workers[item.WorkerInstanceID]; exists {
+		return fmt.Errorf("%w: %s", ports.ErrAlreadyExists, item.WorkerInstanceID)
+	}
+	for _, existing := range r.state.workers {
+		if existing.RegistrationID == item.RegistrationID {
+			return fmt.Errorf("%w: registration %s", ports.ErrAlreadyExists, item.RegistrationID)
+		}
+	}
+	r.state.workers[item.WorkerInstanceID] = item.Clone()
+	return nil
+}
+
+func (r workerRepository) Get(_ context.Context, workerInstanceID string) (*registry.WorkerInstance, error) {
+	item, exists := r.state.workers[workerInstanceID]
+	if !exists {
+		return nil, fmt.Errorf("%w: %s", ports.ErrNotFound, workerInstanceID)
+	}
+	return item.Clone(), nil
+}
+
+func (r workerRepository) GetByRegistration(_ context.Context, registrationID string) (*registry.WorkerInstance, error) {
+	for _, item := range r.state.workers {
+		if item.RegistrationID == registrationID {
+			return item.Clone(), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: registration %s", ports.ErrNotFound, registrationID)
+}
+
+func (r workerRepository) Update(_ context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
+	existing, exists := r.state.workers[item.WorkerInstanceID]
+	if !exists {
+		return fmt.Errorf("%w: %s", ports.ErrNotFound, item.WorkerInstanceID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: expected revision %d, current %d", ports.ErrRevisionConflict, expectedRevision, existing.Revision)
+	}
+	for _, other := range r.state.workers {
+		if other.WorkerInstanceID != item.WorkerInstanceID && other.RegistrationID == item.RegistrationID {
+			return fmt.Errorf("%w: registration %s", ports.ErrAlreadyExists, item.RegistrationID)
+		}
+	}
+	r.state.workers[item.WorkerInstanceID] = item.Clone()
+	return nil
+}
+
+type inboxRepository struct {
+	state *state
+}
+
+func (r inboxRepository) Seen(_ context.Context, messageID string) (bool, error) {
+	_, seen := r.state.inbox[messageID]
+	return seen, nil
+}
+
+func (r inboxRepository) MarkProcessed(_ context.Context, messageID string) error {
+	r.state.inbox[messageID] = struct{}{}
+	return nil
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -163,6 +237,22 @@ func cloneWorkflows(source map[string]*workflow.Workflow) map[string]*workflow.W
 	cloned := make(map[string]*workflow.Workflow, len(source))
 	for key, item := range source {
 		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneWorkers(source map[string]*registry.WorkerInstance) map[string]*registry.WorkerInstance {
+	cloned := make(map[string]*registry.WorkerInstance, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneInbox(source map[string]struct{}) map[string]struct{} {
+	cloned := make(map[string]struct{}, len(source))
+	for key := range source {
+		cloned[key] = struct{}{}
 	}
 	return cloned
 }

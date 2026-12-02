@@ -46,6 +46,15 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Level != "info" {
 		t.Errorf("log level = %q", cfg.Log.Level)
 	}
+	if cfg.Transport.Redis.URL != "" {
+		t.Errorf("redis url = %q, want empty", cfg.Transport.Redis.URL)
+	}
+	if cfg.Transport.Redis.Prefix != "neoflow" || cfg.Transport.Redis.ConsumerGroup != "neoflow" {
+		t.Errorf("unexpected redis defaults: %+v", cfg.Transport.Redis)
+	}
+	if cfg.Transport.Redis.MaxDeliveries != 5 || cfg.Transport.Redis.ClaimMinIdle.Std() != 30*time.Second {
+		t.Errorf("unexpected redis retry defaults: %+v", cfg.Transport.Redis)
+	}
 }
 
 const yamlConfig = `
@@ -65,6 +74,11 @@ database:
   connect_timeout: 3s
 contracts:
   dir: /srv/contracts/schemas
+transport:
+  redis:
+    url: redis://localhost:6379/0
+    prefix: yaml-prefix
+    consumer_group: yaml-group
 `
 
 func TestYAMLConfigOverridesDefaults(t *testing.T) {
@@ -87,18 +101,27 @@ func TestYAMLConfigOverridesDefaults(t *testing.T) {
 	if cfg.Contracts.Dir != "/srv/contracts/schemas" {
 		t.Errorf("contracts dir = %q", cfg.Contracts.Dir)
 	}
+	if cfg.Transport.Redis.URL != "redis://localhost:6379/0" || cfg.Transport.Redis.Prefix != "yaml-prefix" || cfg.Transport.Redis.ConsumerGroup != "yaml-group" {
+		t.Errorf("unexpected transport config: %+v", cfg.Transport.Redis)
+	}
 }
 
 func TestEnvOverridesYAML(t *testing.T) {
 	cfg, err := LoadWith(
 		lookupFrom(map[string]string{
-			"NEOFLOW_CONFIG":             "config.yaml",
-			"NEOFLOW_ENV":                "staging",
-			"NEOFLOW_HTTP_ADDR":          ":7000",
-			"NEOFLOW_LOG_LEVEL":          "DEBUG",
-			"NEOFLOW_DB_MAX_CONNS":       "64",
-			"NEOFLOW_DB_CONNECT_TIMEOUT": "2s",
-			"NEOFLOW_SHUTDOWN_TIMEOUT":   "4s",
+			"NEOFLOW_CONFIG":               "config.yaml",
+			"NEOFLOW_ENV":                  "staging",
+			"NEOFLOW_HTTP_ADDR":            ":7000",
+			"NEOFLOW_LOG_LEVEL":            "DEBUG",
+			"NEOFLOW_DB_MAX_CONNS":         "64",
+			"NEOFLOW_DB_CONNECT_TIMEOUT":   "2s",
+			"NEOFLOW_SHUTDOWN_TIMEOUT":     "4s",
+			"NEOFLOW_REDIS_URL":            "redis://redis:6379/1",
+			"NEOFLOW_REDIS_PREFIX":         "env-prefix",
+			"NEOFLOW_REDIS_CONSUMER_GROUP": "env-group",
+			"NEOFLOW_REDIS_CLAIM_MIN_IDLE": "45s",
+			"NEOFLOW_REDIS_MAX_DELIVERIES": "9",
+			"NEOFLOW_REDIS_POOL_SIZE":      "20",
 		}),
 		readFrom(map[string]string{"config.yaml": yamlConfig}),
 	)
@@ -119,6 +142,15 @@ func TestEnvOverridesYAML(t *testing.T) {
 	}
 	if cfg.Server.ShutdownTimeout.Std() != 4*time.Second {
 		t.Errorf("shutdown timeout = %v", cfg.Server.ShutdownTimeout.Std())
+	}
+	if cfg.Transport.Redis.URL != "redis://redis:6379/1" || cfg.Transport.Redis.Prefix != "env-prefix" {
+		t.Errorf("redis env override failed: %+v", cfg.Transport.Redis)
+	}
+	if cfg.Transport.Redis.ConsumerGroup != "env-group" || cfg.Transport.Redis.ClaimMinIdle.Std() != 45*time.Second {
+		t.Errorf("redis consumer config = %+v", cfg.Transport.Redis)
+	}
+	if cfg.Transport.Redis.MaxDeliveries != 9 || cfg.Transport.Redis.PoolSize != 20 {
+		t.Errorf("redis retry config = %+v", cfg.Transport.Redis)
 	}
 }
 
@@ -167,13 +199,16 @@ func TestReadConfigFileError(t *testing.T) {
 
 func TestInvalidValuesRejected(t *testing.T) {
 	tests := map[string]map[string]string{
-		"log level":       {"NEOFLOW_LOG_LEVEL": "verbose"},
-		"duration":        {"NEOFLOW_SHUTDOWN_TIMEOUT": "ten seconds"},
-		"zero duration":   {"NEOFLOW_SHUTDOWN_TIMEOUT": "0s"},
-		"max conns int":   {"NEOFLOW_DB_MAX_CONNS": "many"},
-		"max conns low":   {"NEOFLOW_DB_MAX_CONNS": "0"},
-		"max conns high":  {"NEOFLOW_DB_MAX_CONNS": "1001"},
-		"connect timeout": {"NEOFLOW_DB_CONNECT_TIMEOUT": "instant"},
+		"log level":        {"NEOFLOW_LOG_LEVEL": "verbose"},
+		"duration":         {"NEOFLOW_SHUTDOWN_TIMEOUT": "ten seconds"},
+		"zero duration":    {"NEOFLOW_SHUTDOWN_TIMEOUT": "0s"},
+		"max conns int":    {"NEOFLOW_DB_MAX_CONNS": "many"},
+		"max conns low":    {"NEOFLOW_DB_MAX_CONNS": "0"},
+		"max conns high":   {"NEOFLOW_DB_MAX_CONNS": "1001"},
+		"connect timeout":  {"NEOFLOW_DB_CONNECT_TIMEOUT": "instant"},
+		"redis pool low":   {"NEOFLOW_REDIS_URL": "redis://localhost:6379/0", "NEOFLOW_REDIS_POOL_SIZE": "0"},
+		"redis duration":   {"NEOFLOW_REDIS_URL": "redis://localhost:6379/0", "NEOFLOW_REDIS_CLAIM_MIN_IDLE": "soon"},
+		"redis deliveries": {"NEOFLOW_REDIS_URL": "redis://localhost:6379/0", "NEOFLOW_REDIS_MAX_DELIVERIES": "0"},
 	}
 	for name, env := range tests {
 		t.Run(name, func(t *testing.T) {

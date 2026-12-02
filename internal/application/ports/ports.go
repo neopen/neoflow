@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -25,6 +26,8 @@ type Store interface {
 	Workflows() WorkflowRepository
 	Definitions() DefinitionRepository
 	Outbox() OutboxRepository
+	Workers() WorkerRepository
+	Inbox() InboxRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -64,6 +67,20 @@ type OutboxMessage struct {
 // OutboxRepository 追加待投递事件，写入必须与业务更新同事务。
 type OutboxRepository interface {
 	Append(ctx context.Context, message OutboxMessage) error
+}
+
+// WorkerRepository 持久化 NeoTask 运行时实例，按实例标识隔离查询。
+type WorkerRepository interface {
+	Create(ctx context.Context, item *registry.WorkerInstance) error
+	Get(ctx context.Context, workerInstanceID string) (*registry.WorkerInstance, error)
+	GetByRegistration(ctx context.Context, registrationID string) (*registry.WorkerInstance, error)
+	Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error
+}
+
+// InboxRepository 记录已成功处理的消息，用于至少一次投递下的幂等去重。
+type InboxRepository interface {
+	Seen(ctx context.Context, messageID string) (bool, error)
+	MarkProcessed(ctx context.Context, messageID string) error
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

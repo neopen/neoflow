@@ -1,0 +1,136 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/domain/registry"
+)
+
+type workerRepository struct {
+	query querier
+}
+
+func (r *workerRepository) Create(ctx context.Context, item *registry.WorkerInstance) error {
+	_, err := r.query.Exec(ctx,
+		`INSERT INTO worker_instances (
+			worker_instance_id, neotask_instance_id, worker_id, runtime_version,
+			registration_id, registration_hash, status, sequence, advertisements,
+			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
+		item.RegistrationID, item.RegistrationHash, string(item.Status), int64(item.Sequence), item.Advertisements,
+		item.RegisteredAt, nullableTime(item.LastHeartbeatAt), nullableTime(item.ExpiresAt),
+		int64(item.Revision), item.CreatedAt, item.UpdatedAt)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: worker %s", ports.ErrAlreadyExists, item.WorkerInstanceID)
+		}
+		return fmt.Errorf("insert worker instance %s: %w", item.WorkerInstanceID, err)
+	}
+	return nil
+}
+
+func (r *workerRepository) Get(ctx context.Context, workerInstanceID string) (*registry.WorkerInstance, error) {
+	row := r.query.QueryRow(ctx,
+		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
+			registration_id, registration_hash, status, sequence, advertisements,
+			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
+		 FROM worker_instances WHERE worker_instance_id = $1`, workerInstanceID)
+	return scanWorker(row, workerInstanceID)
+}
+
+func (r *workerRepository) GetByRegistration(ctx context.Context, registrationID string) (*registry.WorkerInstance, error) {
+	row := r.query.QueryRow(ctx,
+		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
+			registration_id, registration_hash, status, sequence, advertisements,
+			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
+		 FROM worker_instances WHERE registration_id = $1`, registrationID)
+	return scanWorker(row, registrationID)
+}
+
+func (r *workerRepository) Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
+	tag, err := r.query.Exec(ctx,
+		`UPDATE worker_instances SET
+			neotask_instance_id = $2, worker_id = $3, runtime_version = $4,
+			registration_id = $5, registration_hash = $6, status = $7, sequence = $8,
+			advertisements = $9, registered_at = $10, last_heartbeat_at = $11,
+			expires_at = $12, revision = $13, updated_at = $14
+		 WHERE worker_instance_id = $1 AND revision = $15`,
+		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
+		item.RegistrationID, item.RegistrationHash, string(item.Status), int64(item.Sequence),
+		item.Advertisements, item.RegisteredAt, nullableTime(item.LastHeartbeatAt),
+		nullableTime(item.ExpiresAt), int64(item.Revision), item.UpdatedAt, int64(expectedRevision))
+	if err != nil {
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: registration %s", ports.ErrAlreadyExists, item.RegistrationID)
+		}
+		return fmt.Errorf("update worker instance %s: %w", item.WorkerInstanceID, err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+
+	var exists bool
+	if err := r.query.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM worker_instances WHERE worker_instance_id = $1)`,
+		item.WorkerInstanceID).Scan(&exists); err != nil {
+		return fmt.Errorf("check worker instance %s: %w", item.WorkerInstanceID, err)
+	}
+	if !exists {
+		return fmt.Errorf("%w: %s", ports.ErrNotFound, item.WorkerInstanceID)
+	}
+	return fmt.Errorf("%w: expected revision %d", ports.ErrRevisionConflict, expectedRevision)
+}
+
+type workerScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanWorker(row workerScanner, lookup string) (*registry.WorkerInstance, error) {
+	var (
+		item            registry.WorkerInstance
+		status          string
+		sequence        int64
+		revision        int64
+		lastHeartbeatAt *time.Time
+		expiresAt       *time.Time
+	)
+	if err := row.Scan(
+		&item.WorkerInstanceID, &item.NeoTaskInstanceID, &item.WorkerID, &item.RuntimeVersion,
+		&item.RegistrationID, &item.RegistrationHash, &status, &sequence, &item.Advertisements,
+		&item.RegisteredAt, &lastHeartbeatAt, &expiresAt, &revision, &item.CreatedAt, &item.UpdatedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: %s", ports.ErrNotFound, lookup)
+		}
+		return nil, fmt.Errorf("query worker instance %s: %w", lookup, err)
+	}
+	if sequence < 0 || revision <= 0 {
+		return nil, fmt.Errorf("worker instance %s: invalid persisted sequence/revision", lookup)
+	}
+	item.Status = registry.Status(status)
+	item.Sequence = uint64(sequence)
+	item.Revision = uint64(revision)
+	if lastHeartbeatAt != nil {
+		item.LastHeartbeatAt = lastHeartbeatAt.UTC()
+	}
+	if expiresAt != nil {
+		item.ExpiresAt = expiresAt.UTC()
+	}
+	item.Advertisements = json.RawMessage(append([]byte(nil), item.Advertisements...))
+	return &item, nil
+}
+
+func nullableTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return value.UTC()
+}

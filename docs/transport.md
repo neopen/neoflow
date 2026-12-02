@@ -1,0 +1,115 @@
+# 传输层
+
+**版本**：v1.0  
+**状态**：Redis Streams 适配器已实现；当前承载 NeoTask 注册与心跳。  
+**契约基线**：HelpenX Shared Contracts 0.1.0  
+**执行接口**：HEPX-SC-INT-002
+
+## 1. 边界
+
+传输层只负责把已编码的消息送达对端，不解释业务状态。
+
+- 端口：`application/ports.Transport`，应用与领域不依赖 Redis SDK。
+- 适配器：`infrastructure/redisstream`，当前唯一生产适配器。
+- 协议结构：以 Shared Contracts Schema 为准；Redis 键名与消费组属于部署配置。
+- PostgreSQL 始终是控制状态权威；Redis 只承载消息，不承载执行授权。
+
+新增 MQ、RPC 或 HTTP 适配器时，只需实现同一端口，业务用例与消息处理保持不变。
+
+## 2. 端口
+
+```go
+type Transport interface {
+    Publish(ctx context.Context, topic string, envelope Envelope) error
+    Subscribe(ctx context.Context, subscription Subscription, handler Handler) error
+    Capabilities() Capabilities
+    Close(ctx context.Context) error
+}
+```
+
+`Envelope` 包含 `MessageID`、`Type`、`Subject`、`Payload` 与 `Headers`。业务字段全部在 `Payload`，且必须通过 Schema 校验。`Capabilities` 暴露顺序、投递语义与最大载荷，便于后续调度策略降级。
+
+## 3. Redis Streams 布局
+
+物理键：`{prefix}:{environment}:{topic}`。
+
+| Topic | Stream 键示例 | 方向 | 当前用途 |
+|---|---|---|---|
+| `in:runtime.register` | `neoflow:development:in:runtime.register` | NeoTask → NeoFlow | 运行时注册 |
+| `in:runtime.heartbeat` | `neoflow:development:in:runtime.heartbeat` | NeoTask → NeoFlow | 心跳与注销 |
+| `out:heartbeat.acknowledgement` | `neoflow:development:out:heartbeat.acknowledgement` | NeoFlow → NeoTask | 心跳确认 |
+| `dlq` | `neoflow:development:dlq` | NeoFlow 内部 | 重投耗尽或永久非法消息 |
+
+Stream 条目字段：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `message_id` | 是 | 幂等键；注册取 `registration_id`，心跳取 `heartbeat_id` |
+| `message_type` | 是 | 如 `runtime.register`、`runtime.heartbeat` |
+| `subject` | 否 | 关联实例标识 |
+| `payload` | 是 | Shared Contracts JSON 文档 |
+| `headers` | 否 | JSON 对象，承载 Trace 等传输元数据 |
+
+## 4. 消费语义
+
+1. `XGROUP CREATE` 从 `0` 开始，启动后可补消费积压消息。
+2. `XREADGROUP` 阻塞读取，成功后执行消息处理。
+3. 处理成功才 `XACK`；业务失败保留在 Pending List，等待重投。
+4. 超过 `claim_min_idle` 的 Pending 由 `XAUTOCLAIM` 回收。
+5. 投递次数超过 `max_deliveries` 进入死信流；`ErrInvalidMessage` 立即进入死信。
+6. 消费成功后写入 `inbox_messages`，按 `message_id` 去重；失败消息不写 Inbox。
+
+投递语义为 **at-least-once**，不保证顺序。业务处理必须幂等：注册按 `registration_id` 幂等，心跳按 `sequence` 单调丢弃旧消息。
+
+## 5. 注册与心跳流程
+
+```mermaid
+sequenceDiagram
+    participant NT as NeoTask
+    participant R as Redis Streams
+    participant NF as NeoFlow
+    NT->>R: XADD in:runtime.register
+    R->>NF: XREADGROUP
+    NF->>NF: Schema 校验、注册实例、写 Inbox、XACK
+    loop 周期心跳
+        NT->>R: XADD in:runtime.heartbeat
+        R->>NF: XREADGROUP
+        NF->>NF: 校验注册与序号、更新实例
+        NF->>R: XADD out:heartbeat.acknowledgement
+        NF->>NF: 写 Inbox、XACK
+    end
+```
+
+注册没有独立响应；NeoTask 通过后续心跳的 `RECEIVED` / `REJECTED` 确认注册是否生效。心跳 `sequence` 不大于已处理值时不更新状态，但仍返回 `RECEIVED`。
+
+## 6. 配置
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `NEOFLOW_REDIS_URL` | 空 | `redis://` 或 `rediss://`，为空时禁用传输 |
+| `NEOFLOW_REDIS_PREFIX` | `neoflow` | 键前缀 |
+| `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | 消费组名 |
+| `NEOFLOW_REDIS_CONSUMER_NAME` | 主机名-进程号 | 消费者名，多副本部署时必须唯一 |
+| `NEOFLOW_REDIS_POOL_SIZE` | `10` | 连接池大小 |
+| `NEOFLOW_REDIS_CLAIM_MIN_IDLE` | `30s` | Pending 回收空闲阈值 |
+| `NEOFLOW_REDIS_READ_BLOCK` | `5s` | 阻塞读取时长 |
+| `NEOFLOW_REDIS_STREAM_MAX_LEN` | `10000` | Stream 近似最大长度 |
+| `NEOFLOW_REDIS_DELIVERY_BATCH` | `16` | 单次读取/回收批量 |
+| `NEOFLOW_REDIS_MAX_DELIVERIES` | `5` | 超过后进入死信 |
+
+启用 Redis 传输必须同时配置 `NEOFLOW_DB_DSN`，因为实例注册与 Inbox 去重依赖 PostgreSQL。Redis 连通性纳入 `/readyz`；Redis 不可用时进程不退出，消费循环退避重连，恢复后继续消费。
+
+## 7. 扩展其他传输
+
+1. 在 `internal/infrastructure/` 新增适配器并实现 `ports.Transport`。
+2. 保持 `Envelope` 与 Shared Contracts 不变；只映射逻辑 Topic 到物理资源。
+3. 通过配置选择适配器，不得在应用服务中判断适配器类型。
+4. 复用 `messaging.WithInbox` 与业务 Handler，保证幂等语义一致。
+5. 使用同一套一致性测试：重复投递、ACK 丢失、重试、死信、关闭与重连。
+
+## 8. 当前未覆盖
+
+- Assignment / Lease / Execution 消息处理，等待对应领域模型落地。
+- Capability Advertisement 独立消息：契约消息目录尚无对应 message type，暂不实现。
+- Outbox Dispatcher：当前 Outbox 已可靠写入，投递器将在 Assignment 产生协议消息后接入。
+- Redis 缓存层（心跳/能力快照）。

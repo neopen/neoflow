@@ -1,0 +1,23 @@
+// Package protocol 集中定义 NeoFlow ↔ NeoTask 的消息类型、逻辑主题与 Schema 标识。
+package protocol
+
+// 逻辑主题；传输适配器负责映射为物理 Stream 或队列。
+const (
+	TopicRuntimeRegisterIn  = "in:runtime.register"
+	TopicRuntimeHeartbeatIn = "in:runtime.heartbeat"
+	TopicHeartbeatAckOut    = "out:heartbeat.acknowledgement"
+)
+
+// 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
+const (
+	TypeRuntimeRegister  = "runtime.register"
+	TypeRuntimeHeartbeat = "runtime.heartbeat"
+	TypeHeartbeatAck     = "heartbeat.acknowledgement"
+)
+
+// Shared Contracts Schema 标识。
+const (
+	SchemaRuntimeRegistration = "https://contracts.helpenx.com/schemas/capability/runtime-registration.schema.json"
+	SchemaWorkerHeartbeat     = "https://contracts.helpenx.com/schemas/heartbeat/worker-heartbeat.schema.json"
+	SchemaHeartbeatAck        = "https://contracts.helpenx.com/schemas/heartbeat/heartbeat-acknowledgement.schema.json"
+)

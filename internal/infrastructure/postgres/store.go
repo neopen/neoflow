@@ -57,6 +57,8 @@ type store struct {
 func (s *store) Workflows() ports.WorkflowRepository     { return &workflowRepository{query: s.tx} }
 func (s *store) Definitions() ports.DefinitionRepository { return &definitionRepository{query: s.tx} }
 func (s *store) Outbox() ports.OutboxRepository          { return &outboxRepository{query: s.tx} }
+func (s *store) Workers() ports.WorkerRepository         { return &workerRepository{query: s.tx} }
+func (s *store) Inbox() ports.InboxRepository            { return &inboxRepository{query: s.tx} }
 
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError

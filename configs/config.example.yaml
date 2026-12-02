@@ -19,3 +19,22 @@ database:
 
 contracts:
   dir: ../helpenx-shared-contracts/schemas
+
+transport:
+  redis:
+    # 留空时禁用 Redis 传输；配置后要求同时配置 database.dsn。
+    url: ""
+    # 物理键布局：{prefix}:{environment}:{topic}
+    prefix: neoflow
+    consumer_group: neoflow
+    # 留空时使用 "主机名-进程号"。
+    consumer_name: ""
+    pool_size: 10
+    dial_timeout: 5s
+    read_timeout: 5s
+    write_timeout: 5s
+    claim_min_idle: 30s
+    read_block: 5s
+    stream_max_len: 10000
+    delivery_batch: 16
+    max_deliveries: 5

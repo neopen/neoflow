@@ -17,6 +17,19 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   neoflow:
     build:
       context: .
@@ -28,6 +41,8 @@ services:
       NEOFLOW_LOG_LEVEL: info
       NEOFLOW_DB_DSN: postgres://neoflow:neoflow@postgres:5432/neoflow?sslmode=disable
       NEOFLOW_CONTRACTS_DIR: /contracts/schemas
+      NEOFLOW_REDIS_URL: redis://redis:6379/0
+      NEOFLOW_REDIS_CONSUMER_NAME: neoflow-1
     ports:
       - "8080:8080"
     volumes:
@@ -36,6 +51,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres-data:
+  redis-data:

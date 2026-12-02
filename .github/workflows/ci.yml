@@ -25,6 +25,15 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout neoflow
         uses: actions/checkout@v4
@@ -62,6 +71,7 @@ jobs:
         env:
           NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-shared-contracts/schemas
           NEOFLOW_TEST_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
+          NEOFLOW_TEST_REDIS_URL: redis://localhost:6379/0
         run: go test -race ./...
 
       - name: Build

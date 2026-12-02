@@ -12,13 +12,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/neopen/neoflow/internal/api"
+	"github.com/neopen/neoflow/internal/application/ports"
+	registryapp "github.com/neopen/neoflow/internal/application/registry"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/config"
 	"github.com/neopen/neoflow/internal/contracts"
 	"github.com/neopen/neoflow/internal/health"
 	"github.com/neopen/neoflow/internal/infrastructure/postgres"
+	"github.com/neopen/neoflow/internal/infrastructure/redisstream"
+	"github.com/neopen/neoflow/internal/messaging"
+	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
 	"github.com/neopen/neoflow/internal/platform/idgen"
+	"github.com/neopen/neoflow/internal/protocol"
 	"github.com/neopen/neoflow/internal/version"
 )
 
@@ -26,10 +32,17 @@ const readinessTimeout = 3 * time.Second
 
 // App 负责装配依赖并管理进程生命周期。
 type App struct {
-	cfg    config.Config
-	logger *slog.Logger
-	server *http.Server
-	pool   *pgxpool.Pool
+	cfg           config.Config
+	logger        *slog.Logger
+	server        *http.Server
+	pool          *pgxpool.Pool
+	transport     ports.Transport
+	subscriptions []subscription
+}
+
+type subscription struct {
+	spec    ports.Subscription
+	handler ports.Handler
 }
 
 // New 加载契约、建立可选数据库连接并装配 HTTP 服务。
@@ -44,6 +57,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	var pool *pgxpool.Pool
 	var workflows api.WorkflowService
+	var transport ports.Transport
+	var subscriptions []subscription
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
 		if err != nil {
@@ -58,7 +73,24 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			return nil, fmt.Errorf("create workflow service: %w", err)
 		}
 		logger.Info("database connected", "max_conns", cfg.Database.MaxConns)
+
+		if cfg.Transport.Redis.URL != "" {
+			var checker health.Checker
+			transport, checker, subscriptions, err = newTransport(cfg, logger, registry, transactor)
+			if err != nil {
+				pool.Close()
+				return nil, err
+			}
+			checkers = append(checkers, checker)
+			logger.Info("redis transport enabled",
+				"prefix", cfg.Transport.Redis.Prefix,
+				"consumer_group", cfg.Transport.Redis.ConsumerGroup,
+				"topics", len(subscriptions))
+		}
 	} else {
+		if cfg.Transport.Redis.URL != "" {
+			return nil, errors.New("redis transport requires a database dsn for inbox and worker registry")
+		}
 		logger.Warn("database dsn not configured; workflow API disabled and readiness excludes database")
 	}
 
@@ -78,37 +110,126 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		IdleTimeout:       cfg.Server.IdleTimeout.Std(),
 	}
 
-	return &App{cfg: cfg, logger: logger, server: server, pool: pool}, nil
+	return &App{
+		cfg:           cfg,
+		logger:        logger,
+		server:        server,
+		pool:          pool,
+		transport:     transport,
+		subscriptions: subscriptions,
+	}, nil
 }
 
-// Run 启动 HTTP 服务并阻塞到收到退出信号或服务异常。
+func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, error) {
+	redisCfg := cfg.Transport.Redis
+	client, err := redisstream.NewClient(redisCfg.URL, redisstream.ClientOptions{
+		PoolSize:     redisCfg.PoolSize,
+		DialTimeout:  redisCfg.DialTimeout.Std(),
+		ReadTimeout:  redisCfg.ReadTimeout.Std(),
+		WriteTimeout: redisCfg.WriteTimeout.Std(),
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	transport, err := redisstream.New(client, redisstream.Options{
+		Prefix:        redisCfg.Prefix,
+		Environment:   cfg.Environment,
+		ConsumerGroup: redisCfg.ConsumerGroup,
+		ConsumerName:  redisCfg.ConsumerName,
+		MaxLen:        redisCfg.StreamMaxLen,
+		ClaimMinIdle:  redisCfg.ClaimMinIdle.Std(),
+		ReadBlock:     redisCfg.ReadBlock.Std(),
+		Reconnect:     2 * time.Second,
+		Batch:         redisCfg.DeliveryBatch,
+		MaxDeliveries: redisCfg.MaxDeliveries,
+		Logger:        logger,
+	})
+	if err != nil {
+		_ = client.Close()
+		return nil, nil, nil, err
+	}
+
+	service, err := registryapp.NewService(tx, clock.System{})
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, err
+	}
+	handler, err := registrymsg.NewHandler(service, transport, registry, idgen.UUIDv7{}, clock.System{}, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, err
+	}
+
+	subscriptions := []subscription{
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicRuntimeRegisterIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, handler.HandleRegistration),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicRuntimeHeartbeatIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, handler.HandleHeartbeat),
+		},
+	}
+	return transport, redisstream.NewChecker(client), subscriptions, nil
+}
+
+// Run 启动 HTTP 服务与消息消费，并阻塞到退出信号或服务异常。
 func (a *App) Run(ctx context.Context) error {
 	defer a.close()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	serverErr := make(chan error, 1)
 	go func() {
 		serverErr <- a.server.ListenAndServe()
 	}()
-	a.logger.Info("neoflow started", "addr", a.cfg.Server.Addr, "version", version.Version)
+
+	consumerErr := make(chan error, len(a.subscriptions))
+	for _, sub := range a.subscriptions {
+		current := sub
+		go func() {
+			if err := a.transport.Subscribe(runCtx, current.spec, current.handler); err != nil {
+				consumerErr <- fmt.Errorf("subscribe %s: %w", current.spec.Topic, err)
+			}
+		}()
+	}
+	a.logger.Info("neoflow started",
+		"addr", a.cfg.Server.Addr,
+		"version", version.Version,
+		"subscriptions", len(a.subscriptions))
 
 	select {
 	case <-ctx.Done():
 		a.logger.Info("shutdown requested")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.ShutdownTimeout.Std())
-		defer cancel()
-		if err := a.server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutdown http server: %w", err)
-		}
-		return nil
+		cancel()
+		return a.shutdownServer()
 	case err := <-serverErr:
+		cancel()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return fmt.Errorf("http server: %w", err)
+	case err := <-consumerErr:
+		cancel()
+		_ = a.shutdownServer()
+		return err
 	}
 }
 
+func (a *App) shutdownServer() error {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.ShutdownTimeout.Std())
+	defer cancel()
+	if err := a.server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown http server: %w", err)
+	}
+	return nil
+}
+
 func (a *App) close() {
+	if a.transport != nil {
+		_ = a.transport.Close(context.Background())
+	}
 	if a.pool != nil {
 		a.pool.Close()
 	}
