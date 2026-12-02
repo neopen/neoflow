@@ -26,6 +26,7 @@
 - 定义持久化迁移：`workflow_versions`（`workflow_id + version` 唯一）、`workflow_nodes`、`node_dependencies`（禁止自环）。
 - PostgreSQL Store：事务执行器与 Workflow/Outbox 仓储，覆盖唯一冲突、乐观锁冲突与事务回滚。
 - 定义版本仓储：`ports.DefinitionRepository` 与内存/PostgreSQL 适配器，按 `workflow_id + version` 只增读，节点与依赖同事务写入。
+- 工作流创建用例：以 `neoflow.io/v1alpha1` YAML 为入口，校验通过后聚合、定义版本与 outbox 事件同事务写入，名称与版本由文档推导。
 
 ### Changed
 

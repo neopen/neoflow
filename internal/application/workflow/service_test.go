@@ -5,16 +5,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/definition"
+	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/statemachine"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
 )
+
+const validDocument = `apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  name: pipeline
+  version: 1
+spec:
+  nodes:
+    - id: a
+      taskType: noop
+    - id: b
+      taskType: noop
+      agent: agent-1
+  edges:
+    - from: START
+      to: a
+    - from: a
+      to: b
+    - from: b
+      to: END
+`
 
 type sequentialIDs struct {
 	next int
@@ -44,7 +66,21 @@ func newTestService(t *testing.T) (*Service, *memory.Store, *clock.Fake, *sequen
 }
 
 func validInput() CreateInput {
-	return CreateInput{TenantID: "tenant-1", Name: "pipeline", DefinitionVersion: "1.0.0"}
+	return CreateInput{TenantID: "tenant-1", Document: []byte(validDocument)}
+}
+
+func loadDefinition(t *testing.T, store *memory.Store, workflowID string, version uint64) (ports.Definition, error) {
+	t.Helper()
+	var result ports.Definition
+	err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		item, err := tx.Definitions().Get(ctx, workflowID, version)
+		if err != nil {
+			return err
+		}
+		result = item
+		return nil
+	})
+	return result, err
 }
 
 func TestCreate(t *testing.T) {
@@ -56,6 +92,9 @@ func TestCreate(t *testing.T) {
 	}
 	if item.Status != workflow.StatusReady || item.Revision != 2 {
 		t.Errorf("unexpected workflow: %+v", item)
+	}
+	if item.Name != "pipeline" || item.DefinitionVersion != "1" {
+		t.Errorf("workflow must derive name/version from definition: %+v", item)
 	}
 
 	messages := store.OutboxMessages()
@@ -77,16 +116,110 @@ func TestCreate(t *testing.T) {
 	}
 }
 
-func TestCreateRejectsInvalidInput(t *testing.T) {
+func TestCreatePersistsDefinition(t *testing.T) {
 	service, store, _, _ := newTestService(t)
 
-	_, err := service.Create(context.Background(), CreateInput{TenantID: "tenant-1", DefinitionVersion: "1.0.0"})
-	if err == nil || !strings.Contains(err.Error(), "name must not be empty") {
-		t.Fatalf("error = %v, want name validation", err)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
 	}
-	if len(store.OutboxMessages()) != 0 {
-		t.Error("no event should be written for invalid input")
+
+	snapshot, err := loadDefinition(t, store, item.ID, 1)
+	if err != nil {
+		t.Fatalf("Definitions().Get() error = %v", err)
 	}
+	if snapshot.Name != "pipeline" || snapshot.WorkflowID != item.ID || snapshot.Version != 1 {
+		t.Errorf("unexpected definition: %+v", snapshot)
+	}
+	if len(snapshot.Nodes) != 2 || snapshot.Nodes[1].Agent != "agent-1" {
+		t.Errorf("unexpected nodes: %+v", snapshot.Nodes)
+	}
+	if snapshot.Nodes[0].Join != dag.JoinAll {
+		t.Errorf("join = %q, want %q", snapshot.Nodes[0].Join, dag.JoinAll)
+	}
+	if len(snapshot.Edges) != 3 {
+		t.Errorf("edges = %+v, want 3", snapshot.Edges)
+	}
+}
+
+func TestCreateRejectsInvalidDefinition(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+		check    func(t *testing.T, err error)
+	}{
+		{
+			name: "missing name",
+			document: `apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  version: 1
+spec:
+  nodes: []
+  edges: []
+`,
+			check: func(t *testing.T, err error) {
+				var definitionErr *definition.Error
+				if !errors.As(err, &definitionErr) || definitionErr.Code != "name_empty" {
+					t.Fatalf("error = %v, want definition code name_empty", err)
+				}
+			},
+		},
+		{
+			name: "cyclic graph",
+			document: `apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  name: cycle
+  version: 1
+spec:
+  nodes:
+    - id: a
+      taskType: noop
+    - id: b
+      taskType: noop
+  edges:
+    - from: START
+      to: a
+    - from: a
+      to: b
+    - from: b
+      to: a
+`,
+			check: func(t *testing.T, err error) {
+				var validationErr *dag.ValidationError
+				if !errors.As(err, &validationErr) || !hasIssue(validationErr, "cycle_detected") {
+					t.Fatalf("error = %v, want DAG cycle_detected", err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service, store, _, ids := newTestService(t)
+
+			_, err := service.Create(context.Background(), CreateInput{TenantID: "tenant-1", Document: []byte(tc.document)})
+			tc.check(t, err)
+			if ids.next != 0 {
+				t.Errorf("ids generated before validation: %d", ids.next)
+			}
+			if len(store.OutboxMessages()) != 0 {
+				t.Error("no event should be written for invalid definition")
+			}
+			if _, err := loadDefinition(t, store, "id-1", 1); !errors.Is(err, ports.ErrNotFound) {
+				t.Errorf("definition persisted for invalid input: %v", err)
+			}
+		})
+	}
+}
+
+func hasIssue(err *dag.ValidationError, code string) bool {
+	for _, issue := range err.Issues {
+		if issue.Code == code {
+			return true
+		}
+	}
+	return false
 }
 
 func TestCreatePropagatesIDFailure(t *testing.T) {

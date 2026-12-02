@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -39,24 +41,34 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 
 // CreateInput 是创建工作流的输入参数。
 type CreateInput struct {
-	TenantID          string
-	Name              string
-	DefinitionVersion string
+	TenantID string
+	// Document 是 neoflow.io/v1alpha1 YAML 定义，名称与版本由文档自身决定。
+	Document []byte
 }
 
-// Create 创建并完成同步校验，工作流进入 READY；校验失败不落库。
+// Create 校验 YAML 定义后，在同一事务内写入聚合、不可变定义版本与 outbox 事件。
+// 工作流进入 READY；任何校验或写入失败都不留下部分数据。
 func (s *Service) Create(ctx context.Context, input CreateInput) (*workflow.Workflow, error) {
+	parsed, err := definition.Parse(input.Document)
+	if err != nil {
+		return nil, fmt.Errorf("parse definition: %w", err)
+	}
+
 	workflowID, err := s.ids.New()
 	if err != nil {
 		return nil, fmt.Errorf("generate workflow id: %w", err)
+	}
+	definitionID, err := s.ids.New()
+	if err != nil {
+		return nil, fmt.Errorf("generate definition id: %w", err)
 	}
 	now := s.clock.Now()
 
 	aggregate, err := workflow.New(workflow.NewParams{
 		ID:                workflowID,
 		TenantID:          input.TenantID,
-		Name:              input.Name,
-		DefinitionVersion: input.DefinitionVersion,
+		Name:              parsed.Name,
+		DefinitionVersion: strconv.FormatUint(parsed.Version, 10),
 		Now:               now,
 	})
 	if err != nil {
@@ -66,12 +78,24 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*workflow.Work
 		return nil, err
 	}
 
+	snapshot := ports.Definition{
+		ID:         definitionID,
+		WorkflowID: workflowID,
+		Version:    parsed.Version,
+		Name:       parsed.Name,
+		Nodes:      parsed.Graph.Nodes(),
+		Edges:      parsed.Graph.Edges(),
+		CreatedAt:  now,
+	}
 	event, err := s.newEvent(EventWorkflowCreated, aggregate, now)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 		if err := store.Workflows().Create(ctx, aggregate); err != nil {
+			return err
+		}
+		if err := store.Definitions().Create(ctx, snapshot); err != nil {
 			return err
 		}
 		return store.Outbox().Append(ctx, event)
