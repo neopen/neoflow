@@ -26,7 +26,6 @@ func TestWorkflowRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
-	defer pool.Close()
 
 	transactor := NewTransactor(pool)
 	now := time.Now().UTC()
@@ -43,6 +42,7 @@ func TestWorkflowRepositoryIntegration(t *testing.T) {
 		bg := context.Background()
 		_, _ = pool.Exec(bg, `DELETE FROM outbox_messages WHERE id = $1`, outboxID)
 		_, _ = pool.Exec(bg, `DELETE FROM workflows WHERE tenant_id = $1`, tenantID)
+		pool.Close()
 	})
 
 	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {

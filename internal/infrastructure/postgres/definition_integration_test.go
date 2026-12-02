@@ -26,7 +26,6 @@ func TestDefinitionRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
-	defer pool.Close()
 
 	transactor := NewTransactor(pool)
 	now := time.Now().UTC()
@@ -48,6 +47,7 @@ func TestDefinitionRepositoryIntegration(t *testing.T) {
 			(SELECT id FROM workflow_versions WHERE workflow_id = $1)`, workflowID)
 		_, _ = pool.Exec(bg, `DELETE FROM workflow_versions WHERE workflow_id = $1`, workflowID)
 		_, _ = pool.Exec(bg, `DELETE FROM workflows WHERE id = $1`, workflowID)
+		pool.Close()
 	})
 
 	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
