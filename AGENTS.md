@@ -3,7 +3,7 @@
 > Project: HelpenX NeoFlow  
 > Language: Go  
 > Role: Distributed Workflow Control Plane  
-> Contract: HelpenX Shared Contracts 0.1.0
+> Contract: HelpenX Shared Contracts 0.6.0
 
 ---
 

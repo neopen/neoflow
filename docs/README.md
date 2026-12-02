@@ -1,0 +1,19 @@
+# NeoFlow 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [development-plan.md](development-plan.md) | 阶段划分、任务清单 NF-000 ~ NF-177、MVP 范围 |
+| [architecture.md](architecture.md) | 分层架构、依赖规则、设计模式、扩展点 |
+| [domain-model.md](domain-model.md) | 标识符、聚合边界、领域事件、错误语义 |
+| [state-machine.md](state-machine.md) | 通用状态机、Workflow 迁移表、新增状态机步骤 |
+| [database.md](database.md) | 权威存储原则、规划表结构、Outbox、并发与迁移 |
+| [api.md](api.md) | 已实现探针、错误结构、规划 API、NeoTask 接口指向 |
+| [deployment.md](deployment.md) | 构建、镜像、Compose、优雅关闭、发布 |
+| [operations.md](operations.md) | 探针、日志、启动失败与运行时故障处置 |
+
+跨服务协议以契约仓库为准：
+
+- Shared Contracts 基线：0.6.0。
+- NeoFlow ↔ NeoTask 执行接口：HEPX-SC-INT-002，位于 `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`。
+
+`communication-protocol.md` 已废弃，仅保留历史记录，不再作为实现依据。
