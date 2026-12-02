@@ -2,6 +2,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [roadmap.md](roadmap.md) | 版本演进：v0.1 到 v1.0 GA、v2.0 可视化、Redis 传输/缓存、恢复策略与竞品借鉴 |
 | [development-plan.md](development-plan.md) | 阶段划分、任务清单 NF-000 ~ NF-177、MVP 范围 |
 | [architecture.md](architecture.md) | 分层架构、依赖规则、设计模式、扩展点 |
 | [domain-model.md](domain-model.md) | 标识符、聚合边界、领域事件、错误语义 |
@@ -16,4 +17,4 @@
 - Shared Contracts 基线：0.6.0。
 - NeoFlow ↔ NeoTask 执行接口：HEPX-SC-INT-002，位于 `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`。
 
-`communication-protocol.md` 已废弃，仅保留历史记录，不再作为实现依据。
+`communication-protocol.md` 已废弃，`orchestrator-evolution.md` 为早期 Redis 状态方案，两者仅保留历史记录，不再作为实现依据。当前版本演进以 [roadmap.md](roadmap.md) 为准。

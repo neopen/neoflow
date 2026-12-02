@@ -8,7 +8,7 @@
 > **契约基线：** HelpenX Shared Contracts 0.6.0  
 > **执行接口：** `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`（HEPX-SC-INT-002）
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
-> **文档版本：** 1.0.0
+> **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
 
 ---
 
@@ -230,9 +230,9 @@ Go。
 | 数据库 | PostgreSQL | 核心状态持久化 |
 | SQL | sqlc 或显式 Repository | 避免过度 ORM 抽象 |
 | Migration | golang-migrate 或 Atlas | 数据库版本管理 |
-| 缓存 | Redis（可选） | 缓存及非权威性临时数据 |
-| 消息传输 | Adapter 模式 | 不在领域层绑定中间件 |
-| RPC | HTTP/gRPC Adapter | 根据部署需求选择 |
+| 缓存/传输 | Redis Streams | 任务/事件传输与缓存；非权威状态 |
+| 消息传输 | Adapter 模式 | 默认 Redis；其他适配器按需扩展 |
+| RPC | HTTP/gRPC Adapter | 对外 API 与同步控制；不作为任务/事件主线 |
 | 日志 | slog 或结构化日志库 | 统一结构化日志 |
 | Metrics | Prometheus | 运行指标 |
 | Tracing | OpenTelemetry | 分布式追踪 |
@@ -262,13 +262,14 @@ PostgreSQL 是 NeoFlow 核心状态的权威存储。
 
 Redis 可以用于：
 
+- 任务/事件传输（Redis Streams）。
 - 缓存。
 - 非权威性调度索引。
 - 分布式限流。
 - 短期临时数据。
 - 可重建的性能优化数据。
 
-不得将 Redis 中的缓存数据作为唯一的执行授权依据。
+不得将 Redis 中的传输消息或缓存数据作为唯一的执行授权依据；权威状态必须落 PostgreSQL。
 
 不得将内存队列作为唯一的任务状态来源。
 
@@ -278,9 +279,11 @@ Shared Contracts 定义消息内容和语义。
 
 NeoFlow 的 Transport Adapter 负责具体传输。
 
-初期可以选择 HTTP 或 gRPC 完成最小闭环。
+当前版本以 Redis Streams 作为默认（1.x 唯一主线）Transport Adapter 完成最小闭环。
 
-后续可扩展消息中间件。
+HTTP/gRPC 仅用于对外 API、同步查询、控制与管理接口；不引入 MQ 作为并行传输主线，MQ/RPC 适配器仅在明确需求触发时评估。
+
+Redis 同时承担任务/事件传输与缓存，但不替代 PostgreSQL 权威状态。
 
 领域层不得直接依赖具体消息中间件 SDK。
 
@@ -1769,9 +1772,15 @@ neoflow/
 - Execution Result。
 - Execution Failure。
 
+### Transport
+
+- Redis Streams 投递与消费组。
+- Outbox 投递、Inbox 去重。
+- 基础缓存：实例心跳与能力快照。
+
 ### Contract
 
-- Shared Contracts 0.1.0。
+- Shared Contracts 0.6.0。
 - Schema Validation。
 - Contract Fixtures。
 
@@ -1887,6 +1896,9 @@ NeoFlow 的完成标准不是能够将任务发送给 NeoTask。
 26. 支持并发控制。
 27. 支持完整审计与可观测性。
 28. 通过跨语言契约测试。
+29. 支持 Cron/事件触发、回填与 SLA 告警。
+30. 支持多租户、配额与 Worker/能力池。
+31. 支持 Redis Streams 传输与缓存，且缓存失效不影响正确性。
 
 ---
 

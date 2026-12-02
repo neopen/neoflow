@@ -2,12 +2,12 @@
 
 **版本**：v1.0  
 **数据库**：PostgreSQL  
-**当前状态**：仅实现连接池与就绪检查；迁移与表结构待 NF-007 / Phase 1 落地。
+**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；首批表随领域模型增量落地，包括 `workflows`、`outbox_messages`、`inbox_messages`，其余按 Phase 1 任务以新增迁移补充。
 
 ## 1. 权威存储原则
 
 - PostgreSQL 是 Workflow、Execution、Assignment、Lease、Recovery 等核心状态的唯一权威来源。
-- Redis 若引入，只用于缓存、非权威调度索引、限流与可重建数据，不得作为执行授权的唯一依据。
+- Redis 承担任务/事件传输、缓存、非权威调度索引、限流与可重建数据，不得作为执行授权的唯一依据。
 - 内存适配器（`internal/infrastructure/memory`）仅用于测试与本地开发，不参与生产装配。
 
 ## 2. 规划中的表
@@ -77,8 +77,9 @@ FencingToken 必须来自数据库原子操作，不得使用本地计数器，�
 - 迁移文件按版本号顺序执行，只前进不回滚；修复通过新增迁移完成。
 - 每个迁移在单事务内执行，DDL 与数据修复分开。
 - 命名：`migrations/0001_init_workflows.up.sql` 与对应 `.down.sql`（down 仅用于本地）。
-- 工具优先 `golang-migrate` 或 `Atlas`，选择后固定版本并在 CI 中校验。
-- 迁移执行器（NF-007）尚未实现；实现前不得在生产环境手工建表。
+- 采用 `golang-migrate`，版本固定于 `go.mod`；迁移脚本通过 `//go:embed` 随二进制分发。
+- 通过 `neoflow migrate` 子命令显式执行，服务启动不自动迁移；CI 在 PostgreSQL 服务上验证迁移可重复执行。
+- 生产环境不得手工建表；结构变更一律新增迁移。
 
 ## 6. 性能与索引
 

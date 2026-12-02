@@ -10,7 +10,7 @@ NeoFlow 是 HelpenX 的分布式工作流控制面。
 
 - **负责**：Workflow 生命周期、DAG 推进、全局调度、执行授权、状态对账、故障恢复、人工介入协调。
 - **不负责**：Agent 代码执行、本地 Worker 管理、大文件传输。这些由 NeoTask 执行面承担。
-- **通信方式**：与 NeoTask 之间只通过 Shared Contracts 定义的消息交互，传输层可替换（HTTP / gRPC / 消息中间件）。
+- **通信方式**：与 NeoTask 之间只通过 Shared Contracts 定义的消息交互；默认使用 Redis Streams 承担任务/事件传输与缓存，传输层通过端口可替换。
 
 控制权唯一：任一时刻，同一 Node Execution 只有一个被认可的 Assignment + Lease + FencingToken 组合。
 

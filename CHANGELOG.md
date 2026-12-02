@@ -7,6 +7,7 @@
 
 ### Added
 
+- 版本演进路线图：v0.1 到 v1.0 GA、v2.0 可视化、Redis Streams 优先与 MQ/RPC 扩展、健康监控与 Agent 辅助恢复边界。
 - Phase 0 服务骨架：配置加载、结构化日志、应用生命周期与优雅关闭。
 - HTTP 探针：`/healthz`、`/readyz`、`/version`，统一 JSON 错误结构与请求日志。
 - Shared Contracts 离线加载：按 `$id` 编译全部 `*.schema.json`，支持相对 `$ref`。
@@ -21,6 +22,12 @@
 ### Changed
 
 - 配置改为“默认值 < YAML 文件 < 环境变量”的分层模型，YAML 严格拒绝未知字段。
+- 开发计划契约基线更新为 0.6.0，明确 Redis Streams 为首个 Transport Adapter。
+- Redis 定位收紧为任务/事件传输与缓存，MQ/RPC 降为按需扩展端口。
+- 路线图补充竞品借鉴、调度触发、回填、SLA、多租户与 Worker 池能力。
+- 路线图补充 LLM 成本/版本治理、Webhook、OpenAPI/CLI/SDK、数据保留归档，以及 Saga 补偿、Agent 质量门禁与 A2A/MCP 边界。
+- v0.1 范围调整为工程底座 + 基础 DAG：推进核心经测试执行器验证，对接真实执行面顺延至 v0.2。
+- 早期 Redis 状态编排草案标记为历史方案，不再作为实现依据。
 
 ### Fixed
 

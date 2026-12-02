@@ -78,6 +78,9 @@ docs/                           架构、领域、数据库、运维文档
 
 ```bash
 export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
+docker compose up -d postgres
+go run ./cmd/neoflow migrate   # 执行数据库迁移（显式执行，启动不自动迁移）
 go run ./cmd/neoflow
 ```
 
@@ -85,8 +88,9 @@ go run ./cmd/neoflow
 
 ```bash
 make run          # go run
+make migrate      # 执行数据库迁移（需 NEOFLOW_DB_DSN）
 make build        # 带版本信息的二进制到 bin/neoflow
-make test         # 单元测试
+make test         # 单元测试；设置 NEOFLOW_TEST_DSN 时包含 PostgreSQL 集成测试
 make test-race    # 竞态检测（需要 CGO 工具链）
 make tidy         # 依赖整理
 ```
@@ -141,6 +145,7 @@ golangci-lint run     # 需本地安装
 ## 相关文档
 
 - [AGENTS.md](AGENTS.md)：AI 开发约束。
+- [docs/roadmap.md](docs/roadmap.md)：版本演进与发布门槛。
 - [docs/architecture.md](docs/architecture.md)：分层架构与扩展点。
 - [docs/domain-model.md](docs/domain-model.md)：领域模型与聚合边界。
 - [docs/state-machine.md](docs/state-machine.md)：状态机与迁移规则。
