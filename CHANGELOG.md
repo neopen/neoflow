@@ -30,6 +30,7 @@
 - 定义查询用例：先校验工作流租户归属，再读取指定版本的定义快照；跨租户与缺失版本统一返回 `ErrNotFound`。
 - 定义版本发布：`PublishDefinition` 允许 DRAFT/READY 工作流发布更高版本；名称一致性与版本单调性由用例校验，聚合更新与定义快照同事务写入，运行中拒绝发布。
 - 定义校验入口：`definition.Validate` 将 YAML 与 DAG 错误归一化为稳定 `code`，新增 `neoflow validate <file>` 子命令输出 JSON 报告，非法定义以非零码退出。
+- 重启恢复集成测试：重建连接池后从 PostgreSQL 恢复工作流状态与定义快照，并继续发布新版本。
 
 ### Changed
 
@@ -44,6 +45,7 @@
 ### Fixed
 
 - 修正 README 中与实现不一致的配置字段。
+- 修正 PostgreSQL 集成测试的清理顺序，避免连接池先关闭导致测试数据残留。
 
 ## 说明
 
