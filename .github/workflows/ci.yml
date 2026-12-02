@@ -13,12 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout neoflow
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: neoflow
 
       - name: Checkout shared contracts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: HelpenX/helpenx-shared-contracts
           path: helpenx-shared-contracts
