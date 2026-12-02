@@ -1,0 +1,23 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/neopen/neoflow/internal/application/ports"
+)
+
+type outboxRepository struct {
+	query querier
+}
+
+func (r *outboxRepository) Append(ctx context.Context, message ports.OutboxMessage) error {
+	_, err := r.query.Exec(ctx,
+		`INSERT INTO outbox_messages (id, type, subject_type, subject_id, occurred_at, payload)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		message.ID, message.Type, message.SubjectType, message.SubjectID, message.OccurredAt, message.Payload)
+	if err != nil {
+		return fmt.Errorf("append outbox message %s: %w", message.ID, err)
+	}
+	return nil
+}

@@ -111,6 +111,7 @@ flowchart LR
 
 - 配置、日志、生命周期、HTTP 探针、契约校验、PostgreSQL 连接池。
 - Workflow 聚合、状态机、应用服务、端口、内存适配器。
+- PostgreSQL 事务 Store（Workflow/Outbox 仓储）、内嵌迁移执行器。
 
 尚未实现，按 [development-plan.md](development-plan.md) 推进：
 

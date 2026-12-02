@@ -1,0 +1,59 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/neopen/neoflow/internal/application/ports"
+)
+
+const uniqueViolationCode = "23505"
+
+// Transactor 以单个数据库事务执行用例；提交前状态对外不可见。
+type Transactor struct {
+	pool *pgxpool.Pool
+}
+
+// NewTransactor 包装连接池为事务执行器。
+func NewTransactor(pool *pgxpool.Pool) *Transactor { return &Transactor{pool: pool} }
+
+// WithinTx 在事务中运行回调；回调出错或提交失败时整体回滚。
+func (t *Transactor) WithinTx(ctx context.Context, fn func(ctx context.Context, store ports.Store) error) error {
+	tx, err := t.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	// 提交成功后的回滚是空操作，用于兜底未显式回滚的路径。
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := fn(ctx, &store{tx: tx}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	return nil
+}
+
+// querier 是事务内仓储可用到的最小查询接口。
+type querier interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type store struct {
+	tx pgx.Tx
+}
+
+func (s *store) Workflows() ports.WorkflowRepository { return &workflowRepository{query: s.tx} }
+func (s *store) Outbox() ports.OutboxRepository      { return &outboxRepository{query: s.tx} }
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolationCode
+}
