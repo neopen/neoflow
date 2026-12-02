@@ -1,0 +1,61 @@
+// Package api 提供 HTTP 路由、运维探针与统一错误响应。
+package api
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/neopen/neoflow/internal/health"
+	"github.com/neopen/neoflow/internal/platform/httpx"
+	"github.com/neopen/neoflow/internal/version"
+)
+
+// Deps 是路由所需的依赖集合。
+type Deps struct {
+	Logger        *slog.Logger
+	Health        *health.Service
+	Version       version.Info
+	ContractCount int
+}
+
+// NewRouter 装配路由与中间件。
+func NewRouter(deps Deps) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", handleLiveness)
+	mux.HandleFunc("GET /readyz", handleReadiness(deps.Health))
+	mux.HandleFunc("GET /version", handleVersion(deps))
+	mux.HandleFunc("/", handleNotFound)
+
+	var handler http.Handler = mux
+	handler = httpx.LogRequests(deps.Logger)(handler)
+	handler = httpx.Recover(deps.Logger)(handler)
+	return handler
+}
+
+func handleLiveness(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": health.StatusOK})
+}
+
+func handleReadiness(service *health.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		report := service.Check(r.Context())
+		status := http.StatusOK
+		if report.Status != health.StatusOK {
+			status = http.StatusServiceUnavailable
+		}
+		httpx.WriteJSON(w, status, report)
+	}
+}
+
+func handleVersion(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, struct {
+			version.Info
+			Contracts int `json:"contract_schemas"`
+		}{Info: deps.Version, Contracts: deps.ContractCount})
+	}
+}
+
+func handleNotFound(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
+}

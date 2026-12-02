@@ -1,0 +1,205 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func lookupFrom(values map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := values[key]
+		return v, ok
+	}
+}
+
+func readFrom(files map[string]string) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		content, ok := files[path]
+		if !ok {
+			return nil, errFileNotFound
+		}
+		return []byte(content), nil
+	}
+}
+
+type notFoundError struct{}
+
+func (notFoundError) Error() string { return "file not found" }
+
+var errFileNotFound = notFoundError{}
+
+func TestDefaults(t *testing.T) {
+	cfg, err := LoadWith(lookupFrom(nil), readFrom(nil))
+	if err != nil {
+		t.Fatalf("LoadWith() error = %v", err)
+	}
+	if cfg.Server.Addr != ":8080" {
+		t.Errorf("addr = %q", cfg.Server.Addr)
+	}
+	if cfg.Server.ShutdownTimeout.Std() != 10*time.Second {
+		t.Errorf("shutdown timeout = %v", cfg.Server.ShutdownTimeout.Std())
+	}
+	if cfg.Database.MaxConns != 10 {
+		t.Errorf("max conns = %d", cfg.Database.MaxConns)
+	}
+	if cfg.Log.Level != "info" {
+		t.Errorf("log level = %q", cfg.Log.Level)
+	}
+}
+
+const yamlConfig = `
+environment: production
+server:
+  addr: 127.0.0.1:9000
+  read_header_timeout: 2s
+  read_timeout: 20s
+  write_timeout: 40s
+  idle_timeout: 90s
+  shutdown_timeout: 15s
+log:
+  level: warn
+database:
+  dsn: postgres://localhost/neoflow
+  max_conns: 32
+  connect_timeout: 3s
+contracts:
+  dir: /srv/contracts/schemas
+`
+
+func TestYAMLConfigOverridesDefaults(t *testing.T) {
+	cfg, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "config.yaml"}),
+		readFrom(map[string]string{"config.yaml": yamlConfig}),
+	)
+	if err != nil {
+		t.Fatalf("LoadWith() error = %v", err)
+	}
+	if cfg.Environment != "production" || cfg.Server.Addr != "127.0.0.1:9000" {
+		t.Errorf("unexpected base config: %+v", cfg)
+	}
+	if cfg.Server.ReadTimeout.Std() != 20*time.Second {
+		t.Errorf("read timeout = %v", cfg.Server.ReadTimeout.Std())
+	}
+	if cfg.Database.MaxConns != 32 || cfg.Database.ConnectTimeout.Std() != 3*time.Second {
+		t.Errorf("unexpected database config: %+v", cfg.Database)
+	}
+	if cfg.Contracts.Dir != "/srv/contracts/schemas" {
+		t.Errorf("contracts dir = %q", cfg.Contracts.Dir)
+	}
+}
+
+func TestEnvOverridesYAML(t *testing.T) {
+	cfg, err := LoadWith(
+		lookupFrom(map[string]string{
+			"NEOFLOW_CONFIG":             "config.yaml",
+			"NEOFLOW_ENV":                "staging",
+			"NEOFLOW_HTTP_ADDR":          ":7000",
+			"NEOFLOW_LOG_LEVEL":          "DEBUG",
+			"NEOFLOW_DB_MAX_CONNS":       "64",
+			"NEOFLOW_DB_CONNECT_TIMEOUT": "2s",
+			"NEOFLOW_SHUTDOWN_TIMEOUT":   "4s",
+		}),
+		readFrom(map[string]string{"config.yaml": yamlConfig}),
+	)
+	if err != nil {
+		t.Fatalf("LoadWith() error = %v", err)
+	}
+	if cfg.Environment != "staging" || cfg.Server.Addr != ":7000" {
+		t.Errorf("env did not override yaml: %+v", cfg)
+	}
+	if cfg.Log.Level != "debug" {
+		t.Errorf("log level = %q", cfg.Log.Level)
+	}
+	if cfg.Database.MaxConns != 64 {
+		t.Errorf("max conns = %d", cfg.Database.MaxConns)
+	}
+	if cfg.Database.ConnectTimeout.Std() != 2*time.Second {
+		t.Errorf("connect timeout = %v", cfg.Database.ConnectTimeout.Std())
+	}
+	if cfg.Server.ShutdownTimeout.Std() != 4*time.Second {
+		t.Errorf("shutdown timeout = %v", cfg.Server.ShutdownTimeout.Std())
+	}
+}
+
+func TestEmptyConfigFileUsesDefaults(t *testing.T) {
+	cfg, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "empty.yaml"}),
+		readFrom(map[string]string{"empty.yaml": ""}),
+	)
+	if err != nil {
+		t.Fatalf("LoadWith() error = %v", err)
+	}
+	if cfg.Server.Addr != ":8080" {
+		t.Errorf("addr = %q", cfg.Server.Addr)
+	}
+}
+
+func TestKnownFieldsRejectsUnknownKeys(t *testing.T) {
+	_, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "config.yaml"}),
+		readFrom(map[string]string{"config.yaml": "unknown_key: true\n"}),
+	)
+	if err == nil || !strings.Contains(err.Error(), "unknown_key") {
+		t.Fatalf("expected unknown field error, got %v", err)
+	}
+}
+
+func TestInvalidYAMLRejected(t *testing.T) {
+	_, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "config.yaml"}),
+		readFrom(map[string]string{"config.yaml": "server: ["}),
+	)
+	if err == nil {
+		t.Fatal("expected yaml parse error")
+	}
+}
+
+func TestReadConfigFileError(t *testing.T) {
+	_, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "missing.yaml"}),
+		readFrom(nil),
+	)
+	if err == nil {
+		t.Fatal("expected file read error")
+	}
+}
+
+func TestInvalidValuesRejected(t *testing.T) {
+	tests := map[string]map[string]string{
+		"log level":       {"NEOFLOW_LOG_LEVEL": "verbose"},
+		"duration":        {"NEOFLOW_SHUTDOWN_TIMEOUT": "ten seconds"},
+		"zero duration":   {"NEOFLOW_SHUTDOWN_TIMEOUT": "0s"},
+		"max conns int":   {"NEOFLOW_DB_MAX_CONNS": "many"},
+		"max conns low":   {"NEOFLOW_DB_MAX_CONNS": "0"},
+		"max conns high":  {"NEOFLOW_DB_MAX_CONNS": "1001"},
+		"connect timeout": {"NEOFLOW_DB_CONNECT_TIMEOUT": "instant"},
+	}
+	for name, env := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadWith(lookupFrom(env), readFrom(nil)); err == nil {
+				t.Fatalf("expected error for %v", env)
+			}
+		})
+	}
+}
+
+func TestInvalidYAMLDurationRejected(t *testing.T) {
+	_, err := LoadWith(
+		lookupFrom(map[string]string{"NEOFLOW_CONFIG": "config.yaml"}),
+		readFrom(map[string]string{"config.yaml": "server:\n  shutdown_timeout: 10\n"}),
+	)
+	if err == nil {
+		t.Fatal("expected duration type error")
+	}
+}
+
+func TestBlankEnvFallsBackToDefault(t *testing.T) {
+	cfg, err := LoadWith(lookupFrom(map[string]string{"NEOFLOW_HTTP_ADDR": "   "}), readFrom(nil))
+	if err != nil {
+		t.Fatalf("LoadWith() error = %v", err)
+	}
+	if cfg.Server.Addr != ":8080" {
+		t.Errorf("addr = %q", cfg.Server.Addr)
+	}
+}

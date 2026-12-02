@@ -1,0 +1,164 @@
+// Package contracts 加载并校验 HelpenX Shared Contracts 的 JSON Schema。
+package contracts
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// Registry 保存按 $id 编译后的 Shared Contracts Schema，支持离线校验。
+type Registry struct {
+	dir     string
+	schemas map[string]*jsonschema.Schema
+}
+
+// LoadRegistry 递归加载目录下的 *.schema.json，并按各自 $id 注册后统一编译。
+// 使用 $id 注册是为了让相对 $ref 在无网络环境下也能解析。
+func LoadRegistry(dir string) (*Registry, error) {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve contracts dir: %w", err)
+	}
+	info, err := os.Stat(absDir)
+	if err != nil {
+		return nil, fmt.Errorf("contracts dir %q: %w", absDir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("contracts dir %q is not a directory", absDir)
+	}
+
+	files, err := collectSchemaFiles(absDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no *.schema.json found under %q", absDir)
+	}
+
+	compiler := jsonschema.NewCompiler()
+	type pendingSchema struct {
+		id   string
+		file string
+	}
+	pending := make([]pendingSchema, 0, len(files))
+
+	for _, file := range files {
+		doc, err := decodeFile(file)
+		if err != nil {
+			return nil, err
+		}
+		id, ok := doc["$id"].(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			return nil, fmt.Errorf("%s: missing $id", file)
+		}
+		if err := compiler.AddResource(id, doc); err != nil {
+			return nil, fmt.Errorf("register schema %s: %w", file, err)
+		}
+		pending = append(pending, pendingSchema{id: id, file: file})
+	}
+
+	schemas := make(map[string]*jsonschema.Schema, len(pending))
+	for _, item := range pending {
+		compiled, err := compiler.Compile(item.id)
+		if err != nil {
+			return nil, fmt.Errorf("compile schema %s: %w", item.file, err)
+		}
+		schemas[item.id] = compiled
+	}
+
+	return &Registry{dir: absDir, schemas: schemas}, nil
+}
+
+// Dir 返回加载的契约目录绝对路径。
+func (r *Registry) Dir() string { return r.dir }
+
+// SchemaCount 返回已编译的 Schema 数量。
+func (r *Registry) SchemaCount() int { return len(r.schemas) }
+
+// Validate 使用指定 $id 的 Schema 校验实例。
+func (r *Registry) Validate(schemaID string, instance any) error {
+	schema, ok := r.schemas[schemaID]
+	if !ok {
+		return fmt.Errorf("unknown schema %q", schemaID)
+	}
+	if err := schema.Validate(instance); err != nil {
+		return fmt.Errorf("schema %s: %w", schemaID, err)
+	}
+	return nil
+}
+
+// ValidateJSONFile 读取 JSON 文件并按指定 Schema 校验。
+func (r *Registry) ValidateJSONFile(schemaID, path string) error {
+	doc, err := decodeFile(path)
+	if err != nil {
+		return err
+	}
+	return r.Validate(schemaID, doc)
+}
+
+// RegistryChecker 把契约加载状态纳入就绪检查。
+type RegistryChecker struct {
+	registry *Registry
+}
+
+// NewRegistryChecker 包装 Schema 注册表为就绪检查项。
+func NewRegistryChecker(registry *Registry) *RegistryChecker {
+	return &RegistryChecker{registry: registry}
+}
+
+// Name 返回就绪检查项名称。
+func (c *RegistryChecker) Name() string { return "contracts" }
+
+// Check 确认至少加载了一个 Schema。
+func (c *RegistryChecker) Check(_ context.Context) error {
+	if c.registry.SchemaCount() == 0 {
+		return fmt.Errorf("no contract schemas loaded")
+	}
+	return nil
+}
+
+func collectSchemaFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".schema.json") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk contracts dir: %w", err)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func decodeFile(path string) (map[string]any, error) {
+	file, err := os.Open(path) //nolint:gosec // path comes from the operator-configured contracts directory
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	doc, err := jsonschema.UnmarshalJSON(io.Reader(file))
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	object, ok := doc.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: root value must be a JSON object", path)
+	}
+	return object, nil
+}
