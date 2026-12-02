@@ -24,7 +24,7 @@ jobs:
           path: helpenx-shared-contracts
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: neoflow/go.mod
           cache-dependency-path: neoflow/go.sum
