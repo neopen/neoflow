@@ -31,11 +31,20 @@
 - 定义版本发布：`PublishDefinition` 允许 DRAFT/READY 工作流发布更高版本；名称一致性与版本单调性由用例校验，聚合更新与定义快照同事务写入，运行中拒绝发布。
 - 定义校验入口：`definition.Validate` 将 YAML 与 DAG 错误归一化为稳定 `code`，新增 `neoflow validate <file>` 子命令输出 JSON 报告，非法定义以非零码退出。
 - 重启恢复集成测试：重建连接池后从 PostgreSQL 恢复工作流状态与定义快照，并继续发布新版本。
+- Workflow Definition HTTP API：`POST /v1/workflows`、`GET /v1/workflows/{workflow_id}`、`POST /v1/workflows/{workflow_id}/definition-versions`、`POST /v1/workflow-definition-validations`，请求/响应与 Shared Contracts `workflow` 0.1.0 对齐。
+- `GetDefinitionView` 用例在同一事务内读取工作流摘要与当前定义版本，避免摘要与投影在并发发布下错位。
+- 网关注入的 `X-NeoFlow-Tenant-ID` 作为租户身份来源；未配置数据库时 Definition API 返回 `503`，校验端点仍可用。
+- 传输端口：`ports.Transport`、`Envelope`、`Subscription`、`Capabilities`，并新增 `ErrInvalidMessage` 区分永久失败。
+- Redis Streams 适配器：`XADD`/`XREADGROUP`/`XACK`、消费组、Pending 回收、重投上限、死信流与 Redis 就绪检查；键布局为 `{prefix}:{environment}:{topic}`。
+- NeoTask 运行时注册与心跳：Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认发布，按契约结构收发。
+- Worker 实例持久化：`worker_instances` 表与 PostgreSQL/内存仓储，支持重新注册与乐观并发。
+- Inbox 去重：处理成功后才写入 `inbox_messages`，失败消息保留 Pending 等待重投。
+- 配置与部署：Redis 分层配置、连接池与重投参数、compose Redis 服务、CI Redis 服务、`docs/transport.md`。
 
 ### Changed
 
 - 配置改为“默认值 < YAML 文件 < 环境变量”的分层模型，YAML 严格拒绝未知字段。
-- 开发计划契约基线更新为 0.6.0，明确 Redis Streams 为首个 Transport Adapter。
+- 开发计划契约基线更新为 0.1.0，明确 Redis Streams 为首个 Transport Adapter。
 - Redis 定位收紧为任务/事件传输与缓存，MQ/RPC 降为按需扩展端口。
 - 路线图补充竞品借鉴、调度触发、回填、SLA、多租户与 Worker 池能力。
 - 路线图补充 LLM 成本/版本治理、Webhook、OpenAPI/CLI/SDK、数据保留归档，以及 Saga 补偿、Agent 质量门禁与 A2A/MCP 边界。

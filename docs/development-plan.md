@@ -5,7 +5,7 @@
 > **项目定位：** Distributed Workflow Control Plane  
 > **主要语言：** Go  
 > **架构模式：** Control Plane + Distributed Execution Plane  
-> **契约基线：** HelpenX Shared Contracts 0.6.0  
+> **契约基线：** HelpenX Shared Contracts 0.1.0  
 > **执行接口：** `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`（HEPX-SC-INT-002）
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
@@ -1780,7 +1780,7 @@ neoflow/
 
 ### Contract
 
-- Shared Contracts 0.6.0。
+- Shared Contracts 0.1.0。
 - Schema Validation。
 - Contract Fixtures。
 
