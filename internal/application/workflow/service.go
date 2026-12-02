@@ -121,6 +121,26 @@ func (s *Service) Get(ctx context.Context, tenantID, workflowID string) (*workfl
 	return result, nil
 }
 
+// GetDefinition 按租户查询指定版本的定义快照；定义本身无租户字段，
+// 先校验工作流归属，避免跨租户读取。
+func (s *Service) GetDefinition(ctx context.Context, tenantID, workflowID string, version uint64) (ports.Definition, error) {
+	var result ports.Definition
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		if _, err := store.Workflows().Get(ctx, tenantID, workflowID); err != nil {
+			return err
+		}
+		item, err := store.Definitions().Get(ctx, workflowID, version)
+		if err != nil {
+			return err
+		}
+		result = item
+		return nil
+	}); err != nil {
+		return ports.Definition{}, fmt.Errorf("get definition: %w", err)
+	}
+	return result, nil
+}
+
 // Start 将就绪的工作流迁移到 RUNNING。
 func (s *Service) Start(ctx context.Context, tenantID, workflowID string) (*workflow.Workflow, error) {
 	return s.transition(ctx, tenantID, workflowID, workflow.StatusRunning, EventWorkflowStarted)

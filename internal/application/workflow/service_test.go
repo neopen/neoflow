@@ -243,6 +243,46 @@ func TestGetEnforcesTenantIsolation(t *testing.T) {
 	}
 }
 
+func TestGetDefinition(t *testing.T) {
+	service, _, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	snapshot, err := service.GetDefinition(context.Background(), "tenant-1", item.ID, 1)
+	if err != nil {
+		t.Fatalf("GetDefinition() error = %v", err)
+	}
+	if snapshot.Name != "pipeline" || snapshot.Version != 1 || len(snapshot.Nodes) != 2 || len(snapshot.Edges) != 3 {
+		t.Fatalf("unexpected definition: %+v", snapshot)
+	}
+}
+
+func TestGetDefinitionEnforcesTenantIsolation(t *testing.T) {
+	service, _, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if _, err := service.GetDefinition(context.Background(), "tenant-2", item.ID, 1); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestGetDefinitionRejectsMissingVersion(t *testing.T) {
+	service, _, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if _, err := service.GetDefinition(context.Background(), "tenant-1", item.ID, 2); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+}
+
 func TestStartWorkflow(t *testing.T) {
 	service, store, fakeClock, _ := newTestService(t)
 	item, err := service.Create(context.Background(), validInput())
