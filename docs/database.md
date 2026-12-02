@@ -2,7 +2,7 @@
 
 **版本**：v1.0  
 **数据库**：PostgreSQL  
-**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；首批表随领域模型增量落地，包括 `workflows`、`outbox_messages`、`inbox_messages`，其余按 Phase 1 任务以新增迁移补充。
+**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`outbox_messages`、`inbox_messages`，其余按 Phase 1 任务以新增迁移补充。
 
 ## 1. 权威存储原则
 

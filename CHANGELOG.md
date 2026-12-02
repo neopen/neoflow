@@ -23,6 +23,7 @@
 - DAG 基础模型：不可变图、结构校验（标识/端点/自环/重复边/START-END/规模）、可达性与环检测。
 - DAG 推进引擎：波次并发派发、依赖完成传播、失败即停与上下文取消；节点状态经泛型状态机守门（v0.1 由测试执行器驱动）。
 - YAML Definition 加载：严格解析 `neoflow.io/v1alpha1`，未知字段与 v0.1 未支持语义显式拒绝，校验后输出不可变 DAG。
+- 定义持久化迁移：`workflow_versions`（`workflow_id + version` 唯一）、`workflow_nodes`、`node_dependencies`（禁止自环）。
 
 ### Changed
 
