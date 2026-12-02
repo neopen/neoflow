@@ -20,6 +20,7 @@
 - 架构、领域模型、状态机、数据库、API、部署与运维文档。
 - 数据库迁移执行器：内嵌 SQL + `golang-migrate`，`neoflow migrate` 子命令；首批迁移创建 `workflows`、`outbox_messages`、`inbox_messages`。
 - PostgreSQL 集成测试按 `NEOFLOW_TEST_DSN` 门控，CI 增加 PostgreSQL 服务实跑连接池与迁移测试。
+- DAG 基础模型：不可变图、结构校验（标识/端点/自环/重复边/START-END/规模）、可达性与环检测。
 
 ### Changed
 
