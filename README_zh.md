@@ -1,0 +1,352 @@
+<p align="center">
+  <h1 align="center">🧭 NeoFlow 分布式工作流控制面</h1>
+  <p align="center">
+    <strong>DAG 编排 · 执行授权 · 可靠状态收敛</strong>
+  </p>
+  <p align="center">
+    <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.26+-00ADD8.svg?style=flat-square&logo=go&logoColor=white" alt="Go"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square" alt="License"></a>
+    <a href="https://github.com/neopen/neoflow"><img src="https://img.shields.io/github/stars/neopen/neoflow?style=flat-square&logo=github" alt="GitHub Stars"></a>
+  </p>
+  <p align="center">
+    <a href="./README.md">English</a> •
+    <a href="./docs/README.md">文档</a> •
+    <a href="./docs/architecture.md">架构</a> •
+    <a href="./docs/roadmap.md">路线图</a> •
+    <a href="https://github.com/neopen/neoflow/issues/">反馈</a>
+  </p>
+</p>
+
+> - 🧭 **控制面，不是执行器**：NeoFlow 负责工作流生命周期、DAG 推进、调度与执行授权；NeoTask 负责真正执行任务。
+> - 🧱 **PostgreSQL 是权威状态**：Redis 只承担传输与缓存，绝不作为执行授权依据。
+> - 📨 **传输可替换**：业务逻辑只依赖 `Transport` 端口，Redis Streams 是首个适配器，后续可接入 MQ/RPC。
+> - 🧩 **契约优先**：所有跨服务消息都必须通过 Shared Contracts JSON Schema 校验，不私自扩展字段。
+
+
+
+---
+
+## 💡 为什么需要 NeoFlow？
+
+现代 AI 与媒体流水线通常耗时较长，会扇出到大量 Worker，并且必须承受重试、重启与重复消息。单纯的队列无法回答：下一步该运行什么、谁有权运行、哪一份结果仍然有效。
+
+| 痛点 | NeoFlow 的解决方式 |
+| :--- | :--- |
+| **跨服务 DAG 协同** | 校验后的 YAML 定义、依赖波次、扇出/扇入与确定的完成语义 |
+| **执行状态丢失或重复** | PostgreSQL 权威状态、乐观并发、事务 Outbox 与 Inbox 幂等去重 |
+| **不安全的重试与陈旧 Worker** | 基于契约的注册与心跳；Assignment/Lease/Fencing 计划在 v0.3 落地 |
+| **绑定单一消息中间件** | 独立的 Transport 端口，Redis Streams 适配器，可扩展 MQ/RPC |
+
+---
+
+## 特性
+
+- **定义即代码** — `neoflow.io/v1alpha1` YAML，严格加载、规范化存储与结构化校验错误
+- **Definition API** — 创建工作流、查询当前定义视图、发布新版本、无副作用校验
+- **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停；v0.1 由测试执行器驱动
+- **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、Outbox 与 Inbox 表，由内嵌迁移管理
+- **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交
+- **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
+- **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
+- **NeoTask 运行时注册** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调与 `RECEIVED`/`REJECTED` 确认
+- **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
+- **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、结构化 JSON 日志与优雅关闭
+- **分层配置** — 默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量，未知字段启动即失败
+- **工程化** — distroless 非 root 镜像、Compose、GitHub Actions、CodeQL、Dependabot、GoReleaser 与契约校验
+
+> **当前状态**
+>
+> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 进行中：Redis Streams 传输、运行时注册、心跳与 Inbox 去重已可用；调度、Assignment、Lease/Fencing、Execution Manager 与 Outbox Dispatcher 尚未实现。
+>
+> NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
+
+---
+
+## 架构与演进
+
+```mermaid
+graph TB
+    subgraph Clients["调用方"]
+        CU[CI / 运维 / 业务 API]
+    end
+
+    subgraph NeoFlow["NeoFlow 控制面"]
+        HTTP[HTTP API + 探针]
+        WF[Workflow 应用服务]
+        REG[运行时注册]
+        DAGE[DAG 引擎<br/>v0.1 测试执行器]
+        PORTS[端口<br/>Store / Outbox / Transport]
+
+        HTTP --> WF
+        HTTP --> REG
+        WF --> DAGE
+        WF --> PORTS
+        REG --> PORTS
+    end
+
+    subgraph Data["状态与消息"]
+        PG[(PostgreSQL<br/>权威状态)]
+        RS[(Redis Streams<br/>仅传输 / 缓存)]
+    end
+
+    PORTS --> PG
+    PORTS --> RS
+    RS <-->|注册 / 心跳| NT[NeoTask 实例]
+
+    SC[[Shared Contracts<br/>JSON Schema]] -.->|校验| HTTP
+    SC -.->|校验| REG
+
+    CU --> HTTP
+```
+
+依赖方向固定为 `api / infrastructure → application → domain`；`platform` 可被各层使用，`domain` 不依赖任何框架、数据库或传输 SDK。
+
+**发展路线图**
+
+```mermaid
+timeline
+    title NeoFlow 架构演进路线图
+
+    section v0.1（已交付）
+        工程底座 : 分层配置、日志、探针
+                 : PostgreSQL 与迁移
+                 : YAML 定义与 DAG 引擎
+
+    section v0.2（进行中）
+        执行面闭环 : Redis Streams 传输
+                   : 注册、心跳、Inbox
+                   : 调度、Assignment、Lease
+
+    section v0.3
+        安全恢复 : Lease / FencingToken
+                 : 重启恢复
+                 : 安全重新分配
+
+    section v0.5
+        高级编排 : 复杂 DAG
+                 : 对账与 Checkpoint
+                 : 人工介入
+
+    section v0.9
+        高可用 : 多实例控制面
+               : 健康监控
+               : Redis 缓存层
+
+    section v1.0
+        生产控制面 : 回填与 SLA
+                   : 多租户
+                   : Redis Streams GA
+
+    section v2.0
+        可视化编排 : 拖拽式工作流设计
+                   : 运行视图
+```
+
+---
+
+## 快速上手
+
+### 环境要求
+
+- **Go 1.26+**（以 `go.mod` 为准）
+- **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
+- **Redis 7** 用于传输适配器（可选）
+- [helpenx-shared-contracts](../helpenx-shared-contracts) 仓库，与 NeoFlow 放在同级目录
+
+### 构建与运行
+
+```bash
+git clone https://github.com/neopen/neoflow.git
+cd neoflow
+
+export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
+export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
+
+docker compose up -d postgres redis
+make migrate        # 显式执行迁移；启动不会自动迁移
+make run
+```
+
+也可以直接使用 `go`：
+
+```bash
+go run ./cmd/neoflow migrate
+go run ./cmd/neoflow validate workflow.yaml
+go run ./cmd/neoflow
+```
+
+`validate` 输出结构化 JSON 报告；非法定义会带稳定 `code` 的 `issues` 并以非零码退出，适合作为 CI 门禁。
+
+### 校验定义
+
+```bash
+go run ./cmd/neoflow validate workflow.yaml
+```
+
+```json
+{
+  "valid": true,
+  "node_count": 2,
+  "edge_count": 3,
+  "issues": []
+}
+```
+
+### 通过 API 创建工作流
+
+```bash
+curl -X POST http://localhost:8080/v1/workflows \
+  -H 'X-NeoFlow-Tenant-ID: tenant-1' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "definition_format": "yaml",
+    "definition_document": "apiVersion: neoflow.io/v1alpha1\nkind: Workflow\nmetadata:\n  name: demo\n  version: 1\nspec:\n  nodes:\n    - id: a\n      taskType: noop\n  edges:\n    - from: START\n      to: a\n    - from: a\n      to: END\n"
+  }'
+```
+
+租户身份只能来自网关注入的 `X-NeoFlow-Tenant-ID`。NeoFlow 必须部署在完成认证并剥离客户端同名头的网关之后，不得直接暴露给不可信客户端。
+
+---
+
+## API 参考
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/healthz` | 存活探针；进程可响应即返回 200 |
+| `GET` | `/readyz` | 就绪探针；聚合契约、数据库与 Redis 检查 |
+| `GET` | `/version` | 构建信息与已加载 Schema 数量 |
+| `POST` | `/v1/workflows` | 创建工作流及首个定义版本 |
+| `GET` | `/v1/workflows/{workflow_id}` | 查询当前定义摘要与投影 |
+| `POST` | `/v1/workflows/{workflow_id}/definition-versions` | 发布更高版本定义 |
+| `POST` | `/v1/workflow-definition-validations` | 无副作用校验定义文档 |
+
+错误响应结构固定：
+
+```json
+{
+  "error": {
+    "code": "not_found",
+    "message": "resource not found"
+  }
+}
+```
+
+状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.1.0`）。
+
+---
+
+## 配置
+
+配置优先级：内置默认值 < YAML 文件 < 环境变量。通过 `NEOFLOW_CONFIG` 指定 YAML，结构见 [configs/config.example.yaml](configs/config.example.yaml) 与 [.env.example](.env.example)。
+
+| 变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `NEOFLOW_CONFIG` | 空 | YAML 配置文件路径 |
+| `NEOFLOW_ENV` | `development` | 运行环境标签 |
+| `NEOFLOW_HTTP_ADDR` | `:8080` | HTTP 监听地址 |
+| `NEOFLOW_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
+| `NEOFLOW_SHUTDOWN_TIMEOUT` | `10s` | 优雅关闭超时 |
+| `NEOFLOW_DB_DSN` | 空 | PostgreSQL DSN；为空时禁用数据库相关能力 |
+| `NEOFLOW_DB_MAX_CONNS` | `10` | 连接池大小（1–1000） |
+| `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | 建立连接超时 |
+| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-shared-contracts/schemas` | Shared Contracts Schema 根目录 |
+| `NEOFLOW_REDIS_URL` | 空 | Redis Streams 地址；启用时要求数据库 DSN |
+| `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream 键前缀 |
+| `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | 消费组 |
+| `NEOFLOW_REDIS_CONSUMER_NAME` | 主机名-进程号 | 消费者名，多副本必须唯一 |
+| `NEOFLOW_REDIS_CLAIM_MIN_IDLE` | `30s` | Pending 回收的空闲阈值 |
+| `NEOFLOW_REDIS_MAX_DELIVERIES` | `5` | 超过后进入死信流 |
+
+空白环境变量视为未设置。键布局与消费语义见 [docs/transport.md](docs/transport.md)。
+
+---
+
+## 目录结构
+
+```text
+cmd/neoflow/                       进程入口与 CLI
+configs/                           配置示例
+internal/app/                      依赖装配与生命周期
+internal/api/                      HTTP 路由、Handler 与探针
+internal/application/ports/        Repository / UoW / Outbox / Transport / Clock / ID 端口
+internal/application/registry/     NeoTask 注册与心跳用例
+internal/application/workflow/     Workflow 定义用例
+internal/config/                   分层配置
+internal/contracts/                Shared Contracts 加载与校验
+internal/domain/dag/               DAG 模型、校验与推进引擎
+internal/domain/registry/          Worker 实例聚合与心跳规则
+internal/domain/statemachine/      通用状态机
+internal/domain/workflow/          Workflow 聚合与状态
+internal/infrastructure/memory/    内存适配器（测试与本地开发）
+internal/infrastructure/postgres/  PostgreSQL 连接池、仓储与迁移
+internal/infrastructure/redisstream/ Redis Streams 传输适配器
+internal/messaging/                Inbox 去重与消息处理
+internal/platform/                 时钟、标识生成与 HTTP 基础能力
+internal/protocol/                 消息类型、逻辑主题与 Schema 标识
+migrations/                        内嵌 SQL 迁移
+docs/                              架构、领域、数据库与运维文档
+```
+
+---
+
+## 开发
+
+```bash
+make build        # 构建带版本信息的 bin/neoflow
+make test         # 单元测试
+make test-race    # 竞态检测（需要 CGO 工具链）
+make vet          # go vet
+make lint         # golangci-lint（需本地安装）
+make tidy         # go mod tidy
+```
+
+集成测试按需启用：
+
+```bash
+NEOFLOW_TEST_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable' \
+NEOFLOW_TEST_REDIS_URL='redis://localhost:16379/0' \
+go test -count=1 ./...
+```
+
+- PostgreSQL 测试覆盖迁移、仓储、事务 Outbox 与重启恢复。
+- Redis 测试覆盖发布/订阅、ACK 与死信路由。
+- 契约测试从 `NEOFLOW_CONTRACTS_DIR` 加载 Schema，缺省时使用同级契约仓库。
+
+---
+
+## 贡献指南
+
+欢迎提交 Issue 和 Pull Request。
+
+1. Fork 项目。
+2. 创建特性分支（`git checkout -b feature/amazing`）。
+3. 一个提交只解决一件事，并补充测试。
+4. 运行 `gofmt`、`go vet` 与相关测试。
+5. 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
+6. 提交 Pull Request，说明动机、行为变化与测试证据。
+
+跨服务字段与消息必须先修改 `helpenx-shared-contracts`，不得在 NeoFlow 内部扩展线协议。
+
+---
+
+## 问题反馈
+
+- **提交 Issue**：https://github.com/neopen/neoflow/issues
+- **功能建议**：使用 Enhancement 标签
+- **Bug 报告**：使用 Bug 标签并提供复现步骤
+- **安全漏洞**：请通过邮件私下报告，不要公开提交 Issue
+
+---
+
+## 许可证
+
+Apache License 2.0 © 2026 neopen (余一叶知秋尽)
+
+---
+
+## 联系方式
+
+- GitHub：https://github.com/neopen/neoflow
+- 邮箱：helpenx@gmail.com
+- HelpenX：https://helpenx.com/
