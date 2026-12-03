@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 
 - 版本演进路线图：v0.1 到 v1.0 GA、v2.0 可视化、Redis Streams 优先与 MQ/RPC 扩展、健康监控与 Agent 辅助恢复边界。
@@ -58,4 +60,4 @@
 
 ## 说明
 
-项目尚未发布正式版本。首个版本发布后，本文件将按 Added / Changed / Deprecated / Removed / Fixed / Security 归档。
+`0.1.0` 是 NeoFlow 首个公开版本，已于 2026-12-03 发布。后续版本按 Added / Changed / Deprecated / Removed / Fixed / Security 归档。
