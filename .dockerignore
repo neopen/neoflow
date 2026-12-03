@@ -2,8 +2,12 @@
 .github
 bin
 coverage.out
+*.out
 *.test
 .env
 .idea
 .vscode
 docs
+website
+.tmp
+dist
