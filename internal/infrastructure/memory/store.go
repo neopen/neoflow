@@ -39,6 +39,7 @@ type state struct {
 	nodes       map[string]*execution.NodeExecution
 	assignments map[string]*assignment.Assignment
 	fencing     map[string]int64
+	published   map[string]struct{}
 }
 
 // NewStore 创建空的内存存储。
@@ -52,6 +53,7 @@ func NewStore() *Store {
 		nodes:       make(map[string]*execution.NodeExecution),
 		assignments: make(map[string]*assignment.Assignment),
 		fencing:     make(map[string]int64),
+		published:   make(map[string]struct{}),
 	}}
 }
 
@@ -70,6 +72,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		nodes:       cloneNodes(s.state.nodes),
 		assignments: cloneAssignments(s.state.assignments),
 		fencing:     cloneCounters(s.state.fencing),
+		published:   cloneInbox(s.state.published),
 	}
 	if err := fn(ctx, transaction{state: staged}); err != nil {
 		return err
@@ -169,6 +172,26 @@ type outboxRepository struct {
 func (r outboxRepository) Append(_ context.Context, message ports.OutboxMessage) error {
 	message.Payload = append(json.RawMessage(nil), message.Payload...)
 	r.state.outbox = append(r.state.outbox, message)
+	return nil
+}
+
+func (r outboxRepository) ListUnpublished(_ context.Context, limit int) ([]ports.OutboxMessage, error) {
+	items := make([]ports.OutboxMessage, 0, limit)
+	for _, message := range r.state.outbox {
+		if _, published := r.state.published[message.ID]; published {
+			continue
+		}
+		message.Payload = append(json.RawMessage(nil), message.Payload...)
+		items = append(items, message)
+		if len(items) >= limit {
+			break
+		}
+	}
+	return items, nil
+}
+
+func (r outboxRepository) MarkPublished(_ context.Context, id string, _ time.Time) error {
+	r.state.published[id] = struct{}{}
 	return nil
 }
 
@@ -429,6 +452,23 @@ func (r assignmentRepository) Create(_ context.Context, item *assignment.Assignm
 	}
 	r.state.assignments[item.ID] = item.Clone()
 	return nil
+}
+
+func (r assignmentRepository) Get(_ context.Context, assignmentID string) (*assignment.Assignment, error) {
+	item, exists := r.state.assignments[assignmentID]
+	if !exists {
+		return nil, fmt.Errorf("%w: assignment %s", ports.ErrNotFound, assignmentID)
+	}
+	return item.Clone(), nil
+}
+
+func (r assignmentRepository) GetByExecutionID(_ context.Context, executionID string) (*assignment.Assignment, error) {
+	for _, item := range r.state.assignments {
+		if item.ExecutionID == executionID {
+			return item.Clone(), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: assignment for execution %s", ports.ErrNotFound, executionID)
 }
 
 func (r assignmentRepository) GetActiveByNodeExecution(_ context.Context, nodeExecutionID string) (*assignment.Assignment, error) {

@@ -16,8 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/neopen/neoflow/internal/api"
+	"github.com/neopen/neoflow/internal/application/execution"
+	"github.com/neopen/neoflow/internal/application/outbox"
 	"github.com/neopen/neoflow/internal/application/ports"
 	registryapp "github.com/neopen/neoflow/internal/application/registry"
+	"github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/config"
 	"github.com/neopen/neoflow/internal/contracts"
@@ -25,6 +28,7 @@ import (
 	"github.com/neopen/neoflow/internal/infrastructure/postgres"
 	"github.com/neopen/neoflow/internal/infrastructure/redisstream"
 	"github.com/neopen/neoflow/internal/messaging"
+	executionmsg "github.com/neopen/neoflow/internal/messaging/execution"
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
 	"github.com/neopen/neoflow/internal/platform/idgen"
@@ -42,6 +46,8 @@ type App struct {
 	pool          *pgxpool.Pool
 	transport     ports.Transport
 	subscriptions []subscription
+	scheduler     *schedulerapp.Service
+	publisher     *outboxapp.Publisher
 }
 
 type subscription struct {
@@ -69,6 +75,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	var workflows *workflowapp.Service
 	var transport ports.Transport
 	var subscriptions []subscription
+	var schedulerService *schedulerapp.Service
+	var publisher *outboxapp.Publisher
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
 		if err != nil {
@@ -96,6 +104,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				"prefix", cfg.Transport.Redis.Prefix,
 				"consumer_group", cfg.Transport.Redis.ConsumerGroup,
 				"topics", len(subscriptions))
+
+			schedulerService, err = schedulerapp.NewService(
+				transactor, idgen.UUIDv7{}, clock.System{}, registry.ContractVersion(), schedulerapp.DefaultOptions())
+			if err != nil {
+				pool.Close()
+				return nil, fmt.Errorf("create scheduler service: %w", err)
+			}
+			publisher, err = outboxapp.NewPublisher(transactor, transport, clock.System{}, 100)
+			if err != nil {
+				pool.Close()
+				return nil, fmt.Errorf("create outbox publisher: %w", err)
+			}
 		}
 	} else {
 		if cfg.Transport.Redis.URL != "" {
@@ -135,6 +155,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		pool:          pool,
 		transport:     transport,
 		subscriptions: subscriptions,
+		scheduler:     schedulerService,
+		publisher:     publisher,
 	}, nil
 }
 
@@ -177,6 +199,16 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, err
 	}
+	executionService, err := executionapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, err
+	}
+	executionHandler, err := executionmsg.NewHandler(executionService, registry, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, err
+	}
 
 	subscriptions := []subscription{
 		{
@@ -186,6 +218,14 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicRuntimeHeartbeatIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, handler.HandleHeartbeat),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionAssignmentIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, executionHandler.HandleAcknowledgement),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionResultIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, executionHandler.HandleResult),
 		},
 	}
 	return transport, redisstream.NewChecker(client), subscriptions, nil
@@ -212,6 +252,12 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}()
 	}
+	if a.scheduler != nil {
+		go a.runScheduler(runCtx)
+	}
+	if a.publisher != nil {
+		go a.runPublisher(runCtx)
+	}
 	a.logger.Info("neoflow started",
 		"addr", a.cfg.Server.Addr,
 		"version", version.Version,
@@ -232,6 +278,46 @@ func (a *App) Run(ctx context.Context) error {
 		cancel()
 		_ = a.shutdownServer()
 		return err
+	}
+}
+
+func (a *App) runScheduler(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			assigned, err := a.scheduler.DispatchOnce(ctx)
+			if err != nil {
+				a.logger.Warn("scheduler dispatch failed", "error", err)
+				continue
+			}
+			if assigned > 0 {
+				a.logger.Debug("nodes assigned", "count", assigned)
+			}
+		}
+	}
+}
+
+func (a *App) runPublisher(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			published, err := a.publisher.PublishOnce(ctx)
+			if err != nil {
+				a.logger.Warn("outbox publish failed", "published", published, "error", err)
+				continue
+			}
+			if published > 0 {
+				a.logger.Debug("outbox messages published", "count", published)
+			}
+		}
 	}
 }
 

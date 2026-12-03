@@ -78,6 +78,8 @@ type OutboxMessage struct {
 // OutboxRepository 追加待投递事件，写入必须与业务更新同事务。
 type OutboxRepository interface {
 	Append(ctx context.Context, message OutboxMessage) error
+	ListUnpublished(ctx context.Context, limit int) ([]OutboxMessage, error)
+	MarkPublished(ctx context.Context, id string, publishedAt time.Time) error
 }
 
 // WorkerRepository 持久化 NeoTask 运行时实例，按实例标识隔离查询。
@@ -117,7 +119,9 @@ type NodeExecutionRepository interface {
 // AssignmentRepository 持久化执行授权与租约。
 type AssignmentRepository interface {
 	Create(ctx context.Context, item *assignment.Assignment) error
+	Get(ctx context.Context, assignmentID string) (*assignment.Assignment, error)
 	GetActiveByNodeExecution(ctx context.Context, nodeExecutionID string) (*assignment.Assignment, error)
+	GetByExecutionID(ctx context.Context, executionID string) (*assignment.Assignment, error)
 	ListActiveByRun(ctx context.Context, runID string) ([]*assignment.Assignment, error)
 	CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error)
 	Update(ctx context.Context, item *assignment.Assignment, expectedRevision uint64) error

@@ -103,6 +103,19 @@ func (r *Run) Cancel(now time.Time) error {
 	return nil
 }
 
+// Finish 将运行推进到成功或失败终态。
+func (r *Run) Finish(state RunState, now time.Time) error {
+	if state != RunSucceeded && state != RunFailed && state != RunTimedOut {
+		return fmt.Errorf("execution: invalid finish state %s", state)
+	}
+	if err := r.TransitionTo(state, now); err != nil {
+		return err
+	}
+	finished := now.UTC()
+	r.FinishedAt = &finished
+	return nil
+}
+
 // Clone 返回聚合副本。
 func (r *Run) Clone() *Run {
 	clone := *r

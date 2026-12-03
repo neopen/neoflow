@@ -54,6 +54,44 @@ func (r *assignmentRepository) Create(ctx context.Context, item *assignment.Assi
 	return nil
 }
 
+func (r *assignmentRepository) Get(ctx context.Context, assignmentID string) (*assignment.Assignment, error) {
+	row := r.query.QueryRow(ctx,
+		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
+		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
+		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
+		        revision, created_at, updated_at
+		 FROM assignments WHERE id = $1`, assignmentID)
+	item, err := scanAssignment(row)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := r.getLease(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	item.Lease = lease
+	return item, nil
+}
+
+func (r *assignmentRepository) GetByExecutionID(ctx context.Context, executionID string) (*assignment.Assignment, error) {
+	row := r.query.QueryRow(ctx,
+		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
+		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
+		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
+		        revision, created_at, updated_at
+		 FROM assignments WHERE execution_id = $1`, executionID)
+	item, err := scanAssignment(row)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := r.getLease(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	item.Lease = lease
+	return item, nil
+}
+
 func (r *assignmentRepository) GetActiveByNodeExecution(ctx context.Context, nodeExecutionID string) (*assignment.Assignment, error) {
 	row := r.query.QueryRow(ctx,
 		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,

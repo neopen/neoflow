@@ -12,14 +12,21 @@ const (
 	TopicHeartbeatAckOut    = "out:heartbeat.acknowledgement"
 	// TopicExecutionAssignPrefix 后接 worker_instance_id，定向投递执行授权。
 	TopicExecutionAssignPrefix = "out:execution.assign."
+	TopicExecutionAssignmentIn = "in:execution.assignment"
+	TopicExecutionResultIn     = "in:execution.result"
+	TopicWorkflowEventsOut     = "out:workflow.events"
 )
 
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
 const (
-	TypeRuntimeRegister  = "runtime.register"
-	TypeRuntimeHeartbeat = "runtime.heartbeat"
-	TypeHeartbeatAck     = "heartbeat.acknowledgement"
-	TypeExecutionAssign  = "execution.assign"
+	TypeRuntimeRegister    = "runtime.register"
+	TypeRuntimeHeartbeat   = "runtime.heartbeat"
+	TypeHeartbeatAck       = "heartbeat.acknowledgement"
+	TypeExecutionAssign    = "execution.assign"
+	TypeAssignmentAccepted = "execution.assignment.accepted"
+	TypeAssignmentRejected = "execution.assignment.rejected"
+	TypeExecutionSucceeded = "execution.succeeded"
+	TypeExecutionFailed    = "execution.failed"
 )
 
 // Shared Contracts Schema 标识。
@@ -29,6 +36,8 @@ const (
 	SchemaHeartbeatAck        = "https://contracts.helpenx.com/schemas/heartbeat/heartbeat-acknowledgement.schema.json"
 	SchemaAssignmentDispatch  = "https://contracts.helpenx.com/schemas/assignment/assignment-dispatch.schema.json"
 	SchemaAssignment          = "https://contracts.helpenx.com/schemas/assignment/assignment.schema.json"
+	SchemaAssignmentAck       = "https://contracts.helpenx.com/schemas/assignment/assignment-acknowledgement.schema.json"
 	SchemaLease               = "https://contracts.helpenx.com/schemas/assignment/lease.schema.json"
 	SchemaTask                = "https://contracts.helpenx.com/schemas/task/task.schema.json"
+	SchemaExecutionResult     = "https://contracts.helpenx.com/schemas/execution/execution-result.schema.json"
 )

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
@@ -26,17 +27,19 @@ const (
 	defaultLeaseTTL       = 5 * time.Minute
 	defaultAcceptTimeout  = 1 * time.Minute
 	defaultTaskTimeout    = 10 * time.Minute
+	defaultWorkerCacheTTL = 5 * time.Second
 	activeWorkerListLimit = 100
 	assignmentSubjectType = "assignment"
 )
 
-// Options 控制调度批量与租约时间。
+// Options 控制调度批量、租约与 Worker 快照缓存时间。
 type Options struct {
 	BatchSize              int
 	MaxExecutionsPerWorker int
 	LeaseTTL               time.Duration
 	AcceptTimeout          time.Duration
 	TaskTimeout            time.Duration
+	WorkerCacheTTL         time.Duration
 }
 
 // DefaultOptions 返回单控制面 MVP 的默认调度参数。
@@ -47,6 +50,7 @@ func DefaultOptions() Options {
 		LeaseTTL:               defaultLeaseTTL,
 		AcceptTimeout:          defaultAcceptTimeout,
 		TaskTimeout:            defaultTaskTimeout,
+		WorkerCacheTTL:         defaultWorkerCacheTTL,
 	}
 }
 
@@ -57,6 +61,33 @@ type Service struct {
 	clock           ports.Clock
 	contractVersion string
 	options         Options
+
+	cacheMu     sync.Mutex
+	cachedNodes []*registry.WorkerInstance
+	cacheExpiry time.Time
+}
+
+func (s *Service) activeWorkers(ctx context.Context, store ports.Store, now time.Time) ([]*registry.WorkerInstance, error) {
+	s.cacheMu.Lock()
+	if now.Before(s.cacheExpiry) {
+		cached := make([]*registry.WorkerInstance, len(s.cachedNodes))
+		for i, worker := range s.cachedNodes {
+			cached[i] = worker.Clone()
+		}
+		s.cacheMu.Unlock()
+		return cached, nil
+	}
+	s.cacheMu.Unlock()
+
+	workers, err := store.Workers().ListActive(ctx, now, activeWorkerListLimit)
+	if err != nil {
+		return nil, err
+	}
+	s.cacheMu.Lock()
+	s.cachedNodes = workers
+	s.cacheExpiry = now.Add(s.options.WorkerCacheTTL)
+	s.cacheMu.Unlock()
+	return workers, nil
 }
 
 // NewService 构造调度服务；契约版本用于派发消息。
@@ -68,7 +99,8 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock, c
 		return nil, errors.New("scheduler service: contract version must not be empty")
 	}
 	if options.BatchSize <= 0 || options.MaxExecutionsPerWorker <= 0 ||
-		options.LeaseTTL <= 0 || options.AcceptTimeout <= 0 || options.TaskTimeout <= 0 {
+		options.LeaseTTL <= 0 || options.AcceptTimeout <= 0 || options.TaskTimeout <= 0 ||
+		options.WorkerCacheTTL <= 0 {
 		return nil, errors.New("scheduler service: options must be positive")
 	}
 	if options.AcceptTimeout >= options.LeaseTTL {
@@ -95,7 +127,7 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 		if len(nodes) == 0 {
 			return nil
 		}
-		active, err := store.Workers().ListActive(ctx, now, activeWorkerListLimit)
+		active, err := s.activeWorkers(ctx, store, now)
 		if err != nil {
 			return err
 		}

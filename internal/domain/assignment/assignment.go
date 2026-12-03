@@ -16,11 +16,12 @@ type Status string
 
 // 授权状态；ACCEPTED/REJECTED 与契约确认一致。
 const (
-	StatusPending  Status = "PENDING"
-	StatusAccepted Status = "ACCEPTED"
-	StatusRejected Status = "REJECTED"
-	StatusExpired  Status = "EXPIRED"
-	StatusRevoked  Status = "REVOKED"
+	StatusPending   Status = "PENDING"
+	StatusAccepted  Status = "ACCEPTED"
+	StatusRejected  Status = "REJECTED"
+	StatusExpired   Status = "EXPIRED"
+	StatusRevoked   Status = "REVOKED"
+	StatusCompleted Status = "COMPLETED"
 )
 
 // LeaseStatus 是租约状态，取值与 Shared Contracts 一致。
@@ -183,6 +184,17 @@ func (a *Assignment) Revoke(now time.Time) error {
 	}
 	a.Status = StatusRevoked
 	a.Lease.Status = LeaseRevoked
+	a.touch(now)
+	return nil
+}
+
+// Complete 结束已确认的授权并释放租约。
+func (a *Assignment) Complete(now time.Time) error {
+	if a.Status != StatusAccepted {
+		return fmt.Errorf("assignment %s: cannot complete in status %s", a.ID, a.Status)
+	}
+	a.Status = StatusCompleted
+	a.Lease.Status = LeaseExpired
 	a.touch(now)
 	return nil
 }

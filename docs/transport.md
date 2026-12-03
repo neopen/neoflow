@@ -1,7 +1,7 @@
 # 传输层
 
-**版本**：v1.0  
-**状态**：Redis Streams 适配器已实现；当前承载 NeoTask 注册与心跳。  
+**版本**：v1.1  
+**状态**：Redis Streams 适配器已实现；承载 NeoTask 注册心跳、执行授权派发与结果回写。  
 **契约基线**：HelpenX Shared Contracts 0.1.0  
 **执行接口**：HEPX-SC-INT-002
 
@@ -38,6 +38,10 @@ type Transport interface {
 | `in:runtime.register` | `neoflow:development:in:runtime.register` | NeoTask → NeoFlow | 运行时注册 |
 | `in:runtime.heartbeat` | `neoflow:development:in:runtime.heartbeat` | NeoTask → NeoFlow | 心跳与注销 |
 | `out:heartbeat.acknowledgement` | `neoflow:development:out:heartbeat.acknowledgement` | NeoFlow → NeoTask | 心跳确认 |
+| `out:execution.assign.<worker_instance_id>` | `neoflow:development:out:execution.assign.w-1` | NeoFlow → Worker | 定向执行授权派发 |
+| `in:execution.assignment` | `neoflow:development:in:execution.assignment` | Worker → NeoFlow | 授权接受/拒绝 |
+| `in:execution.result` | `neoflow:development:in:execution.result` | Worker → NeoFlow | 执行成功/失败结果 |
+| `out:workflow.events` | `neoflow:development:out:workflow.events` | NeoFlow 内部 | 工作流状态事件 |
 | `dlq` | `neoflow:development:dlq` | NeoFlow 内部 | 重投耗尽或永久非法消息 |
 
 Stream 条目字段：
@@ -100,7 +104,6 @@ sequenceDiagram
 启用 Redis 传输必须同时配置 `NEOFLOW_DB_DSN`，因为实例注册与 Inbox 去重依赖 PostgreSQL。Redis 连通性纳入 `/readyz`；Redis 不可用时进程不退出，消费循环退避重连，恢复后继续消费。
 
 ## 7. 扩展其他传输
-
 1. 在 `internal/infrastructure/` 新增适配器并实现 `ports.Transport`。
 2. 保持 `Envelope` 与 Shared Contracts 不变；只映射逻辑 Topic 到物理资源。
 3. 通过配置选择适配器，不得在应用服务中判断适配器类型。
@@ -109,7 +112,7 @@ sequenceDiagram
 
 ## 8. 当前未覆盖
 
-- Assignment / Lease / Execution 消息处理，等待对应领域模型落地。
 - Capability Advertisement 独立消息：契约消息目录尚无对应 message type，暂不实现。
-- Outbox Dispatcher：当前 Outbox 已可靠写入，投递器将在 Assignment 产生协议消息后接入。
+- 执行进度与租约续期消息处理，等待执行管理器与 Lease 生命周期收口。
+- Outbox Dispatcher 当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。
 - Redis 缓存层（心跳/能力快照）。

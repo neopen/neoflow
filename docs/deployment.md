@@ -158,5 +158,8 @@ docker compose down -v    # 同时删除 PostgreSQL/Redis 数据，谨慎使用
 | 无生产备份 | 不具备数据保护承诺 | Phase 17 |
 | 无认证与授权 | 依赖网关注入租户头，仅限内网/开发 | Phase 16 |
 | 无指标与追踪 | 排障依赖日志 | Phase 16 |
-| 单实例 | 无调度所有权与故障切换 | Phase 15 |
+| 单实例 | 无调度所有权与故障切换；Outbox 轮询不跨实例抢占 | Phase 15 |
+| 无租约续期与超时回收 | 接受截止或执行超时不会自动重派，节点可能停 RUNNING | v0.3 |
+| 无自动重试 | 节点失败或拒绝即终止运行 | v0.2.x / v0.3 |
+| NeoTask 适配未完成 | NeoTask 1.x 尚无 assignment/lease 适配器；当前闭环由契约兼容 Worker 验证 | 后续 NeoTask 版本 |
 | 镜像依赖外部契约 | Compose 需挂载公开契约仓库 `helpenx-community-contracts` | 后续内置契约 |
