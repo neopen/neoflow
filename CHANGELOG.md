@@ -3,6 +3,32 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0](https://github.com/neopen/neoflow/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### ✨ Features (新功能)
+
+* **compose:** 支持镜像一键启动与自动迁移 ([abff915](https://github.com/neopen/neoflow/commit/abff915239028e8135d797c1c322e1bf15849c96))
+* **execution:** 回写执行结果并闭环 DAG ([85977b2](https://github.com/neopen/neoflow/commit/85977b2942411050cc5898870ca3b2ecf0d04c90))
+* **runs:** 实现工作流运行启动、查询与取消 ([ff930d0](https://github.com/neopen/neoflow/commit/ff930d0bbb4453bc9ab7efac7889f065814b8b77))
+* **scheduler:** 实现就绪节点派发与执行授权 ([6e51e5c](https://github.com/neopen/neoflow/commit/6e51e5c2b37b644e2620780118e4f80cb3655741))
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* **execution:** 修复静态检查与调度集成测试隔离 ([a92b24d](https://github.com/neopen/neoflow/commit/a92b24d66a9d787fa30a2983ea5602ca5c89cca1))
+* **outbox:** 容忍重复标记并隔离并行集成测试 ([4f70e29](https://github.com/neopen/neoflow/commit/4f70e29c8e08d2f47bc9d5e469741921def85adb))
+
+
+### 📝 Documentation (文档更新)
+
+* **deploy:** 补充 GHCR 包私有化设置步骤 ([aff0e69](https://github.com/neopen/neoflow/commit/aff0e6914f0b7a7ab330ca54b6344b3a2e3110b4))
+
+
+### 🔧 Other Changes (其他变更)
+
+* **contracts:** 切换到公开社区契约仓库 ([a649a79](https://github.com/neopen/neoflow/commit/a649a792c287eb8bc90249b4e98b2e62f550ed99))
+
 ## [Unreleased]
 
 ## [0.1.0] - 2026-12-03
