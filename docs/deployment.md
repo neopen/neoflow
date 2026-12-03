@@ -56,6 +56,16 @@ docker login ghcr.io -u <github-user>
 docker pull ghcr.io/neopen/neoflow:0.1.0
 ```
 
+> **包可见性（首次发布后必做）**
+>
+> 本仓库是公开仓库，通过 `GITHUB_TOKEN` 发布的新包默认继承仓库权限，未登录用户也能拉取镜像。首次发布后请在包设置中收紧访问：
+>
+> 1. `Package settings` → `Manage Actions access` → `Add repository`，给 `neopen/neoflow` 授予 `Write`，避免后续发布失去推送权限。
+> 2. `Package settings` → `Inherited access` → 取消 `Inherit access from repository`。
+> 3. 验证：`docker logout ghcr.io` 后执行 `docker buildx imagetools inspect ghcr.io/neopen/neoflow:0.1.0`，应返回 `unauthorized`。
+>
+> 不要在 `Danger Zone` 中把包可见性改为 `Public`：GitHub 不支持将公开包改回私有，只能删除后重新发布。
+
 直接运行：
 
 ```bash
