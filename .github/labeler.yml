@@ -1,0 +1,79 @@
+# 核心 Go 代码与入口
+core-code:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "cmd/**/*.go"
+          - "internal/**/*.go"
+
+# 测试代码
+testing:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*_test.go"
+          - "tests/**/*"
+
+# HTTP API
+api:
+  - changed-files:
+      - any-glob-to-any-file: "internal/api/**/*"
+
+# 契约加载与协议映射
+contracts:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "internal/contracts/**/*"
+          - "internal/protocol/**/*"
+
+# 数据库、迁移与持久化
+database:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "migrations/**/*"
+          - "internal/infrastructure/postgres/**/*"
+
+# Redis Streams 与异步消息
+transport:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "internal/infrastructure/redisstream/**/*"
+          - "internal/messaging/**/*"
+
+# 文档与静态资源
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**/*"
+          - "**/*.md"
+
+# 官网
+website:
+  - changed-files:
+      - any-glob-to-any-file: "website/**/*"
+
+# CI/CD、构建与工程配置
+ci-cd:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**/*"
+          - "Makefile"
+          - ".goreleaser.yaml"
+          - ".golangci.yml"
+          - ".editorconfig"
+          - ".gitattributes"
+
+# 依赖文件
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "go.mod"
+          - "go.sum"
+          - "website/package.json"
+          - "website/package-lock.json"
+
+# 容器与本地编排
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "Dockerfile"
+          - "docker-compose.yml"
+          - ".dockerignore"

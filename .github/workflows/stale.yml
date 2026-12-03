@@ -1,0 +1,36 @@
+name: Mark Stale Issues and PRs
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mark stale issues and pull requests
+        uses: actions/stale@v11
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          days-before-stale: 60
+          days-before-close: 7
+          stale-issue-message: |
+            该 Issue 已超过 60 天无任何活动，将被标记为 Stale。
+            如果问题仍然存在，请留言，我们会重新关注该问题。
+          stale-pr-message: |
+            该 PR 已超过 60 天无任何更新，将被标记为 Stale。
+            如果仍然需要合并，请更新 PR 或留言。
+          stale-issue-label: "stale"
+          stale-pr-label: "stale"
+          exempt-pr-labels: "autorelease: pending,autorelease: tagged"
+          exempt-draft-pr: true

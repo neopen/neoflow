@@ -1,16 +1,24 @@
-name: CI
+name: CI Checks
 
 on:
   push:
-    branches: [main]
+    branches: ["main", "dev"]
   pull_request:
+    branches: ["main", "dev"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
+    name: Build and Test (Go)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,33 +43,49 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
+      - name: Require shared contracts token
+        env:
+          SHARED_CONTRACTS_TOKEN: ${{ secrets.SHARED_CONTRACTS_TOKEN }}
+        run: |
+          if [ -z "$SHARED_CONTRACTS_TOKEN" ]; then
+            echo "::error title=Missing secret::Configure SHARED_CONTRACTS_TOKEN with read access to HelpenX/helpenx-shared-contracts. Dependabot PRs also need this secret under Dependabot secrets."
+            exit 1
+          fi
+
       - name: Checkout neoflow
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: neoflow
 
       - name: Checkout shared contracts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: HelpenX/helpenx-shared-contracts
           path: helpenx-shared-contracts
+          token: ${{ secrets.SHARED_CONTRACTS_TOKEN }}
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: neoflow/go.mod
           cache-dependency-path: neoflow/go.sum
 
       - name: Check formatting
         working-directory: neoflow
-        run: test -z "$(gofmt -l .)"
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::The following files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
 
       - name: Vet
         working-directory: neoflow
         run: go vet ./...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v9
         with:
           version: latest
           working-directory: neoflow
@@ -72,8 +96,8 @@ jobs:
           NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-shared-contracts/schemas
           NEOFLOW_TEST_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
           NEOFLOW_TEST_REDIS_URL: redis://localhost:6379/0
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
 
       - name: Build
         working-directory: neoflow
-        run: go build ./cmd/neoflow
+        run: go build -trimpath ./cmd/neoflow

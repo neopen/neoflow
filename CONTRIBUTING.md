@@ -4,7 +4,7 @@
 
 ## 环境准备
 
-- Go 1.25 或更高版本。
+- Go 1.26 或更高版本（以 `go.mod` 为准）。
 - PostgreSQL 17（可选，用于持久化相关验证）。
 - 与 NeoFlow 同级克隆契约仓库：
 
@@ -52,6 +52,17 @@ AC: ...
 ```
 
 `FR` 说明需求来源，`AC` 说明验收条件。一次提交聚焦一个问题，不混合无关重构。
+
+## CI Secrets
+
+仓库需要配置以下 Secrets，否则 CI、发布与 Dependabot PR 会失败：
+
+| Secret | 范围 | 用途 |
+|---|---|---|
+| `SHARED_CONTRACTS_TOKEN` | Actions secrets 与 Dependabot secrets | 只读检出私有仓库 `HelpenX/helpenx-shared-contracts` |
+| `RELEASE_PLEASE_TOKEN` | Actions secrets | 创建 release PR 与 Release；使用 PAT 才能触发后续 GoReleaser 工作流 |
+
+`SHARED_CONTRACTS_TOKEN` 需对契约仓库具备 Contents 读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。
 
 ## 契约变更流程
 

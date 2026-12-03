@@ -18,7 +18,7 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 
 ## 2. 运行前提
 
-- Go 1.25+（仅构建需要）。
+- Go 1.26+（仅构建需要，以 `go.mod` 为准）。
 - 可访问的 Shared Contracts 目录（默认 `../helpenx-shared-contracts/schemas`）。
 - 可选：PostgreSQL。未配置 DSN 时进程可启动，但 `/readyz` 不包含数据库检查。
 
@@ -41,7 +41,7 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 
 多阶段构建：
 
-- 构建阶段：`golang:1.25-alpine`，`CGO_ENABLED=0`，`-trimpath`，剥离符号。
+- 构建阶段：`golang:1.27-alpine`，`CGO_ENABLED=0`，`-trimpath`，剥离符号。
 - 运行阶段：`gcr.io/distroless/static-debian12:nonroot`，非 root 用户，仅包含二进制。
 - 默认监听 `:8080`，默认契约目录 `/contracts/schemas`。
 
@@ -82,10 +82,11 @@ docker compose up --build
 
 ## 7. 发布
 
-- 打 tag `vX.Y.Z` 触发 `.github/workflows/release.yml`。
-- GoReleaser 构建 linux / darwin / windows × amd64 / arm64，输出 tar.gz（Windows 为 zip）与 `checksums.txt`。
-- Changelog 排除 docs/test/ci/chore 提交。
-- 发布前确保 CI 全绿，并确认版本号符合语义化版本。
+- 合入 `main` 后，release-please 根据 Conventional Commits 创建或更新 release PR。
+- 合并 release PR 会创建 `vX.Y.Z` Tag 与 GitHub Release。
+- Release 发布后触发 `.github/workflows/release.yml`，由 GoReleaser 构建 linux / darwin / windows × amd64 / arm64，输出 tar.gz（Windows 为 zip）与 `checksums.txt`，并附加到已有 Release，保留 release-please 生成的发布说明。
+- 需要回放某个 Tag 时，手动运行 Release 工作流并填写已有 Tag。
+- 发布前确保 CI 全绿。仓库需配置 [CONTRIBUTING.md](../CONTRIBUTING.md#ci-secrets) 中列出的 Secrets。
 
 ## 8. 当前限制
 

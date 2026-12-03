@@ -33,6 +33,11 @@ archives:
 checksum:
   name_template: checksums.txt
 
+release:
+  mode: keep-existing
+  preflight:
+    fail_on_error: true
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
