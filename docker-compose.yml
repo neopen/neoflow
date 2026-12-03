@@ -61,8 +61,8 @@ services:
     ports:
       - "${NEOFLOW_PORT:-8080}:8080"
     volumes:
-      # 需要先克隆 helfenx-shared-contracts，可用 NEOFLOW_CONTRACTS_PATH 覆盖路径。
-      - ${NEOFLOW_CONTRACTS_PATH:-../helpenx-shared-contracts}:/contracts:ro
+      # 需先克隆公开契约仓库：git clone https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+      - ${NEOFLOW_CONTRACTS_PATH:-../helpenx-community-contracts}:/contracts:ro
     depends_on:
       postgres:
         condition: service_healthy

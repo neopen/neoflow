@@ -18,7 +18,7 @@ database:
   connect_timeout: 5s
 
 contracts:
-  dir: ../helpenx-shared-contracts/schemas
+  dir: ../helpenx-community-contracts/schemas
   # 消费者画像；置空时加载目录下全部 Schema。
   profile: neoflow
 

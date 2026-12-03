@@ -50,7 +50,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Level != "info" {
 		t.Errorf("log level = %q", cfg.Log.Level)
 	}
-	if cfg.Contracts.Dir != "../helpenx-shared-contracts/schemas" || cfg.Contracts.Profile != "neoflow" {
+	if cfg.Contracts.Dir != "../helpenx-community-contracts/schemas" || cfg.Contracts.Profile != "neoflow" {
 		t.Errorf("unexpected contracts defaults: %+v", cfg.Contracts)
 	}
 	if cfg.Transport.Redis.URL != "" {

@@ -152,15 +152,16 @@ timeline
 - **Go 1.26+**（以 `go.mod` 为准）
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
-- [helpenx-shared-contracts](../helpenx-shared-contracts) 仓库，与 NeoFlow 放在同级目录
+- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.1.0`），与 NeoFlow 放在同级目录
 
 ### 构建与运行
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
+git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
-export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
@@ -170,10 +171,9 @@ make migrate        # 显式执行迁移；启动不会自动迁移
 make run
 ```
 
-容器一键启动（需私有 GHCR 拉取权限）：
+容器一键启动（从公开 GHCR 拉取镜像）：
 
 ```bash
-docker login ghcr.io -u <github-user>
 docker compose up -d
 ```
 
@@ -261,7 +261,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `NEOFLOW_DB_DSN` | 空 | PostgreSQL DSN；为空时禁用数据库相关能力 |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | 连接池大小（1–1000） |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | 建立连接超时 |
-| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-shared-contracts/schemas` | Shared Contracts Schema 根目录 |
+| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-community-contracts/schemas` | Shared Contracts Schema 根目录 |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | `profiles/` 下的消费者画像；置空时加载全部 Schema |
 | `NEOFLOW_REDIS_URL` | 空 | Redis Streams 地址；启用时要求数据库 DSN |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream 键前缀 |
@@ -338,7 +338,7 @@ go test -count=1 ./...
 5. 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
 6. 提交 Pull Request，说明动机、行为变化与测试证据。
 
-跨服务字段与消息必须先修改 `helpenx-shared-contracts`，不得在 NeoFlow 内部扩展线协议。
+跨服务字段与消息必须先修改权威契约源仓库，不得在 NeoFlow 内部扩展线协议。
 
 ---
 

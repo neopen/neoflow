@@ -116,7 +116,7 @@ func Defaults() Config {
 			ConnectTimeout: Duration(5 * time.Second),
 		},
 		Contracts: ContractConfig{
-			Dir:     "../helpenx-shared-contracts/schemas",
+			Dir:     "../helpenx-community-contracts/schemas",
 			Profile: "neoflow",
 		},
 		Transport: TransportConfig{Redis: RedisConfig{

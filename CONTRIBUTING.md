@@ -9,7 +9,7 @@
 - 与 NeoFlow 同级克隆契约仓库：
 
 ```bash
-git clone git@github.com:HelpenX/helpenx-shared-contracts.git ../helpenx-shared-contracts
+git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 ```
 
 契约测试通过 `NEOFLOW_CONTRACTS_DIR` 或默认相对路径查找 Schema，不在本仓库复制契约文件。
@@ -59,14 +59,13 @@ AC: ...
 
 | Secret | 范围 | 用途 |
 |---|---|---|
-| `SHARED_CONTRACTS_TOKEN` | Actions secrets 与 Dependabot secrets | 只读检出私有仓库 `HelpenX/helpenx-shared-contracts` |
 | `RELEASE_PLEASE_TOKEN` | Actions secrets | 创建 release PR 与 Release；使用 PAT 才能触发后续 GoReleaser 工作流 |
 
-`SHARED_CONTRACTS_TOKEN` 需对契约仓库具备 Contents 读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。
+`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接检出公开的 Community 契约仓库，无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。
 
 ## 契约变更流程
 
-1. 在 `helpenx-shared-contracts` 提交 Schema/Spec 变更并升级版本。
+1. 契约由维护者在权威源仓库提交 Schema/Spec 变更并升级版本；公开仓由 CI 生成，不接受直接修改。
 2. 更新本文档与 NeoFlow 的映射代码。
 3. 不得在 NeoFlow 内私自扩展跨服务字段。
 

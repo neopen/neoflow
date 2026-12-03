@@ -146,4 +146,4 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 ## 5. 与 NeoTask 的接口
 
-NeoFlow ↔ NeoTask 的消息类型与字段以契约仓库规范 **HEPX-SC-INT-002** 为准，见 `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`。传输适配器不在 `api` 包内实现。
+NeoFlow ↔ NeoTask 的消息类型与字段以契约规范 **HEPX-SC-INT-002** 为准（由权威契约源仓库维护）。传输适配器不在 `api` 包内实现。

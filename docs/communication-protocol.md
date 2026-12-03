@@ -1,8 +1,7 @@
 # NeoTask ↔ 编排服务通信与数据协议
 
 > **已废弃（Superseded）**：本文件是早期 Redis 专用草案，不再是 NeoFlow 与 NeoTask 的权威接口。
-> 权威执行接口见 [`helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`](https://github.com/neopen/helpenx-shared-contracts/blob/main/docs/integration/neoflow-neotask-protocol.md)；
-> 数据结构与协议语义以 `helpenx-shared-contracts/schemas/` 和 `specs/` 为准。
+> 权威执行接口为 HEPX-SC-INT-002（由权威契约源仓库维护，未随 Community 视图发布）；数据结构与协议语义以 [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 的 `schemas/` 与 `profiles/` 为准。
 > 实现 NeoFlow 时不得按本文的字段、Redis 键布局或事件名落地。
 
 **版本**：v1.0

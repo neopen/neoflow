@@ -17,9 +17,9 @@ func testContractsDir(t *testing.T) string {
 	if dir := os.Getenv("NEOFLOW_CONTRACTS_DIR"); dir != "" {
 		return dir
 	}
-	dir := filepath.Join("..", "..", "..", "helpenx-shared-contracts", "schemas")
+	dir := filepath.Join("..", "..", "..", "helpenx-community-contracts", "schemas")
 	if _, err := os.Stat(dir); err != nil {
-		t.Skipf("shared contracts not available at %s: %v", dir, err)
+		t.Skipf("community contracts not available at %s: %v", dir, err)
 	}
 	return dir
 }
@@ -65,19 +65,17 @@ func TestLoadRegistryUsesNeoFlowProfile(t *testing.T) {
 	}
 }
 
-func TestValidateAcceptsContractExample(t *testing.T) {
-	dir := testContractsDir(t)
+func TestValidateAcceptsValidTask(t *testing.T) {
 	registry := testRegistry(t)
-	example := filepath.Join(dir, "..", "examples", "task", "task.json")
+	example := filepath.Join("testdata", "task.json")
 	if err := registry.ValidateJSONFile(taskSchemaID, example); err != nil {
 		t.Fatalf("valid example rejected: %v", err)
 	}
 }
 
 func TestValidateRejectsMissingRequiredField(t *testing.T) {
-	dir := testContractsDir(t)
 	registry := testRegistry(t)
-	example := filepath.Join(dir, "..", "examples", "task", "task.json")
+	example := filepath.Join("testdata", "task.json")
 	doc, err := decodeFile(example)
 	if err != nil {
 		t.Fatalf("decode example: %v", err)

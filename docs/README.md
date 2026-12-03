@@ -23,6 +23,6 @@ sidebar_position: 0
 跨服务协议以契约仓库为准：
 
 - Shared Contracts 基线：0.1.0。
-- NeoFlow ↔ NeoTask 执行接口：HEPX-SC-INT-002，位于 `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`。
+- NeoFlow ↔ NeoTask 执行接口：HEPX-SC-INT-002（由权威契约源仓库维护，未随 Community 视图发布）。
 
 `communication-protocol.md` 已废弃，`orchestrator-evolution.md` 为早期 Redis 状态方案，两者仅保留历史记录，不再作为实现依据。当前版本演进以 [roadmap.md](roadmap.md) 为准。

@@ -150,15 +150,16 @@ timeline
 - **Go 1.26+** (see `go.mod`)
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
-- The [helpenx-shared-contracts](../helpenx-shared-contracts) repository, checked out as a sibling directory
+- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.1.0`, checked out as a sibling directory
 
 ### Build and run
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
+git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
-export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
@@ -168,10 +169,9 @@ make migrate        # explicit migration; startup never migrates automatically
 make run
 ```
 
-One-command container startup (requires private GHCR pull access):
+One-command container startup (pulls the public image from GHCR):
 
 ```bash
-docker login ghcr.io -u <github-user>
 docker compose up -d
 ```
 
@@ -259,7 +259,7 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_DB_DSN` | empty | PostgreSQL DSN; database features are disabled when empty |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | Connection pool size (1–1000) |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | Initial connection timeout |
-| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-shared-contracts/schemas` | Shared Contracts schema root |
+| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-community-contracts/schemas` | Shared Contracts schema root |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | Consumer profile under `profiles/`; empty loads every schema |
 | `NEOFLOW_REDIS_URL` | empty | Redis Streams URL; requires a database DSN when set |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream key prefix |
@@ -336,7 +336,7 @@ Contributions are welcome through Issues and Pull Requests.
 5. Commit using [Conventional Commits](https://www.conventionalcommits.org/).
 6. Open a Pull Request with the motivation, behavior changes, and test evidence.
 
-Cross-service fields and messages must be changed in `helpenx-shared-contracts` first. Do not extend wire contracts inside NeoFlow.
+Cross-service fields and messages must be changed in the authoritative contracts repository first. Do not extend wire contracts inside NeoFlow.
 
 ---
 

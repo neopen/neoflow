@@ -1,0 +1,39 @@
+{
+  "task_id": "task_01JEXAMPLE0001",
+  "contract_version": "0.1.0",
+  "task_type": "VIDEO_GENERATION",
+  "workflow_id": "workflow_01JEXAMPLE0001",
+  "workflow_run_id": "run_01JEXAMPLE0001",
+  "node_id": "node_01JEXAMPLE0002",
+  "task_input": {
+    "prompt": "A cinematic aerial view of a coastal city at sunrise.",
+    "duration_seconds": 8,
+    "aspect_ratio": "16:9"
+  },
+  "required_capabilities": [
+    {
+      "capability_type": "agent.video.generate",
+      "version_constraint": ">=1.0.0 <2.0.0",
+      "required_attributes": {
+        "supports_image_to_video": true
+      },
+      "optional": false
+    },
+    {
+      "capability_type": "agent.video.inspection",
+      "version_constraint": ">=1.0.0",
+      "optional": false
+    }
+  ],
+  "priority": 60,
+  "task_group": "video-generation",
+  "timeout_ms": 600000,
+  "dispatch_id": "dispatch_01JEXAMPLE0001",
+  "idempotency_key": "video-generation-run-0001",
+  "created_at": "2026-11-25T10:30:00Z",
+  "expires_at": "2026-11-25T11:00:00Z",
+  "trace_context": {
+    "trace_id": "trace_01JEXAMPLE0001",
+    "span_id": "span_01JEXAMPLE0003"
+  }
+}
