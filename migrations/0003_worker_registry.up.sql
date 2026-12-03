@@ -1,3 +1,7 @@
+-- Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+-- Licensed under the Apache License, Version 2.0.
+-- See LICENSE File For Details.
+
 CREATE TABLE worker_instances (
     worker_instance_id TEXT PRIMARY KEY,
     neotask_instance_id TEXT NOT NULL,

@@ -1,3 +1,7 @@
+-- Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+-- Licensed under the Apache License, Version 2.0.
+-- See LICENSE File For Details.
+
 CREATE TABLE workflows (
     id UUID PRIMARY KEY,
     tenant_id TEXT NOT NULL,

@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package clock 提供可注入的时间源，便于测试确定性。
 package clock
 

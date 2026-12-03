@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package api 提供 HTTP 路由、运维探针与统一错误响应。
 package api
 

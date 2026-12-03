@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package registryapp 编排 NeoTask 运行时注册与心跳用例。
 package registryapp
 

@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package messaging 提供与传输适配器无关的消息处理装饰器。
 package messaging
 

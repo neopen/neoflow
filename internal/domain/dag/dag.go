@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package dag 定义工作流的有向无环图静态模型、结构校验与拓扑序。
 // Workflow 聚合不感知 DAG 结构，二者通过定义版本关联。
 package dag

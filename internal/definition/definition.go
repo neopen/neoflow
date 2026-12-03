@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package definition 以严格模式加载并校验 neoflow.io/v1alpha1 工作流定义。
 // YAML 是 v0.1 唯一编排入口，解析结果在通过校验后转换为不可变的 DAG。
 package definition

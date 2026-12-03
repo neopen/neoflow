@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package httpx 提供统一的 JSON 响应、错误结构与 HTTP 中间件。
 package httpx
 

@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package registrymsg 处理 NeoTask 注册与心跳消息，是 Redis 等传输适配器的业务入口。
 package registrymsg
 

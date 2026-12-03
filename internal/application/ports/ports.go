@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package ports 定义应用层依赖的端口，隔离领域与具体存储、时钟和标识实现。
 package ports
 

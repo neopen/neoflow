@@ -1,3 +1,7 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
 // Package redisstream 使用 Redis Streams 实现传输端口，提供至少一次投递与死信。
 package redisstream
 
