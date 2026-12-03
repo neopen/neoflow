@@ -47,8 +47,8 @@ jobs:
       - name: Build site
         working-directory: website
         env:
-          DOCUSAURUS_SITE_URL: ${{ vars.DOCUSAURUS_SITE_URL || 'https://neopen.github.io' }}
-          DOCUSAURUS_BASE_URL: ${{ vars.DOCUSAURUS_BASE_URL || '/neoflow/' }}
+          DOCUSAURUS_SITE_URL: ${{ vars.DOCUSAURUS_SITE_URL || 'https://flow.helpenx.com' }}
+          DOCUSAURUS_BASE_URL: ${{ vars.DOCUSAURUS_BASE_URL || '/' }}
         run: npm run build
 
       - name: Upload Pages artifact

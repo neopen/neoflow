@@ -19,7 +19,8 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 ## 2. 运行前提
 
 - Go 1.26+（仅构建需要，以 `go.mod` 为准）。
-- 可访问的 Shared Contracts 目录（默认 `../helpenx-shared-contracts/schemas`）。
+- 可访问的 Shared Contracts 仓库（默认 `../helpenx-shared-contracts`），并保留 `schemas/` 与 `profiles/` 的相对结构。
+- 默认加载 `neoflow` 消费者画像；如需加载全部 Schema，将 `NEOFLOW_CONTRACTS_PROFILE` 置空。
 - 可选：PostgreSQL。未配置 DSN 时进程可启动，但 `/readyz` 不包含数据库检查。
 
 启动时契约加载失败属于致命错误，进程退出。
@@ -49,7 +50,8 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 docker build --build-arg VERSION=0.1.0 -t neoflow:0.1.0 .
 docker run --rm -p 8080:8080 \
   -e NEOFLOW_CONTRACTS_DIR=/contracts/schemas \
-  -v "$PWD/../helpenx-shared-contracts/schemas:/contracts/schemas:ro" \
+  -e NEOFLOW_CONTRACTS_PROFILE=neoflow \
+  -v "$PWD/../helpenx-shared-contracts:/contracts:ro" \
   neoflow:0.1.0
 ```
 
@@ -65,7 +67,7 @@ docker compose up --build
 
 - 启动 PostgreSQL 17，数据库与账号均为 `neoflow`，数据落在命名卷 `postgres-data`。
 - NeoFlow 等待数据库健康后启动，DSN 通过环境变量注入。
-- 契约目录以只读方式挂载，要求同级存在 `helpenx-shared-contracts` 仓库。
+- 契约仓库以只读方式挂载，要求同级存在 `helpenx-shared-contracts`，并保留 `schemas/` 与 `profiles/` 结构。
 
 仅用于本地开发与联调；迁移尚未接入，compose 启动后不会自动建表。
 
@@ -86,7 +88,7 @@ docker compose up --build
 - 合并 release PR 会创建 `vX.Y.Z` Tag 与 GitHub Release。
 - Release 发布后触发 `.github/workflows/release.yml`，由 GoReleaser 构建 linux / darwin / windows × amd64 / arm64，输出 tar.gz（Windows 为 zip）与 `checksums.txt`，并附加到已有 Release，保留 release-please 生成的发布说明。
 - 需要回放某个 Tag 时，手动运行 Release 工作流并填写已有 Tag。
-- 发布前确保 CI 全绿。仓库需配置 [CONTRIBUTING.md](../CONTRIBUTING.md#ci-secrets) 中列出的 Secrets。
+- 发布前确保 CI 全绿。仓库需配置 [CONTRIBUTING.md](https://github.com/neopen/neoflow/blob/main/CONTRIBUTING.md#ci-secrets) 中列出的 Secrets。
 
 ## 8. 当前限制
 

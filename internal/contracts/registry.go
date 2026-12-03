@@ -7,6 +7,7 @@ package contracts
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -19,13 +20,27 @@ import (
 
 // Registry 保存按 $id 编译后的 Shared Contracts Schema，支持离线校验。
 type Registry struct {
-	dir     string
-	schemas map[string]*jsonschema.Schema
+	dir             string
+	profile         string
+	contractVersion string
+	schemas         map[string]*jsonschema.Schema
+}
+
+type contractProfile struct {
+	Profile         string   `json:"profile"`
+	ContractVersion string   `json:"contract_version"`
+	Schemas         []string `json:"schemas"`
 }
 
 // LoadRegistry 递归加载目录下的 *.schema.json，并按各自 $id 注册后统一编译。
 // 使用 $id 注册是为了让相对 $ref 在无网络环境下也能解析。
 func LoadRegistry(dir string) (*Registry, error) {
+	return LoadRegistryWithProfile(dir, "")
+}
+
+// LoadRegistryWithProfile 只加载指定消费方画像列出的 Schema。
+// profile 为空时加载目录下全部 Schema。
+func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve contracts dir: %w", err)
@@ -38,7 +53,13 @@ func LoadRegistry(dir string) (*Registry, error) {
 		return nil, fmt.Errorf("contracts dir %q is not a directory", absDir)
 	}
 
-	files, err := collectSchemaFiles(absDir)
+	contractVersion := ""
+	var files []string
+	if profile == "" {
+		files, err = collectSchemaFiles(absDir)
+	} else {
+		files, contractVersion, err = collectProfileSchemaFiles(absDir, profile)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -77,11 +98,22 @@ func LoadRegistry(dir string) (*Registry, error) {
 		schemas[item.id] = compiled
 	}
 
-	return &Registry{dir: absDir, schemas: schemas}, nil
+	return &Registry{
+		dir:             absDir,
+		profile:         profile,
+		contractVersion: contractVersion,
+		schemas:         schemas,
+	}, nil
 }
 
 // Dir 返回加载的契约目录绝对路径。
 func (r *Registry) Dir() string { return r.dir }
+
+// Profile 返回本次加载使用的消费方画像，未指定时为空。
+func (r *Registry) Profile() string { return r.profile }
+
+// ContractVersion 返回画像声明的契约版本，未指定画像时为空。
+func (r *Registry) ContractVersion() string { return r.contractVersion }
 
 // SchemaCount 返回已编译的 Schema 数量。
 func (r *Registry) SchemaCount() int { return len(r.schemas) }
@@ -126,6 +158,59 @@ func (c *RegistryChecker) Check(_ context.Context) error {
 		return fmt.Errorf("no contract schemas loaded")
 	}
 	return nil
+}
+
+func collectProfileSchemaFiles(schemaDir, name string) ([]string, string, error) {
+	if name != filepath.Base(name) || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return nil, "", fmt.Errorf("invalid contracts profile name %q", name)
+	}
+
+	root := filepath.Dir(schemaDir)
+	profilePath := filepath.Join(root, "profiles", name+".profile.json")
+	data, err := os.ReadFile(profilePath) //nolint:gosec // name is restricted to a single path segment
+	if err != nil {
+		return nil, "", fmt.Errorf("read contracts profile %q: %w", name, err)
+	}
+
+	var profile contractProfile
+	if err := json.Unmarshal(data, &profile); err != nil {
+		return nil, "", fmt.Errorf("decode contracts profile %q: %w", name, err)
+	}
+	if profile.Profile != name {
+		return nil, "", fmt.Errorf("contracts profile %q declares profile %q", name, profile.Profile)
+	}
+	if profile.ContractVersion == "" {
+		return nil, "", fmt.Errorf("contracts profile %q has no contract_version", name)
+	}
+	if len(profile.Schemas) == 0 {
+		return nil, "", fmt.Errorf("contracts profile %q lists no schemas", name)
+	}
+
+	prefix := "schemas" + string(filepath.Separator)
+	files := make([]string, 0, len(profile.Schemas))
+	seen := make(map[string]struct{}, len(profile.Schemas))
+	for _, relative := range profile.Schemas {
+		cleaned := filepath.Clean(filepath.FromSlash(relative))
+		if !strings.HasPrefix(cleaned, prefix) || !strings.HasSuffix(cleaned, ".schema.json") {
+			return nil, "", fmt.Errorf("contracts profile %q has invalid schema path %q", name, relative)
+		}
+		fullPath := filepath.Join(root, cleaned)
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("contracts profile %q: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, "", fmt.Errorf("contracts profile %q path %q is not a file", name, relative)
+		}
+		if _, ok := seen[fullPath]; ok {
+			return nil, "", fmt.Errorf("contracts profile %q lists %q more than once", name, relative)
+		}
+		seen[fullPath] = struct{}{}
+		files = append(files, fullPath)
+	}
+
+	sort.Strings(files)
+	return files, profile.ContractVersion, nil
 }
 
 func collectSchemaFiles(root string) ([]string, error) {

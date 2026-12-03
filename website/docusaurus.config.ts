@@ -2,8 +2,8 @@ import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
-const siteUrl = process.env.DOCUSAURUS_SITE_URL ?? 'https://neopen.github.io';
-const baseUrl = process.env.DOCUSAURUS_BASE_URL ?? '/neoflow/';
+const siteUrl = process.env.DOCUSAURUS_SITE_URL ?? 'https://flow.helpenx.com';
+const baseUrl = process.env.DOCUSAURUS_BASE_URL ?? '/';
 
 const config: Config = {
   title: 'NeoFlow',

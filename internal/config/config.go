@@ -70,9 +70,10 @@ type DatabaseConfig struct {
 	ConnectTimeout Duration `yaml:"connect_timeout"`
 }
 
-// ContractConfig 指定 Shared Contracts Schema 目录。
+// ContractConfig 指定 Shared Contracts Schema 目录与消费方画像。
 type ContractConfig struct {
-	Dir string `yaml:"dir"`
+	Dir     string `yaml:"dir"`
+	Profile string `yaml:"profile"`
 }
 
 // TransportConfig 选择跨服务消息传输适配器；当前仅实现 Redis Streams。
@@ -114,7 +115,10 @@ func Defaults() Config {
 			MaxConns:       10,
 			ConnectTimeout: Duration(5 * time.Second),
 		},
-		Contracts: ContractConfig{Dir: "../helpenx-shared-contracts/schemas"},
+		Contracts: ContractConfig{
+			Dir:     "../helpenx-shared-contracts/schemas",
+			Profile: "neoflow",
+		},
 		Transport: TransportConfig{Redis: RedisConfig{
 			Prefix:        "neoflow",
 			ConsumerGroup: "neoflow",
@@ -173,6 +177,7 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 	setString("NEOFLOW_LOG_LEVEL", &cfg.Log.Level)
 	setString("NEOFLOW_DB_DSN", &cfg.Database.DSN)
 	setString("NEOFLOW_CONTRACTS_DIR", &cfg.Contracts.Dir)
+	setString("NEOFLOW_CONTRACTS_PROFILE", &cfg.Contracts.Profile)
 
 	if raw := lookupValue(lookup, "NEOFLOW_SHUTDOWN_TIMEOUT"); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -285,10 +290,25 @@ func (c Config) validate() error {
 	if strings.TrimSpace(c.Contracts.Dir) == "" {
 		return fmt.Errorf("contracts.dir must not be empty")
 	}
+	if c.Contracts.Profile != "" && !validContractProfile(c.Contracts.Profile) {
+		return fmt.Errorf("contracts.profile must contain only lowercase letters, digits, and hyphens")
+	}
 	if err := c.validateRedis(); err != nil {
 		return err
 	}
 	return nil
+}
+
+func validContractProfile(profile string) bool {
+	if profile[0] == '-' || profile[len(profile)-1] == '-' {
+		return false
+	}
+	for _, r := range profile {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Config) validateRedis() error {

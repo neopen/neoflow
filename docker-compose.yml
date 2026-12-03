@@ -41,13 +41,14 @@ services:
       NEOFLOW_LOG_LEVEL: info
       NEOFLOW_DB_DSN: postgres://neoflow:neoflow@postgres:5432/neoflow?sslmode=disable
       NEOFLOW_CONTRACTS_DIR: /contracts/schemas
+      NEOFLOW_CONTRACTS_PROFILE: neoflow
       NEOFLOW_REDIS_URL: redis://redis:6379/0
       NEOFLOW_REDIS_CONSUMER_NAME: neoflow-1
     ports:
       - "8080:8080"
     volumes:
       # 需要先在同级目录克隆 helfenx-shared-contracts。
-      - ../helpenx-shared-contracts/schemas:/contracts/schemas:ro
+      - ../helpenx-shared-contracts:/contracts:ro
     depends_on:
       postgres:
         condition: service_healthy

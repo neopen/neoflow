@@ -50,6 +50,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Level != "info" {
 		t.Errorf("log level = %q", cfg.Log.Level)
 	}
+	if cfg.Contracts.Dir != "../helpenx-shared-contracts/schemas" || cfg.Contracts.Profile != "neoflow" {
+		t.Errorf("unexpected contracts defaults: %+v", cfg.Contracts)
+	}
 	if cfg.Transport.Redis.URL != "" {
 		t.Errorf("redis url = %q, want empty", cfg.Transport.Redis.URL)
 	}
@@ -78,6 +81,7 @@ database:
   connect_timeout: 3s
 contracts:
   dir: /srv/contracts/schemas
+  profile: neoflow
 transport:
   redis:
     url: redis://localhost:6379/0
@@ -102,8 +106,8 @@ func TestYAMLConfigOverridesDefaults(t *testing.T) {
 	if cfg.Database.MaxConns != 32 || cfg.Database.ConnectTimeout.Std() != 3*time.Second {
 		t.Errorf("unexpected database config: %+v", cfg.Database)
 	}
-	if cfg.Contracts.Dir != "/srv/contracts/schemas" {
-		t.Errorf("contracts dir = %q", cfg.Contracts.Dir)
+	if cfg.Contracts.Dir != "/srv/contracts/schemas" || cfg.Contracts.Profile != "neoflow" {
+		t.Errorf("unexpected contracts config: %+v", cfg.Contracts)
 	}
 	if cfg.Transport.Redis.URL != "redis://localhost:6379/0" || cfg.Transport.Redis.Prefix != "yaml-prefix" || cfg.Transport.Redis.ConsumerGroup != "yaml-group" {
 		t.Errorf("unexpected transport config: %+v", cfg.Transport.Redis)
@@ -120,6 +124,7 @@ func TestEnvOverridesYAML(t *testing.T) {
 			"NEOFLOW_DB_MAX_CONNS":         "64",
 			"NEOFLOW_DB_CONNECT_TIMEOUT":   "2s",
 			"NEOFLOW_SHUTDOWN_TIMEOUT":     "4s",
+			"NEOFLOW_CONTRACTS_PROFILE":    "penshot",
 			"NEOFLOW_REDIS_URL":            "redis://redis:6379/1",
 			"NEOFLOW_REDIS_PREFIX":         "env-prefix",
 			"NEOFLOW_REDIS_CONSUMER_GROUP": "env-group",
@@ -146,6 +151,9 @@ func TestEnvOverridesYAML(t *testing.T) {
 	}
 	if cfg.Server.ShutdownTimeout.Std() != 4*time.Second {
 		t.Errorf("shutdown timeout = %v", cfg.Server.ShutdownTimeout.Std())
+	}
+	if cfg.Contracts.Profile != "penshot" {
+		t.Errorf("contracts profile = %q", cfg.Contracts.Profile)
 	}
 	if cfg.Transport.Redis.URL != "redis://redis:6379/1" || cfg.Transport.Redis.Prefix != "env-prefix" {
 		t.Errorf("redis env override failed: %+v", cfg.Transport.Redis)

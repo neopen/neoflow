@@ -9,6 +9,7 @@
     <a href="https://github.com/neopen/neoflow"><img src="https://img.shields.io/github/stars/neopen/neoflow?style=flat-square&logo=github" alt="GitHub Stars"></a>
   </p>
   <p align="center">
+    <a href="https://flow.helpenx.com">官网</a> •
     <a href="./README.md">English</a> •
     <a href="./docs/README.md">文档</a> •
     <a href="./docs/architecture.md">架构</a> •
@@ -160,6 +161,7 @@ git clone https://github.com/neopen/neoflow.git
 cd neoflow
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
 
@@ -251,6 +253,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `NEOFLOW_DB_MAX_CONNS` | `10` | 连接池大小（1–1000） |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | 建立连接超时 |
 | `NEOFLOW_CONTRACTS_DIR` | `../helpenx-shared-contracts/schemas` | Shared Contracts Schema 根目录 |
+| `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | `profiles/` 下的消费者画像；置空时加载全部 Schema |
 | `NEOFLOW_REDIS_URL` | 空 | Redis Streams 地址；启用时要求数据库 DSN |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream 键前缀 |
 | `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | 消费组 |

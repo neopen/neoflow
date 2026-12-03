@@ -9,6 +9,7 @@
     <a href="https://github.com/neopen/neoflow" target="_blank"><img src="https://img.shields.io/github/stars/neopen/neoflow?style=flat-square&logo=github" alt="GitHub Stars"></a>
   </p>
   <p align="center">
+    <a href="https://flow.helpenx.com">Website</a> •
     <a href="./README_zh.md">中文文档</a> •
     <a href="./docs/README.md">Documentation</a> •
     <a href="./docs/architecture.md">Architecture</a> •
@@ -158,6 +159,7 @@ git clone https://github.com/neopen/neoflow.git
 cd neoflow
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-shared-contracts/schemas
+export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
 
@@ -249,6 +251,7 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_DB_MAX_CONNS` | `10` | Connection pool size (1–1000) |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | Initial connection timeout |
 | `NEOFLOW_CONTRACTS_DIR` | `../helpenx-shared-contracts/schemas` | Shared Contracts schema root |
+| `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | Consumer profile under `profiles/`; empty loads every schema |
 | `NEOFLOW_REDIS_URL` | empty | Redis Streams URL; requires a database DSN when set |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream key prefix |
 | `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | Consumer group |

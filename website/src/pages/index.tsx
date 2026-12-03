@@ -1,68 +1,184 @@
 import Link from '@docusaurus/Link';
-import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
 import styles from './index.module.css';
 
 const features = [
   {
+    index: '01',
+    label: 'Contract-first',
     title: '契约优先',
     description:
-      '所有跨服务消息由 Shared Contracts JSON Schema 校验，字段与状态不私自定义，接口演进有据可循。',
+      '所有跨服务消息由 Shared Contracts JSON Schema 校验。字段、状态与版本演进都有明确边界，拒绝私自定义。',
   },
   {
-    title: 'DAG 编排',
+    index: '02',
+    label: 'Deterministic DAG',
+    title: '确定性编排',
     description:
-      '严格校验的 YAML 定义、依赖波次推进、扇出/扇入汇聚与确定的完成语义，非法 DAG 在入口即被拒绝。',
+      '严格校验的 YAML 定义、依赖波次推进、扇出与扇入汇聚。非法 DAG 在入口即被拒绝，不把歧义留到运行时。',
   },
   {
+    index: '03',
+    label: 'Source of truth',
     title: '权威状态',
     description:
-      'PostgreSQL 保存 Workflow、Execution 与控制状态；乐观并发与事务 Outbox 避免状态和事件双写不一致。',
+      'PostgreSQL 保存 Workflow、Execution 与控制状态。乐观并发和事务 Outbox 让状态与事件一起提交。',
   },
   {
+    index: '04',
+    label: 'Transport-agnostic',
     title: '可替换传输',
     description:
-      '业务只依赖 Transport 端口。Redis Streams 提供消费组、ACK、Pending 回收与死信流，后续可接入 MQ/RPC。',
+      '业务只依赖 Transport 端口。Redis Streams 提供消费组、ACK、Pending 回收与死信流，也能平滑接入 MQ 或 RPC。',
   },
 ];
 
-export default function Home() {
-  const logo = useBaseUrl('/img/logo.svg');
+const meta = ['DAG orchestration', 'Execution authorization', 'State convergence'];
 
+export default function Home() {
   return (
     <Layout
-      title="NeoFlow 分布式工作流控制面"
+      title="NeoFlow · 分布式工作流控制面"
       description="HelpenX 分布式工作流控制面：DAG 编排、执行授权与可靠状态收敛。"
     >
-      <header className={styles.heroBanner}>
-        <div className="container">
-          <img className={styles.heroLogo} src={logo} alt="NeoFlow" />
-          <h1 className={styles.heroTitle}>NeoFlow</h1>
-          <p className={styles.heroSubtitle}>
-            HelpenX 分布式工作流控制面。负责 Workflow 生命周期、DAG 编排、执行授权与状态收敛，
-            通过共享契约驱动 NeoTask 执行面。
-          </p>
-          <div className={styles.buttons}>
-            <Link className="button button--primary button--lg" to="/docs">
-              阅读文档
-            </Link>
-            <Link
-              className="button button--secondary button--lg"
-              href="https://github.com/neopen/neoflow"
+      <header className={styles.hero}>
+        <div className={`container ${styles.heroGrid}`}>
+          <div className={styles.copy}>
+            <span className={styles.eyebrow}>
+              <span className={styles.eyebrowDot} />
+              HelpenX Control Plane
+            </span>
+            <h1 className={styles.title}>NeoFlow</h1>
+            <p className={styles.lead}>
+              面向长流程与多 Agent 的分布式工作流控制面。负责 Workflow 生命周期、DAG
+              编排、执行授权与状态收敛，通过共享契约驱动 NeoTask 执行面。
+            </p>
+            <ul className={styles.meta}>
+              {meta.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+            <div className={styles.actions}>
+              <Link className={styles.primaryAction} to="/docs">
+                阅读文档
+                <span aria-hidden="true">→</span>
+              </Link>
+              <Link
+                className={styles.secondaryAction}
+                href="https://github.com/neopen/neoflow"
+              >
+                GitHub
+              </Link>
+            </div>
+          </div>
+
+          <div className={styles.visual}>
+            <div className={styles.visualBar}>
+              <span>Control plane</span>
+              <span className={styles.online}>
+                <span className={styles.onlineDot} />
+                online
+              </span>
+            </div>
+            <svg
+              className={styles.diagram}
+              viewBox="0 0 520 372"
+              role="img"
+              aria-label="NeoFlow 控制面编排示意图"
             >
-              GitHub
-            </Link>
+              <path className={styles.edge} d="M230 77H290" />
+              <path className={styles.edge} d="M135 106V168" />
+              <path className={styles.edge} d="M385 106V168" />
+              <path className={styles.edgeAccent} d="M233 197H287" />
+              <path className={styles.edge} d="M135 226V266H260V292" />
+              <path className={styles.edge} d="M385 226V266H260V292" />
+
+              <circle className={styles.dot} cx="260" cy="77" r="3" />
+              <circle className={styles.dotAccent} cx="260" cy="197" r="3" />
+              <circle className={styles.dot} cx="260" cy="266" r="3" />
+
+              <g>
+                <rect className={styles.node} x="40" y="48" width="190" height="58" rx="10" />
+                <text className={styles.nodeTitle} x="58" y="74">
+                  Workflow
+                </text>
+                <text className={styles.nodeMeta} x="58" y="92">
+                  DEFINE
+                </text>
+              </g>
+              <g>
+                <rect className={styles.node} x="290" y="48" width="190" height="58" rx="10" />
+                <text className={styles.nodeTitle} x="308" y="74">
+                  Execution
+                </text>
+                <text className={styles.nodeMeta} x="308" y="92">
+                  PLAN
+                </text>
+              </g>
+              <g>
+                <rect
+                  className={`${styles.node} ${styles.nodeAccent}`}
+                  x="40"
+                  y="168"
+                  width="190"
+                  height="58"
+                  rx="10"
+                />
+                <text className={styles.nodeTitle} x="58" y="194">
+                  Assignment
+                </text>
+                <text className={styles.nodeMetaAccent} x="58" y="212">
+                  AUTHORIZE
+                </text>
+              </g>
+              <g>
+                <rect className={styles.node} x="290" y="168" width="190" height="58" rx="10" />
+                <text className={styles.nodeTitle} x="308" y="194">
+                  NeoTask
+                </text>
+                <text className={styles.nodeMeta} x="308" y="212">
+                  EXECUTE
+                </text>
+              </g>
+              <g>
+                <rect className={styles.nodeState} x="170" y="292" width="180" height="54" rx="10" />
+                <text className={styles.nodeTitleState} x="188" y="316">
+                  State
+                </text>
+                <text className={styles.nodeMetaState} x="188" y="334">
+                  CONVERGE
+                </text>
+              </g>
+            </svg>
+            <div className={styles.stack}>
+              <span>JSON Schema</span>
+              <span>PostgreSQL</span>
+              <span>Redis Streams</span>
+            </div>
           </div>
         </div>
       </header>
 
       <main>
-        <section className={styles.features}>
+        <section className={styles.section}>
           <div className="container">
-            <div className={styles.grid}>
+            <div className={styles.sectionHeader}>
+              <p className={styles.kicker}>Core capabilities</p>
+              <h2 className={styles.sectionTitle}>把复杂留给控制面</h2>
+              <p className={styles.sectionLead}>
+                任务队列无法回答“下一步该运行什么、由谁运行、哪个结果仍然权威”。NeoFlow
+                把这些决定收敛到一套可验证的控制面。
+              </p>
+            </div>
+
+            <div className={styles.features}>
               {features.map((feature) => (
-                <article className={styles.card} key={feature.title}>
-                  <h2>{feature.title}</h2>
+                <article className={styles.feature} key={feature.index}>
+                  <div className={styles.featureTop}>
+                    <span className={styles.featureIndex}>{feature.index}</span>
+                    <span className={styles.featureLabel}>{feature.label}</span>
+                  </div>
+                  <h3>{feature.title}</h3>
                   <p>{feature.description}</p>
                 </article>
               ))}
@@ -70,17 +186,26 @@ export default function Home() {
           </div>
         </section>
 
-        <section className={styles.status}>
-          <div className="container">
-            <p>
-              <strong>当前状态：</strong>v0.1 工程底座、定义管理与 DAG 已交付；v0.2 的
-              Redis Streams 传输、运行时注册与心跳已可用，调度与 Assignment 正在推进。
-            </p>
-            <p>
-              <Link to="/docs/roadmap">查看路线图</Link>
-              <span className={styles.separator}>·</span>
-              <Link to="/docs/architecture">了解架构</Link>
-            </p>
+        <section className={styles.statusSection}>
+          <div className={`container ${styles.statusPanel}`}>
+            <div>
+              <p className={styles.kicker}>Status · v0.2</p>
+              <h2 className={styles.statusTitle}>控制面正在成形</h2>
+              <p className={styles.statusLead}>
+                v0.1 已交付工程底座、定义管理与 DAG；v0.2 的 Redis Streams
+                传输、运行时注册与心跳已经可用。调度、Assignment 与租约恢复正在推进。
+              </p>
+            </div>
+            <div className={styles.statusLinks}>
+              <Link className={styles.statusLink} to="/docs/roadmap">
+                <span>查看路线图</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+              <Link className={styles.statusLink} to="/docs/architecture">
+                <span>了解架构</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </div>
           </div>
         </section>
       </main>
