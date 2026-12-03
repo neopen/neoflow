@@ -56,14 +56,12 @@ func (r *outboxRepository) ListUnpublished(ctx context.Context, limit int) ([]po
 }
 
 func (r *outboxRepository) MarkPublished(ctx context.Context, id string, publishedAt time.Time) error {
-	tag, err := r.query.Exec(ctx,
+	_, err := r.query.Exec(ctx,
 		`UPDATE outbox_messages SET published_at = $2 WHERE id = $1 AND published_at IS NULL`,
 		id, publishedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("mark outbox message %s published: %w", id, err)
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: outbox message %s", ports.ErrNotFound, id)
-	}
+	// 零行表示已被其他投递器标记或清理；至少一次语义下视为成功。
 	return nil
 }

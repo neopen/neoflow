@@ -42,14 +42,19 @@ spec:
   nodes:
     - id: a
       taskType: noop
+      agent: %[1]s
     - id: b
       taskType: noop
+      agent: %[1]s
     - id: c
       taskType: noop
+      agent: %[1]s
     - id: d
       taskType: noop
+      agent: %[1]s
     - id: e
       taskType: noop
+      agent: %[1]s
   edges:
     - from: START
       to: a
@@ -162,6 +167,7 @@ func TestFanOutExecutionClosesWithTwoWorkers(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
+	agentID := "agent-" + uuid.NewString()
 	workerIDs := []string{"worker-" + uuid.NewString(), "worker-" + uuid.NewString()}
 	instances := make([]*registry.WorkerInstance, 0, len(workerIDs))
 	for i, workerID := range workerIDs {
@@ -174,12 +180,12 @@ func TestFanOutExecutionClosesWithTwoWorkers(t *testing.T) {
 				"advertisement_id": "ad-%d",
 				"worker_id": %q,
 				"worker_instance_id": "worker-instance",
-				"agent_id": "agent-noop",
+				"agent_id": %q,
 				"agent_version": "1.0.0",
 				"advertisement_version": 1,
 				"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],
 				"reported_at": "2026-12-03T00:00:00Z"
-			}]`, i, workerID)),
+			}]`, i, workerID, agentID)),
 			RegisteredAt: now, ExpiresAt: now.Add(time.Hour), Now: now,
 		})
 		if err != nil {
@@ -197,7 +203,7 @@ func TestFanOutExecutionClosesWithTwoWorkers(t *testing.T) {
 	}
 
 	tenantID := uuid.NewString()
-	created, err := wfService.Create(ctx, workflowapp.CreateInput{TenantID: tenantID, Document: []byte(fanOutDocument)})
+	created, err := wfService.Create(ctx, workflowapp.CreateInput{TenantID: tenantID, Document: []byte(fmt.Sprintf(fanOutDocument, agentID))})
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}

@@ -31,8 +31,8 @@ metadata:
 spec:
   nodes:
     - id: a
-      taskType: noop
-      agent: %s
+      taskType: %[1]s
+      agent: %[2]s
   edges:
     - from: START
       to: a
@@ -61,8 +61,9 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 
 	tenantID := uuid.NewString()
 	agentID := "agent-" + uuid.NewString()
+	taskType := "sched." + uuid.NewString()[:8]
 	created, err := workflowService.Create(ctx, workflowapp.CreateInput{
-		TenantID: tenantID, Document: []byte(fmt.Sprintf(schedulerIntegrationDocument, agentID)),
+		TenantID: tenantID, Document: []byte(fmt.Sprintf(schedulerIntegrationDocument, taskType, agentID)),
 	})
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
@@ -85,7 +86,7 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 			"agent_id": "` + agentID + `",
 			"agent_version": "1.0.0",
 			"advertisement_version": 1,
-			"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],
+			"capabilities": [{"capability_type": "` + taskType + `", "capability_version": "1.0.0"}],
 			"reported_at": "2026-12-03T00:00:00Z"
 		}]`),
 		RegisteredAt: now, ExpiresAt: now.Add(time.Hour), Now: now,
