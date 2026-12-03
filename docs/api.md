@@ -1,7 +1,7 @@
 # HTTP 接口
 
-**版本**：v1.1  
-**状态**：已实现运维探针与 Workflow Definition API；Workflow 生命周期控制、Execution / Human Interaction API 待实现（Phase 2 起）。
+**版本**：v1.2  
+**状态**：已实现运维探针、Workflow Definition API 与 Workflow Run 生命周期（启动、查询、取消、历史）；Execution / Human Interaction API 待实现。
 
 ## 1. 通用约定
 
@@ -126,6 +126,49 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `422` | 定义校验码 / `definition_name_mismatch` | 定义非法、发布名称与现有工作流不一致 |
 | `503` | `storage_unavailable` | 未配置数据库 |
 
+### Workflow Run API
+
+运行接口要求租户头与数据库。启动会冻结当前定义版本并初始化节点执行状态：入口节点为 `READY`，其余为 `PENDING`。
+
+| 方法 | 路径 | 用途 | 成功响应 |
+|---|---|---|---|
+| `POST` | `/v1/workflows/{workflow_id}/runs` | 启动一次运行；已有活动运行时幂等返回该运行 | `201` + 运行视图，`Location` 指向运行 |
+| `GET` | `/v1/workflows/{workflow_id}/runs` | 查询最近运行，`limit` 默认 20、上限 100 | `200` + `{"runs":[...]}` |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | 查询运行与节点执行状态 | `200` + 运行视图 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 | `200` + 运行视图 |
+
+运行视图字段：
+
+```json
+{
+  "run": {
+    "run_id": "01a23c2e-5694-72bc-a4a7-829a9426a1fe",
+    "workflow_id": "01a23c2e-555c-730c-9e0c-d5dce97f452b",
+    "definition_version": "1",
+    "state": "RUNNING",
+    "revision": 1,
+    "created_at": "2026-12-03T13:53:19Z",
+    "started_at": "2026-12-03T13:53:19Z",
+    "updated_at": "2026-12-03T13:53:19Z"
+  },
+  "nodes": [
+    {
+      "node_execution_id": "01a23c2e-5694-7b0f-9a91-9020d18a228a",
+      "node_id": "a",
+      "task_type": "noop",
+      "state": "READY",
+      "attempt": 0,
+      "fencing_token": 0,
+      "updated_at": "2026-12-03T13:53:19Z"
+    }
+  ]
+}
+```
+
+运行状态：`RUNNING`、`PAUSING`、`PAUSED`、`CANCELLING`、`CANCELLED`、`SUCCEEDED`、`FAILED`、`TIMED_OUT`。节点状态：`PENDING`、`READY`、`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。同一工作流同时至多一个活动运行；状态不允许的操作返回 `409`，code `invalid_state`。
+
+暂停与恢复尚未暴露，将在调度与执行面接入后补充。
+
 ## 3. 中间件行为
 
 | 中间件 | 行为 |
@@ -135,9 +178,8 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 ## 4. 规划中的外部 API
 
-以下分组来自 [development-plan.md](development-plan.md) 第 14 节。Workflow 定义的创建、查询、版本发布与校验已实现；其余操作实施时须继续完成细粒度授权与审计：
+以下分组来自 [development-plan.md](development-plan.md) 第 14 节。Workflow 定义管理与运行生命周期（启动、查询、取消、历史）已实现；其余操作实施时须继续完成细粒度授权与审计：
 
-- Workflow：启动、暂停、恢复、取消、查询执行。
 - Execution：查询执行、节点执行、进度、结果。
 - Human Interaction：待办查询、提交结果、取消。
 - Operations：实例、健康、调度、恢复记录、系统状态。

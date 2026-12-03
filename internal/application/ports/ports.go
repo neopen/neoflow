@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
@@ -32,6 +33,8 @@ type Store interface {
 	Outbox() OutboxRepository
 	Workers() WorkerRepository
 	Inbox() InboxRepository
+	Runs() RunRepository
+	Nodes() NodeExecutionRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -85,6 +88,22 @@ type WorkerRepository interface {
 type InboxRepository interface {
 	Seen(ctx context.Context, messageID string) (bool, error)
 	MarkProcessed(ctx context.Context, messageID string) error
+}
+
+// RunRepository 持久化工作流运行，并按租户与工作流隔离查询。
+type RunRepository interface {
+	Create(ctx context.Context, item *execution.Run) error
+	Get(ctx context.Context, tenantID, workflowID, runID string) (*execution.Run, error)
+	GetActive(ctx context.Context, tenantID, workflowID string) (*execution.Run, error)
+	Update(ctx context.Context, item *execution.Run, expectedRevision uint64) error
+	List(ctx context.Context, tenantID, workflowID string, limit int) ([]*execution.Run, error)
+}
+
+// NodeExecutionRepository 持久化一次运行内的节点执行状态。
+type NodeExecutionRepository interface {
+	CreateMany(ctx context.Context, items []*execution.NodeExecution) error
+	ListByRun(ctx context.Context, runID string) ([]*execution.NodeExecution, error)
+	Update(ctx context.Context, item *execution.NodeExecution, expectedRevision uint64) error
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

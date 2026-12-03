@@ -15,6 +15,8 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/definition"
+	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -241,51 +243,261 @@ func (s *Service) PublishDefinition(ctx context.Context, tenantID, workflowID st
 	return updated, nil
 }
 
-// Start 将就绪的工作流迁移到 RUNNING。
-func (s *Service) Start(ctx context.Context, tenantID, workflowID string) (*workflow.Workflow, error) {
-	return s.transition(ctx, tenantID, workflowID, workflow.StatusRunning, EventWorkflowStarted)
+// RunView 组合一次运行及其节点执行状态。
+type RunView struct {
+	Run   *execution.Run
+	Nodes []*execution.NodeExecution
 }
 
-// Cancel 取消工作流，终态由状态机校验。
-func (s *Service) Cancel(ctx context.Context, tenantID, workflowID string) (*workflow.Workflow, error) {
-	return s.transition(ctx, tenantID, workflowID, workflow.StatusCancelled, EventWorkflowCancelled)
-}
-
-func (s *Service) transition(
-	ctx context.Context,
-	tenantID, workflowID string,
-	next workflow.Status,
-	eventType string,
-) (*workflow.Workflow, error) {
+// StartRun 为 READY 工作流创建运行并初始化节点执行；重复启动返回现有活动运行。
+func (s *Service) StartRun(ctx context.Context, tenantID, workflowID string) (RunView, error) {
 	now := s.clock.Now()
-	var updated *workflow.Workflow
+	var view RunView
 
 	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
 		if err != nil {
 			return err
 		}
-		expectedRevision := item.Revision
-		if err := item.TransitionTo(next, now); err != nil {
+		active, err := store.Runs().GetActive(ctx, tenantID, workflowID)
+		switch {
+		case err == nil:
+			nodes, err := store.Nodes().ListByRun(ctx, active.ID)
+			if err != nil {
+				return err
+			}
+			view = RunView{Run: active, Nodes: nodes}
+			return nil
+		case !errors.Is(err, ports.ErrNotFound):
 			return err
 		}
+
+		expectedRevision := item.Revision
+		if err := item.TransitionTo(workflow.StatusRunning, now); err != nil {
+			return err
+		}
+		version, err := strconv.ParseUint(item.DefinitionVersion, 10, 64)
+		if err != nil {
+			return fmt.Errorf("workflow %s: invalid stored definition version %q: %w", item.ID, item.DefinitionVersion, err)
+		}
+		snapshot, err := store.Definitions().Get(ctx, workflowID, version)
+		if err != nil {
+			return err
+		}
+		graph, err := dag.New(snapshot.Nodes, snapshot.Edges)
+		if err != nil {
+			return fmt.Errorf("workflow %s: rebuild graph: %w", item.ID, err)
+		}
+		entries := make(map[string]struct{}, len(graph.EntryNodes()))
+		for _, nodeID := range graph.EntryNodes() {
+			entries[nodeID] = struct{}{}
+		}
+
+		runID, err := s.ids.New()
+		if err != nil {
+			return fmt.Errorf("generate run id: %w", err)
+		}
+		run, err := execution.NewRun(execution.NewRunParams{
+			ID:                runID,
+			TenantID:          tenantID,
+			WorkflowID:        workflowID,
+			DefinitionVersion: item.DefinitionVersion,
+			Now:               now,
+		})
+		if err != nil {
+			return err
+		}
+
+		nodes := make([]*execution.NodeExecution, 0, len(snapshot.Nodes))
+		for _, node := range snapshot.Nodes {
+			nodeID, err := s.ids.New()
+			if err != nil {
+				return fmt.Errorf("generate node execution id: %w", err)
+			}
+			state := execution.NodePending
+			if _, ok := entries[node.ID]; ok {
+				state = execution.NodeReady
+			}
+			nodeExecution, err := execution.NewNode(execution.NewNodeParams{
+				ID:       nodeID,
+				RunID:    runID,
+				NodeID:   node.ID,
+				TaskType: node.TaskType,
+				Agent:    node.Agent,
+				State:    state,
+				Now:      now,
+			})
+			if err != nil {
+				return err
+			}
+			nodes = append(nodes, nodeExecution)
+		}
+
 		if err := store.Workflows().Update(ctx, item, expectedRevision); err != nil {
 			return err
 		}
-		event, err := s.newEvent(eventType, item, now)
+		if err := store.Runs().Create(ctx, run); err != nil {
+			return err
+		}
+		if err := store.Nodes().CreateMany(ctx, nodes); err != nil {
+			return err
+		}
+		event, err := s.newRunEvent(EventWorkflowStarted, item, run, now)
 		if err != nil {
 			return err
 		}
 		if err := store.Outbox().Append(ctx, event); err != nil {
 			return err
 		}
-		updated = item
+		view = RunView{Run: run, Nodes: nodes}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("transition workflow to %s: %w", next, err)
+		return RunView{}, fmt.Errorf("start workflow run: %w", err)
 	}
-	return updated, nil
+	return view, nil
+}
+
+// GetRun 按租户查询运行及节点执行状态。
+func (s *Service) GetRun(ctx context.Context, tenantID, workflowID, runID string) (RunView, error) {
+	var view RunView
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		run, err := store.Runs().Get(ctx, tenantID, workflowID, runID)
+		if err != nil {
+			return err
+		}
+		nodes, err := store.Nodes().ListByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		view = RunView{Run: run, Nodes: nodes}
+		return nil
+	}); err != nil {
+		return RunView{}, fmt.Errorf("get workflow run: %w", err)
+	}
+	return view, nil
+}
+
+// ListRuns 返回工作流最近的运行，按创建时间倒序。
+func (s *Service) ListRuns(ctx context.Context, tenantID, workflowID string, limit int) ([]*execution.Run, error) {
+	var runs []*execution.Run
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		if _, err := store.Workflows().Get(ctx, tenantID, workflowID); err != nil {
+			return err
+		}
+		items, err := store.Runs().List(ctx, tenantID, workflowID, limit)
+		if err != nil {
+			return err
+		}
+		runs = items
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list workflow runs: %w", err)
+	}
+	return runs, nil
+}
+
+// CancelRun 幂等取消运行及其未终结节点，并同步工作流状态。
+func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID string) (RunView, error) {
+	now := s.clock.Now()
+	var view RunView
+
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		run, err := store.Runs().Get(ctx, tenantID, workflowID, runID)
+		if err != nil {
+			return err
+		}
+		nodes, err := store.Nodes().ListByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if run.State.Terminal() {
+			view = RunView{Run: run, Nodes: nodes}
+			return nil
+		}
+
+		expectedRunRevision := run.Revision
+		if err := run.Cancel(now); err != nil {
+			return err
+		}
+		for _, node := range nodes {
+			if node.State.Terminal() {
+				continue
+			}
+			expectedNodeRevision := node.Revision
+			if err := node.Cancel(now); err != nil {
+				return err
+			}
+			if err := store.Nodes().Update(ctx, node, expectedNodeRevision); err != nil {
+				return err
+			}
+		}
+		if err := store.Runs().Update(ctx, run, expectedRunRevision); err != nil {
+			return err
+		}
+
+		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
+		if err != nil {
+			return err
+		}
+		if !item.Status.Terminal() {
+			expectedWorkflowRevision := item.Revision
+			if item.Status != workflow.StatusCancelling {
+				if err := item.TransitionTo(workflow.StatusCancelling, now); err != nil {
+					return err
+				}
+			}
+			if err := item.TransitionTo(workflow.StatusCancelled, now); err != nil {
+				return err
+			}
+			if err := store.Workflows().Update(ctx, item, expectedWorkflowRevision); err != nil {
+				return err
+			}
+		}
+
+		event, err := s.newRunEvent(EventWorkflowCancelled, item, run, now)
+		if err != nil {
+			return err
+		}
+		if err := store.Outbox().Append(ctx, event); err != nil {
+			return err
+		}
+		view = RunView{Run: run, Nodes: nodes}
+		return nil
+	})
+	if err != nil {
+		return RunView{}, fmt.Errorf("cancel workflow run: %w", err)
+	}
+	return view, nil
+}
+
+func (s *Service) newRunEvent(eventType string, item *workflow.Workflow, run *execution.Run, now time.Time) (ports.OutboxMessage, error) {
+	eventID, err := s.ids.New()
+	if err != nil {
+		return ports.OutboxMessage{}, fmt.Errorf("generate event id: %w", err)
+	}
+	payload, err := json.Marshal(struct {
+		WorkflowID string          `json:"workflow_id"`
+		RunID      string          `json:"run_id"`
+		TenantID   string          `json:"tenant_id"`
+		Status     workflow.Status `json:"status"`
+	}{
+		WorkflowID: item.ID,
+		RunID:      run.ID,
+		TenantID:   item.TenantID,
+		Status:     item.Status,
+	})
+	if err != nil {
+		return ports.OutboxMessage{}, fmt.Errorf("encode event payload: %w", err)
+	}
+	return ports.OutboxMessage{
+		ID:          eventID,
+		Type:        eventType,
+		SubjectType: subjectWorkflow,
+		SubjectID:   item.ID,
+		OccurredAt:  now.UTC(),
+		Payload:     payload,
+	}, nil
 }
 
 func (s *Service) newEvent(eventType string, item *workflow.Workflow, now time.Time) (ports.OutboxMessage, error) {

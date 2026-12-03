@@ -253,6 +253,10 @@ func (h workflowHandler) requireTenant(w http.ResponseWriter, r *http.Request) (
 }
 
 func (h workflowHandler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	writeWorkflowError(w, r, h.logger, err)
+}
+
+func writeWorkflowError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	switch {
 	case errors.Is(err, ports.ErrNotFound):
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
@@ -284,7 +288,7 @@ func (h workflowHandler) writeServiceError(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	h.logger.Error("workflow request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	logger.Error("workflow request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 }
 

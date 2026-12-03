@@ -21,6 +21,7 @@ type Deps struct {
 	Version       version.Info
 	ContractCount int
 	Workflows     WorkflowService
+	Runs          RunService
 	ResolveTenant func(*http.Request) (string, error)
 }
 
@@ -31,6 +32,7 @@ func NewRouter(deps Deps) http.Handler {
 	mux.HandleFunc("GET /readyz", handleReadiness(deps.Health))
 	mux.HandleFunc("GET /version", handleVersion(deps))
 	registerWorkflowRoutes(mux, deps)
+	registerRunRoutes(mux, deps)
 	mux.HandleFunc("/", handleNotFound)
 
 	var handler http.Handler = mux

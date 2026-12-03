@@ -1,0 +1,85 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
+package execution
+
+import (
+	"testing"
+	"time"
+)
+
+func TestRunLifecycle(t *testing.T) {
+	now := time.Now().UTC()
+	run, err := NewRun(NewRunParams{
+		ID: "run-1", TenantID: "tenant-1", WorkflowID: "workflow-1",
+		DefinitionVersion: "1", Now: now,
+	})
+	if err != nil {
+		t.Fatalf("NewRun() error = %v", err)
+	}
+	if run.State != RunRunning || run.Revision != 1 {
+		t.Fatalf("unexpected run: %+v", run)
+	}
+
+	if err := run.Cancel(now.Add(time.Second)); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	if run.State != RunCancelled || run.FinishedAt == nil || run.Revision != 3 {
+		t.Fatalf("unexpected cancelled run: %+v", run)
+	}
+	if err := run.Cancel(now.Add(2 * time.Second)); err == nil {
+		t.Fatal("expected error cancelling terminal run")
+	}
+}
+
+func TestRunRejectsInvalidTransition(t *testing.T) {
+	now := time.Now().UTC()
+	run, err := NewRun(NewRunParams{
+		ID: "run-1", TenantID: "tenant-1", WorkflowID: "workflow-1",
+		DefinitionVersion: "1", Now: now,
+	})
+	if err != nil {
+		t.Fatalf("NewRun() error = %v", err)
+	}
+	if err := run.TransitionTo(RunRunning, now); err == nil {
+		t.Fatal("expected error transitioning RUNNING to RUNNING")
+	}
+}
+
+func TestNodeLifecycle(t *testing.T) {
+	now := time.Now().UTC()
+	node, err := NewNode(NewNodeParams{
+		ID: "node-exec-1", RunID: "run-1", NodeID: "a", TaskType: "noop",
+		State: NodeReady, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("NewNode() error = %v", err)
+	}
+	if err := node.TransitionTo(NodeRunning, now); err != nil {
+		t.Fatalf("TransitionTo(RUNNING) error = %v", err)
+	}
+	if err := node.TransitionTo(NodeSucceeded, now); err != nil {
+		t.Fatalf("TransitionTo(SUCCEEDED) error = %v", err)
+	}
+	if !node.State.Terminal() {
+		t.Error("expected terminal node state")
+	}
+
+	pending, err := NewNode(NewNodeParams{
+		ID: "node-exec-2", RunID: "run-1", NodeID: "b", TaskType: "noop",
+		State: NodePending, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("NewNode() error = %v", err)
+	}
+	if err := pending.Cancel(now); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	if pending.State != NodeCancelled {
+		t.Errorf("state = %s, want CANCELLED", pending.State)
+	}
+	if err := pending.TransitionTo(NodeReady, now); err == nil {
+		t.Fatal("expected error transitioning terminal node")
+	}
+}

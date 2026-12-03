@@ -15,7 +15,7 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/dag"
-	"github.com/neopen/neoflow/internal/domain/statemachine"
+	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -428,8 +428,8 @@ func TestPublishDefinitionRejectsRunningWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if _, err := service.Start(context.Background(), "tenant-1", item.ID); err != nil {
-		t.Fatalf("Start() error = %v", err)
+	if _, err := service.StartRun(context.Background(), "tenant-1", item.ID); err != nil {
+		t.Fatalf("StartRun() error = %v", err)
 	}
 
 	if _, err := service.PublishDefinition(context.Background(), "tenant-1", item.ID, documentWithVersion(2)); err == nil {
@@ -463,7 +463,7 @@ func TestPublishDefinitionEnforcesTenantIsolation(t *testing.T) {
 	}
 }
 
-func TestStartWorkflow(t *testing.T) {
+func TestStartRunCreatesRunAndNodes(t *testing.T) {
 	service, store, fakeClock, _ := newTestService(t)
 	item, err := service.Create(context.Background(), validInput())
 	if err != nil {
@@ -471,32 +471,24 @@ func TestStartWorkflow(t *testing.T) {
 	}
 	fakeClock.Advance(time.Minute)
 
-	started, err := service.Start(context.Background(), "tenant-1", item.ID)
+	view, err := service.StartRun(context.Background(), "tenant-1", item.ID)
 	if err != nil {
-		t.Fatalf("Start() error = %v", err)
+		t.Fatalf("StartRun() error = %v", err)
 	}
-	if started.Status != workflow.StatusRunning || started.Revision != 3 {
-		t.Errorf("unexpected workflow: %+v", started)
+	if view.Run.State != execution.RunRunning || view.Run.Revision != 1 {
+		t.Errorf("unexpected run: %+v", view.Run)
+	}
+	if len(view.Nodes) != 2 {
+		t.Fatalf("nodes = %d, want 2", len(view.Nodes))
+	}
+	if view.Nodes[0].NodeID != "a" || view.Nodes[0].State != execution.NodeReady {
+		t.Errorf("entry node = %+v", view.Nodes[0])
+	}
+	if view.Nodes[1].NodeID != "b" || view.Nodes[1].State != execution.NodePending {
+		t.Errorf("dependent node = %+v", view.Nodes[1])
 	}
 	if len(store.OutboxMessages()) != 2 {
 		t.Errorf("outbox = %d messages, want 2", len(store.OutboxMessages()))
-	}
-}
-
-func TestStartTwiceIsRejected(t *testing.T) {
-	service, _, _, _ := newTestService(t)
-	item, err := service.Create(context.Background(), validInput())
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	if _, err := service.Start(context.Background(), "tenant-1", item.ID); err != nil {
-		t.Fatalf("first Start() error = %v", err)
-	}
-
-	_, err = service.Start(context.Background(), "tenant-1", item.ID)
-	var transitionErr *statemachine.InvalidTransitionError
-	if !errors.As(err, &transitionErr) {
-		t.Fatalf("error = %v, want InvalidTransitionError", err)
 	}
 
 	reloaded, err := service.Get(context.Background(), "tenant-1", item.ID)
@@ -504,40 +496,119 @@ func TestStartTwiceIsRejected(t *testing.T) {
 		t.Fatalf("Get() error = %v", err)
 	}
 	if reloaded.Status != workflow.StatusRunning || reloaded.Revision != 3 {
-		t.Errorf("failed transition must not persist: %+v", reloaded)
+		t.Errorf("unexpected workflow: %+v", reloaded)
 	}
 }
 
-func TestCancelFromReady(t *testing.T) {
+func TestStartRunIsIdempotent(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	first, err := service.StartRun(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("first StartRun() error = %v", err)
+	}
+
+	second, err := service.StartRun(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("second StartRun() error = %v", err)
+	}
+	if second.Run.ID != first.Run.ID {
+		t.Errorf("run id = %s, want %s", second.Run.ID, first.Run.ID)
+	}
+	if len(second.Nodes) != len(first.Nodes) {
+		t.Errorf("nodes = %d, want %d", len(second.Nodes), len(first.Nodes))
+	}
+	if len(store.OutboxMessages()) != 2 {
+		t.Errorf("outbox = %d messages, want 2", len(store.OutboxMessages()))
+	}
+}
+
+func TestStartRunEnforcesTenantIsolation(t *testing.T) {
 	service, _, _, _ := newTestService(t)
 	item, err := service.Create(context.Background(), validInput())
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-
-	cancelled, err := service.Cancel(context.Background(), "tenant-1", item.ID)
-	if err != nil {
-		t.Fatalf("Cancel() error = %v", err)
-	}
-	if cancelled.Status != workflow.StatusCancelled || !cancelled.Status.Terminal() {
-		t.Errorf("unexpected workflow: %+v", cancelled)
+	if _, err := service.StartRun(context.Background(), "tenant-2", item.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
 	}
 }
 
-func TestCancelRunningRequiresControlFlow(t *testing.T) {
+func TestCancelRunIsIdempotent(t *testing.T) {
+	service, store, _, _ := newTestService(t)
+	item, err := service.Create(context.Background(), validInput())
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	started, err := service.StartRun(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("StartRun() error = %v", err)
+	}
+
+	cancelled, err := service.CancelRun(context.Background(), "tenant-1", item.ID, started.Run.ID)
+	if err != nil {
+		t.Fatalf("CancelRun() error = %v", err)
+	}
+	if cancelled.Run.State != execution.RunCancelled || cancelled.Run.FinishedAt == nil {
+		t.Errorf("unexpected run: %+v", cancelled.Run)
+	}
+	for _, node := range cancelled.Nodes {
+		if node.State != execution.NodeCancelled {
+			t.Errorf("node %s state = %s, want CANCELLED", node.NodeID, node.State)
+		}
+	}
+	reloaded, err := service.Get(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if reloaded.Status != workflow.StatusCancelled {
+		t.Errorf("workflow status = %s, want CANCELLED", reloaded.Status)
+	}
+	if len(store.OutboxMessages()) != 3 {
+		t.Errorf("outbox = %d messages, want 3", len(store.OutboxMessages()))
+	}
+
+	again, err := service.CancelRun(context.Background(), "tenant-1", item.ID, started.Run.ID)
+	if err != nil {
+		t.Fatalf("second CancelRun() error = %v", err)
+	}
+	if again.Run.State != execution.RunCancelled || len(store.OutboxMessages()) != 3 {
+		t.Errorf("cancel must be idempotent, state = %s outbox = %d", again.Run.State, len(store.OutboxMessages()))
+	}
+}
+
+func TestGetRunAndListRuns(t *testing.T) {
 	service, _, _, _ := newTestService(t)
 	item, err := service.Create(context.Background(), validInput())
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if _, err := service.Start(context.Background(), "tenant-1", item.ID); err != nil {
-		t.Fatalf("Start() error = %v", err)
+	started, err := service.StartRun(context.Background(), "tenant-1", item.ID)
+	if err != nil {
+		t.Fatalf("StartRun() error = %v", err)
 	}
 
-	_, err = service.Cancel(context.Background(), "tenant-1", item.ID)
-	var transitionErr *statemachine.InvalidTransitionError
-	if !errors.As(err, &transitionErr) {
-		t.Fatalf("error = %v, want InvalidTransitionError", err)
+	view, err := service.GetRun(context.Background(), "tenant-1", item.ID, started.Run.ID)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Run.ID != started.Run.ID || len(view.Nodes) != 2 {
+		t.Errorf("unexpected view: %+v", view)
+	}
+
+	runs, err := service.ListRuns(context.Background(), "tenant-1", item.ID, 10)
+	if err != nil {
+		t.Fatalf("ListRuns() error = %v", err)
+	}
+	if len(runs) != 1 || runs[0].ID != started.Run.ID {
+		t.Errorf("unexpected runs: %+v", runs)
+	}
+
+	if _, err := service.GetRun(context.Background(), "tenant-2", item.ID, started.Run.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("error = %v, want ErrNotFound", err)
 	}
 }
 

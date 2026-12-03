@@ -2,7 +2,7 @@
 
 **版本**：v1.0  
 **数据库**：PostgreSQL  
-**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`outbox_messages`、`inbox_messages`，其余按 Phase 1 任务以新增迁移补充。
+**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`outbox_messages`、`inbox_messages`、`worker_instances`，其余按 Phase 1/2 任务以新增迁移补充。
 
 ## 1. 权威存储原则
 
@@ -18,10 +18,10 @@
 |---|---|---|
 | `workflows` | 工作流定义与元数据 | PK `id`；`tenant_id` 索引；`revision` 乐观锁 |
 | `workflow_versions` | 不可变定义版本 | 唯一 `workflow_id, version` |
-| `workflow_executions` | 运行实例 | PK `id`；`workflow_id` 外键 |
+| `workflow_runs` | 运行实例 | PK `id`；`workflow_id` 外键；同一工作流至多一个活动运行（部分唯一索引） |
 | `workflow_nodes` | 节点定义 | 唯一 `workflow_version_id, node_id` |
 | `node_dependencies` | 节点依赖边 | 复合唯一，禁止自环 |
-| `node_executions` | 节点运行实例 | PK `id`；`execution_id` 外键；`revision` |
+| `node_executions` | 节点运行实例 | PK `id`；`run_id` 外键；唯一 `run_id, node_id`；`revision` 乐观锁 |
 | `assignments` | 执行授权 | 部分唯一：同一 `node_execution_id` 至多一个有效授权 |
 | `leases` | 租约 | FK `assignment_id`；`expires_at` 索引 |
 | `fencing_counters` | 授权代际 | PK `scope_id`；原子自增 |

@@ -9,11 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"sync"
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
@@ -31,6 +33,8 @@ type state struct {
 	outbox      []ports.OutboxMessage
 	workers     map[string]*registry.WorkerInstance
 	inbox       map[string]struct{}
+	runs        map[string]*execution.Run
+	nodes       map[string]*execution.NodeExecution
 }
 
 // NewStore 创建空的内存存储。
@@ -40,6 +44,8 @@ func NewStore() *Store {
 		definitions: make(map[string]ports.Definition),
 		workers:     make(map[string]*registry.WorkerInstance),
 		inbox:       make(map[string]struct{}),
+		runs:        make(map[string]*execution.Run),
+		nodes:       make(map[string]*execution.NodeExecution),
 	}}
 }
 
@@ -54,6 +60,8 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		outbox:      append([]ports.OutboxMessage(nil), s.state.outbox...),
 		workers:     cloneWorkers(s.state.workers),
 		inbox:       cloneInbox(s.state.inbox),
+		runs:        cloneRuns(s.state.runs),
+		nodes:       cloneNodes(s.state.nodes),
 	}
 	if err := fn(ctx, transaction{state: staged}); err != nil {
 		return err
@@ -84,6 +92,8 @@ func (t transaction) Definitions() ports.DefinitionRepository { return definitio
 func (t transaction) Outbox() ports.OutboxRepository          { return outboxRepository(t) }
 func (t transaction) Workers() ports.WorkerRepository         { return workerRepository(t) }
 func (t transaction) Inbox() ports.InboxRepository            { return inboxRepository(t) }
+func (t transaction) Runs() ports.RunRepository               { return runRepository(t) }
+func (t transaction) Nodes() ports.NodeExecutionRepository    { return nodeExecutionRepository(t) }
 
 type workflowRepository struct {
 	state *state
@@ -215,6 +225,126 @@ func (r inboxRepository) MarkProcessed(_ context.Context, messageID string) erro
 	return nil
 }
 
+type runRepository struct {
+	state *state
+}
+
+func (r runRepository) Create(_ context.Context, item *execution.Run) error {
+	if _, exists := r.state.runs[item.ID]; exists {
+		return fmt.Errorf("%w: run %s", ports.ErrAlreadyExists, item.ID)
+	}
+	if !item.State.Terminal() {
+		for _, existing := range r.state.runs {
+			if existing.WorkflowID == item.WorkflowID && !existing.State.Terminal() {
+				return fmt.Errorf("%w: active run for workflow %s", ports.ErrAlreadyExists, item.WorkflowID)
+			}
+		}
+	}
+	r.state.runs[item.ID] = item.Clone()
+	return nil
+}
+
+func (r runRepository) Get(_ context.Context, tenantID, workflowID, runID string) (*execution.Run, error) {
+	item, exists := r.state.runs[runID]
+	if !exists || item.TenantID != tenantID || item.WorkflowID != workflowID {
+		return nil, fmt.Errorf("%w: run %s", ports.ErrNotFound, runID)
+	}
+	return item.Clone(), nil
+}
+
+func (r runRepository) GetActive(_ context.Context, tenantID, workflowID string) (*execution.Run, error) {
+	var active *execution.Run
+	for _, item := range r.state.runs {
+		if item.TenantID != tenantID || item.WorkflowID != workflowID || item.State.Terminal() {
+			continue
+		}
+		if active == nil || item.CreatedAt.After(active.CreatedAt) {
+			active = item
+		}
+	}
+	if active == nil {
+		return nil, fmt.Errorf("%w: active run for workflow %s", ports.ErrNotFound, workflowID)
+	}
+	return active.Clone(), nil
+}
+
+func (r runRepository) Update(_ context.Context, item *execution.Run, expectedRevision uint64) error {
+	existing, exists := r.state.runs[item.ID]
+	if !exists || existing.TenantID != item.TenantID || existing.WorkflowID != item.WorkflowID {
+		return fmt.Errorf("%w: run %s", ports.ErrNotFound, item.ID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: expected revision %d, current %d", ports.ErrRevisionConflict, expectedRevision, existing.Revision)
+	}
+	r.state.runs[item.ID] = item.Clone()
+	return nil
+}
+
+func (r runRepository) List(_ context.Context, tenantID, workflowID string, limit int) ([]*execution.Run, error) {
+	items := make([]*execution.Run, 0)
+	for _, item := range r.state.runs {
+		if item.TenantID == tenantID && item.WorkflowID == workflowID {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].CreatedAt.After(items[j].CreatedAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+type nodeExecutionRepository struct {
+	state *state
+}
+
+func (r nodeExecutionRepository) CreateMany(_ context.Context, items []*execution.NodeExecution) error {
+	for _, item := range items {
+		if _, exists := r.state.nodes[item.ID]; exists {
+			return fmt.Errorf("%w: node execution %s", ports.ErrAlreadyExists, item.ID)
+		}
+		for _, existing := range r.state.nodes {
+			if existing.RunID == item.RunID && existing.NodeID == item.NodeID {
+				return fmt.Errorf("%w: node execution %s/%s", ports.ErrAlreadyExists, item.RunID, item.NodeID)
+			}
+		}
+	}
+	for _, item := range items {
+		r.state.nodes[item.ID] = item.Clone()
+	}
+	return nil
+}
+
+func (r nodeExecutionRepository) ListByRun(_ context.Context, runID string) ([]*execution.NodeExecution, error) {
+	items := make([]*execution.NodeExecution, 0)
+	for _, item := range r.state.nodes {
+		if item.RunID == runID {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].NodeID < items[j].NodeID
+		}
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	return items, nil
+}
+
+func (r nodeExecutionRepository) Update(_ context.Context, item *execution.NodeExecution, expectedRevision uint64) error {
+	existing, exists := r.state.nodes[item.ID]
+	if !exists || existing.RunID != item.RunID {
+		return fmt.Errorf("%w: node execution %s", ports.ErrNotFound, item.ID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: expected revision %d, current %d", ports.ErrRevisionConflict, expectedRevision, existing.Revision)
+	}
+	r.state.nodes[item.ID] = item.Clone()
+	return nil
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -257,6 +387,22 @@ func cloneInbox(source map[string]struct{}) map[string]struct{} {
 	cloned := make(map[string]struct{}, len(source))
 	for key := range source {
 		cloned[key] = struct{}{}
+	}
+	return cloned
+}
+
+func cloneRuns(source map[string]*execution.Run) map[string]*execution.Run {
+	cloned := make(map[string]*execution.Run, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneNodes(source map[string]*execution.NodeExecution) map[string]*execution.NodeExecution {
+	cloned := make(map[string]*execution.NodeExecution, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
 	}
 	return cloned
 }

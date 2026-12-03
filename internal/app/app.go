@@ -66,7 +66,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	checkers := []health.Checker{contracts.NewRegistryChecker(registry)}
 
 	var pool *pgxpool.Pool
-	var workflows api.WorkflowService
+	var workflows *workflowapp.Service
 	var transport ports.Transport
 	var subscriptions []subscription
 	if cfg.Database.DSN != "" {
@@ -104,6 +104,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		logger.Warn("database dsn not configured; workflow API disabled and readiness excludes database")
 	}
 
+	var workflowAPI api.WorkflowService
+	var runAPI api.RunService
+	if workflows != nil {
+		workflowAPI = workflows
+		runAPI = workflows
+	}
+
 	server := &http.Server{
 		Addr: cfg.Server.Addr,
 		Handler: api.NewRouter(api.Deps{
@@ -111,7 +118,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			Health:        health.New(readinessTimeout, checkers...),
 			Version:       version.Get(),
 			ContractCount: registry.SchemaCount(),
-			Workflows:     workflows,
+			Workflows:     workflowAPI,
+			Runs:          runAPI,
 			ResolveTenant: api.HeaderTenantResolver(api.TenantHeader),
 		}),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Std(),
