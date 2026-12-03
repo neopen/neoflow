@@ -22,16 +22,24 @@ type workerRepository struct {
 }
 
 func (r *workerRepository) Create(ctx context.Context, item *registry.WorkerInstance) error {
-	_, err := r.query.Exec(ctx,
+	sequence, err := persistedInt64(item.Sequence, "sequence")
+	if err != nil {
+		return err
+	}
+	revision, err := persistedInt64(item.Revision, "revision")
+	if err != nil {
+		return err
+	}
+	_, err = r.query.Exec(ctx,
 		`INSERT INTO worker_instances (
 			worker_instance_id, neotask_instance_id, worker_id, runtime_version,
 			registration_id, registration_hash, status, sequence, advertisements,
 			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
-		item.RegistrationID, item.RegistrationHash, string(item.Status), int64(item.Sequence), item.Advertisements,
+		item.RegistrationID, item.RegistrationHash, string(item.Status), sequence, item.Advertisements,
 		item.RegisteredAt, nullableTime(item.LastHeartbeatAt), nullableTime(item.ExpiresAt),
-		int64(item.Revision), item.CreatedAt, item.UpdatedAt)
+		revision, item.CreatedAt, item.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: worker %s", ports.ErrAlreadyExists, item.WorkerInstanceID)
@@ -60,6 +68,18 @@ func (r *workerRepository) GetByRegistration(ctx context.Context, registrationID
 }
 
 func (r *workerRepository) Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
+	sequence, err := persistedInt64(item.Sequence, "sequence")
+	if err != nil {
+		return err
+	}
+	revision, err := persistedInt64(item.Revision, "revision")
+	if err != nil {
+		return err
+	}
+	expected, err := persistedInt64(expectedRevision, "expected revision")
+	if err != nil {
+		return err
+	}
 	tag, err := r.query.Exec(ctx,
 		`UPDATE worker_instances SET
 			neotask_instance_id = $2, worker_id = $3, runtime_version = $4,
@@ -68,9 +88,9 @@ func (r *workerRepository) Update(ctx context.Context, item *registry.WorkerInst
 			expires_at = $12, revision = $13, updated_at = $14
 		 WHERE worker_instance_id = $1 AND revision = $15`,
 		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
-		item.RegistrationID, item.RegistrationHash, string(item.Status), int64(item.Sequence),
+		item.RegistrationID, item.RegistrationHash, string(item.Status), sequence,
 		item.Advertisements, item.RegisteredAt, nullableTime(item.LastHeartbeatAt),
-		nullableTime(item.ExpiresAt), int64(item.Revision), item.UpdatedAt, int64(expectedRevision))
+		nullableTime(item.ExpiresAt), revision, item.UpdatedAt, expected)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: registration %s", ports.ErrAlreadyExists, item.RegistrationID)
@@ -130,6 +150,15 @@ func scanWorker(row workerScanner, lookup string) (*registry.WorkerInstance, err
 	}
 	item.Advertisements = json.RawMessage(append([]byte(nil), item.Advertisements...))
 	return &item, nil
+}
+
+const maxInt64 = uint64(1<<63 - 1)
+
+func persistedInt64(value uint64, field string) (int64, error) {
+	if value > maxInt64 {
+		return 0, fmt.Errorf("persisted %s %d exceeds int64 range", field, value)
+	}
+	return int64(value), nil
 }
 
 func nullableTime(value time.Time) any {

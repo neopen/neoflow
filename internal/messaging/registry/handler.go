@@ -99,7 +99,7 @@ func (h *Handler) HandleRegistration(ctx context.Context, envelope ports.Envelop
 	}
 	var message registrationMessage
 	if err := json.Unmarshal(envelope.Payload, &message); err != nil {
-		return fmt.Errorf("%w: decode registration: %v", ports.ErrInvalidMessage, err)
+		return fmt.Errorf("%w: decode registration: %w", ports.ErrInvalidMessage, err)
 	}
 	if envelope.MessageID != message.RegistrationID {
 		return fmt.Errorf("%w: message_id must equal registration_id", ports.ErrInvalidMessage)
@@ -122,7 +122,7 @@ func (h *Handler) HandleRegistration(ctx context.Context, envelope ports.Envelop
 	})
 	if err != nil {
 		if errors.Is(err, registry.ErrRegistrationConflict) {
-			return fmt.Errorf("%w: %v", ports.ErrInvalidMessage, err)
+			return fmt.Errorf("%w: %w", ports.ErrInvalidMessage, err)
 		}
 		return err
 	}
@@ -145,7 +145,7 @@ func (h *Handler) HandleHeartbeat(ctx context.Context, envelope ports.Envelope) 
 	}
 	var message heartbeatMessage
 	if err := json.Unmarshal(envelope.Payload, &message); err != nil {
-		return fmt.Errorf("%w: decode heartbeat: %v", ports.ErrInvalidMessage, err)
+		return fmt.Errorf("%w: decode heartbeat: %w", ports.ErrInvalidMessage, err)
 	}
 	if envelope.MessageID != message.HeartbeatID {
 		return fmt.Errorf("%w: message_id must equal heartbeat_id", ports.ErrInvalidMessage)
@@ -229,10 +229,10 @@ func (h *Handler) publishAcknowledgement(ctx context.Context, message heartbeatM
 func decodeDocument(payload json.RawMessage, schemaID string, validator Validator) (any, error) {
 	var document any
 	if err := json.Unmarshal(payload, &document); err != nil {
-		return nil, fmt.Errorf("%w: decode payload: %v", ports.ErrInvalidMessage, err)
+		return nil, fmt.Errorf("%w: decode payload: %w", ports.ErrInvalidMessage, err)
 	}
 	if err := validator.Validate(schemaID, document); err != nil {
-		return nil, fmt.Errorf("%w: %v", ports.ErrInvalidMessage, err)
+		return nil, fmt.Errorf("%w: %w", ports.ErrInvalidMessage, err)
 	}
 	return document, nil
 }

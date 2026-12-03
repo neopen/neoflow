@@ -370,7 +370,7 @@ func decode(message goredis.XMessage) (ports.Envelope, error) {
 	headers := value(message.Values, fieldHeaders)
 	if headers != "" {
 		if err := json.Unmarshal([]byte(headers), &envelope.Headers); err != nil {
-			return ports.Envelope{}, fmt.Errorf("%w: invalid %s: %v", ports.ErrInvalidMessage, fieldHeaders, err)
+			return ports.Envelope{}, fmt.Errorf("%w: invalid %s: %w", ports.ErrInvalidMessage, fieldHeaders, err)
 		}
 	}
 	return envelope, nil
