@@ -7,6 +7,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ spec:
   nodes:
     - id: a
       taskType: noop
+      agent: %s
   edges:
     - from: START
       to: a
@@ -58,8 +60,9 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 	}
 
 	tenantID := uuid.NewString()
+	agentID := "agent-" + uuid.NewString()
 	created, err := workflowService.Create(ctx, workflowapp.CreateInput{
-		TenantID: tenantID, Document: []byte(schedulerIntegrationDocument),
+		TenantID: tenantID, Document: []byte(fmt.Sprintf(schedulerIntegrationDocument, agentID)),
 	})
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
@@ -79,7 +82,7 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 			"advertisement_id": "ad-1",
 			"worker_id": "` + workerID + `",
 			"worker_instance_id": "worker-instance",
-			"agent_id": "agent-noop",
+			"agent_id": "` + agentID + `",
 			"agent_version": "1.0.0",
 			"advertisement_version": 1,
 			"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],

@@ -92,8 +92,8 @@ func (r *Run) Cancel(now time.Time) error {
 		if err := r.TransitionTo(RunCancelling, now); err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("execution: cannot cancel run in state %s", r.State)
+	case RunCancelled, RunSucceeded, RunFailed, RunTimedOut:
+		return fmt.Errorf("execution: run %s is already terminal in state %s", r.ID, r.State)
 	}
 	if err := r.TransitionTo(RunCancelled, now); err != nil {
 		return err

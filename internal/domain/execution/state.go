@@ -59,6 +59,8 @@ func (s RunState) Terminal() bool {
 	switch s {
 	case RunCancelled, RunSucceeded, RunFailed, RunTimedOut:
 		return true
+	case RunRunning, RunPausing, RunPaused, RunCancelling:
+		return false
 	default:
 		return false
 	}
@@ -107,6 +109,8 @@ func (s NodeState) Terminal() bool {
 	switch s {
 	case NodeSucceeded, NodeFailed, NodeCancelled, NodeTimedOut:
 		return true
+	case NodePending, NodeReady, NodeRunning:
+		return false
 	default:
 		return false
 	}

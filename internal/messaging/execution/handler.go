@@ -64,7 +64,7 @@ func (h *Handler) HandleAcknowledgement(ctx context.Context, envelope ports.Enve
 	if envelope.Type != protocol.TypeAssignmentAccepted && envelope.Type != protocol.TypeAssignmentRejected {
 		return fmt.Errorf("%w: unexpected type %q", ports.ErrInvalidMessage, envelope.Type)
 	}
-	if _, err := decodeDocument(envelope.Payload, protocol.SchemaAssignmentAck, h.validator); err != nil {
+	if err := validateDocument(envelope.Payload, protocol.SchemaAssignmentAck, h.validator); err != nil {
 		return err
 	}
 	var message acknowledgementMessage
@@ -97,7 +97,7 @@ func (h *Handler) HandleResult(ctx context.Context, envelope ports.Envelope) err
 	if envelope.Type != protocol.TypeExecutionSucceeded && envelope.Type != protocol.TypeExecutionFailed {
 		return fmt.Errorf("%w: unexpected type %q", ports.ErrInvalidMessage, envelope.Type)
 	}
-	if _, err := decodeDocument(envelope.Payload, protocol.SchemaExecutionResult, h.validator); err != nil {
+	if err := validateDocument(envelope.Payload, protocol.SchemaExecutionResult, h.validator); err != nil {
 		return err
 	}
 	var message resultMessage
@@ -127,13 +127,13 @@ func (h *Handler) HandleResult(ctx context.Context, envelope ports.Envelope) err
 	return nil
 }
 
-func decodeDocument(payload json.RawMessage, schemaID string, validator Validator) (any, error) {
+func validateDocument(payload json.RawMessage, schemaID string, validator Validator) error {
 	var document any
 	if err := json.Unmarshal(payload, &document); err != nil {
-		return nil, fmt.Errorf("%w: decode payload: %w", ports.ErrInvalidMessage, err)
+		return fmt.Errorf("%w: decode payload: %w", ports.ErrInvalidMessage, err)
 	}
 	if err := validator.Validate(schemaID, document); err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrInvalidMessage, err)
+		return fmt.Errorf("%w: %w", ports.ErrInvalidMessage, err)
 	}
-	return document, nil
+	return nil
 }
