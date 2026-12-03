@@ -12,8 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
@@ -35,6 +37,8 @@ type state struct {
 	inbox       map[string]struct{}
 	runs        map[string]*execution.Run
 	nodes       map[string]*execution.NodeExecution
+	assignments map[string]*assignment.Assignment
+	fencing     map[string]int64
 }
 
 // NewStore 创建空的内存存储。
@@ -46,6 +50,8 @@ func NewStore() *Store {
 		inbox:       make(map[string]struct{}),
 		runs:        make(map[string]*execution.Run),
 		nodes:       make(map[string]*execution.NodeExecution),
+		assignments: make(map[string]*assignment.Assignment),
+		fencing:     make(map[string]int64),
 	}}
 }
 
@@ -62,6 +68,8 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		inbox:       cloneInbox(s.state.inbox),
 		runs:        cloneRuns(s.state.runs),
 		nodes:       cloneNodes(s.state.nodes),
+		assignments: cloneAssignments(s.state.assignments),
+		fencing:     cloneCounters(s.state.fencing),
 	}
 	if err := fn(ctx, transaction{state: staged}); err != nil {
 		return err
@@ -94,6 +102,10 @@ func (t transaction) Workers() ports.WorkerRepository         { return workerRep
 func (t transaction) Inbox() ports.InboxRepository            { return inboxRepository(t) }
 func (t transaction) Runs() ports.RunRepository               { return runRepository(t) }
 func (t transaction) Nodes() ports.NodeExecutionRepository    { return nodeExecutionRepository(t) }
+func (t transaction) Assignments() ports.AssignmentRepository { return assignmentRepository(t) }
+func (t transaction) FencingTokens() ports.FencingTokenRepository {
+	return fencingTokenRepository(t)
+}
 
 type workflowRepository struct {
 	state *state
@@ -194,6 +206,26 @@ func (r workerRepository) GetByRegistration(_ context.Context, registrationID st
 	return nil, fmt.Errorf("%w: registration %s", ports.ErrNotFound, registrationID)
 }
 
+func (r workerRepository) ListActive(_ context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error) {
+	items := make([]*registry.WorkerInstance, 0)
+	for _, item := range r.state.workers {
+		if item.Status != registry.StatusReady && item.Status != registry.StatusBusy {
+			continue
+		}
+		if item.LastHeartbeatAt.IsZero() || !item.ExpiresAt.After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].LastHeartbeatAt.After(items[j].LastHeartbeatAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r workerRepository) Update(_ context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
 	existing, exists := r.state.workers[item.WorkerInstanceID]
 	if !exists {
@@ -247,6 +279,14 @@ func (r runRepository) Create(_ context.Context, item *execution.Run) error {
 func (r runRepository) Get(_ context.Context, tenantID, workflowID, runID string) (*execution.Run, error) {
 	item, exists := r.state.runs[runID]
 	if !exists || item.TenantID != tenantID || item.WorkflowID != workflowID {
+		return nil, fmt.Errorf("%w: run %s", ports.ErrNotFound, runID)
+	}
+	return item.Clone(), nil
+}
+
+func (r runRepository) GetByID(_ context.Context, runID string) (*execution.Run, error) {
+	item, exists := r.state.runs[runID]
+	if !exists {
 		return nil, fmt.Errorf("%w: run %s", ports.ErrNotFound, runID)
 	}
 	return item.Clone(), nil
@@ -333,6 +373,33 @@ func (r nodeExecutionRepository) ListByRun(_ context.Context, runID string) ([]*
 	return items, nil
 }
 
+func (r nodeExecutionRepository) Get(_ context.Context, id string) (*execution.NodeExecution, error) {
+	item, exists := r.state.nodes[id]
+	if !exists {
+		return nil, fmt.Errorf("%w: node execution %s", ports.ErrNotFound, id)
+	}
+	return item.Clone(), nil
+}
+
+func (r nodeExecutionRepository) ListReady(_ context.Context, limit int) ([]*execution.NodeExecution, error) {
+	items := make([]*execution.NodeExecution, 0)
+	for _, item := range r.state.nodes {
+		if item.State == execution.NodeReady {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r nodeExecutionRepository) Update(_ context.Context, item *execution.NodeExecution, expectedRevision uint64) error {
 	existing, exists := r.state.nodes[item.ID]
 	if !exists || existing.RunID != item.RunID {
@@ -343,6 +410,78 @@ func (r nodeExecutionRepository) Update(_ context.Context, item *execution.NodeE
 	}
 	r.state.nodes[item.ID] = item.Clone()
 	return nil
+}
+
+type assignmentRepository struct {
+	state *state
+}
+
+func (r assignmentRepository) Create(_ context.Context, item *assignment.Assignment) error {
+	if _, exists := r.state.assignments[item.ID]; exists {
+		return fmt.Errorf("%w: assignment %s", ports.ErrAlreadyExists, item.ID)
+	}
+	if item.Active() {
+		for _, existing := range r.state.assignments {
+			if existing.NodeExecutionID == item.NodeExecutionID && existing.Active() {
+				return fmt.Errorf("%w: active assignment for node execution %s", ports.ErrAlreadyExists, item.NodeExecutionID)
+			}
+		}
+	}
+	r.state.assignments[item.ID] = item.Clone()
+	return nil
+}
+
+func (r assignmentRepository) GetActiveByNodeExecution(_ context.Context, nodeExecutionID string) (*assignment.Assignment, error) {
+	for _, item := range r.state.assignments {
+		if item.NodeExecutionID == nodeExecutionID && item.Active() {
+			return item.Clone(), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: active assignment for node execution %s", ports.ErrNotFound, nodeExecutionID)
+}
+
+func (r assignmentRepository) ListActiveByRun(_ context.Context, runID string) ([]*assignment.Assignment, error) {
+	items := make([]*assignment.Assignment, 0)
+	for _, item := range r.state.assignments {
+		if item.RunID == runID && item.Active() {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	return items, nil
+}
+
+func (r assignmentRepository) CountActiveByWorker(_ context.Context, workerInstanceID string) (int, error) {
+	count := 0
+	for _, item := range r.state.assignments {
+		if item.WorkerInstanceID == workerInstanceID && item.Active() {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (r assignmentRepository) Update(_ context.Context, item *assignment.Assignment, expectedRevision uint64) error {
+	existing, exists := r.state.assignments[item.ID]
+	if !exists {
+		return fmt.Errorf("%w: assignment %s", ports.ErrNotFound, item.ID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: expected revision %d, current %d", ports.ErrRevisionConflict, expectedRevision, existing.Revision)
+	}
+	r.state.assignments[item.ID] = item.Clone()
+	return nil
+}
+
+type fencingTokenRepository struct {
+	state *state
+}
+
+func (r fencingTokenRepository) Next(_ context.Context, scopeID string) (int64, error) {
+	r.state.fencing[scopeID]++
+	return r.state.fencing[scopeID], nil
 }
 
 func workflowKey(tenantID, workflowID string) string {
@@ -403,6 +542,22 @@ func cloneNodes(source map[string]*execution.NodeExecution) map[string]*executio
 	cloned := make(map[string]*execution.NodeExecution, len(source))
 	for key, item := range source {
 		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneAssignments(source map[string]*assignment.Assignment) map[string]*assignment.Assignment {
+	cloned := make(map[string]*assignment.Assignment, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneCounters(source map[string]int64) map[string]int64 {
+	cloned := make(map[string]int64, len(source))
+	for key, value := range source {
+		cloned[key] = value
 	}
 	return cloned
 }

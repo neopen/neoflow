@@ -2,7 +2,7 @@
 
 **版本**：v1.0  
 **数据库**：PostgreSQL  
-**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`outbox_messages`、`inbox_messages`、`worker_instances`，其余按 Phase 1/2 任务以新增迁移补充。
+**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`outbox_messages`、`inbox_messages`、`worker_instances`，其余按 Phase 2/3 任务以新增迁移补充。
 
 ## 1. 权威存储原则
 
@@ -45,6 +45,7 @@
 type OutboxMessage struct {
     ID          string
     Type        string
+    Topic       string
     SubjectType string
     SubjectID   string
     OccurredAt  time.Time

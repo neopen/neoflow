@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
@@ -35,6 +36,8 @@ type Store interface {
 	Inbox() InboxRepository
 	Runs() RunRepository
 	Nodes() NodeExecutionRepository
+	Assignments() AssignmentRepository
+	FencingTokens() FencingTokenRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -65,6 +68,7 @@ type DefinitionRepository interface {
 type OutboxMessage struct {
 	ID          string
 	Type        string
+	Topic       string
 	SubjectType string
 	SubjectID   string
 	OccurredAt  time.Time
@@ -82,6 +86,7 @@ type WorkerRepository interface {
 	Get(ctx context.Context, workerInstanceID string) (*registry.WorkerInstance, error)
 	GetByRegistration(ctx context.Context, registrationID string) (*registry.WorkerInstance, error)
 	Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error
+	ListActive(ctx context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error)
 }
 
 // InboxRepository 记录已成功处理的消息，用于至少一次投递下的幂等去重。
@@ -94,6 +99,7 @@ type InboxRepository interface {
 type RunRepository interface {
 	Create(ctx context.Context, item *execution.Run) error
 	Get(ctx context.Context, tenantID, workflowID, runID string) (*execution.Run, error)
+	GetByID(ctx context.Context, runID string) (*execution.Run, error)
 	GetActive(ctx context.Context, tenantID, workflowID string) (*execution.Run, error)
 	Update(ctx context.Context, item *execution.Run, expectedRevision uint64) error
 	List(ctx context.Context, tenantID, workflowID string, limit int) ([]*execution.Run, error)
@@ -102,8 +108,24 @@ type RunRepository interface {
 // NodeExecutionRepository 持久化一次运行内的节点执行状态。
 type NodeExecutionRepository interface {
 	CreateMany(ctx context.Context, items []*execution.NodeExecution) error
+	Get(ctx context.Context, id string) (*execution.NodeExecution, error)
 	ListByRun(ctx context.Context, runID string) ([]*execution.NodeExecution, error)
+	ListReady(ctx context.Context, limit int) ([]*execution.NodeExecution, error)
 	Update(ctx context.Context, item *execution.NodeExecution, expectedRevision uint64) error
+}
+
+// AssignmentRepository 持久化执行授权与租约。
+type AssignmentRepository interface {
+	Create(ctx context.Context, item *assignment.Assignment) error
+	GetActiveByNodeExecution(ctx context.Context, nodeExecutionID string) (*assignment.Assignment, error)
+	ListActiveByRun(ctx context.Context, runID string) ([]*assignment.Assignment, error)
+	CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error)
+	Update(ctx context.Context, item *assignment.Assignment, expectedRevision uint64) error
+}
+
+// FencingTokenRepository 以数据库原子自增发放节点执行代际。
+type FencingTokenRepository interface {
+	Next(ctx context.Context, scopeID string) (int64, error)
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

@@ -65,6 +65,10 @@ func (s *store) Workers() ports.WorkerRepository         { return &workerReposit
 func (s *store) Inbox() ports.InboxRepository            { return &inboxRepository{query: s.tx} }
 func (s *store) Runs() ports.RunRepository               { return &runRepository{query: s.tx} }
 func (s *store) Nodes() ports.NodeExecutionRepository    { return &nodeExecutionRepository{query: s.tx} }
+func (s *store) Assignments() ports.AssignmentRepository { return &assignmentRepository{query: s.tx} }
+func (s *store) FencingTokens() ports.FencingTokenRepository {
+	return &fencingTokenRepository{query: s.tx}
+}
 
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError

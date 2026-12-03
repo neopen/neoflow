@@ -10,6 +10,8 @@ const (
 	TopicRuntimeRegisterIn  = "in:runtime.register"
 	TopicRuntimeHeartbeatIn = "in:runtime.heartbeat"
 	TopicHeartbeatAckOut    = "out:heartbeat.acknowledgement"
+	// TopicExecutionAssignPrefix 后接 worker_instance_id，定向投递执行授权。
+	TopicExecutionAssignPrefix = "out:execution.assign."
 )
 
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
@@ -17,6 +19,7 @@ const (
 	TypeRuntimeRegister  = "runtime.register"
 	TypeRuntimeHeartbeat = "runtime.heartbeat"
 	TypeHeartbeatAck     = "heartbeat.acknowledgement"
+	TypeExecutionAssign  = "execution.assign"
 )
 
 // Shared Contracts Schema 标识。
@@ -24,4 +27,8 @@ const (
 	SchemaRuntimeRegistration = "https://contracts.helpenx.com/schemas/capability/runtime-registration.schema.json"
 	SchemaWorkerHeartbeat     = "https://contracts.helpenx.com/schemas/heartbeat/worker-heartbeat.schema.json"
 	SchemaHeartbeatAck        = "https://contracts.helpenx.com/schemas/heartbeat/heartbeat-acknowledgement.schema.json"
+	SchemaAssignmentDispatch  = "https://contracts.helpenx.com/schemas/assignment/assignment-dispatch.schema.json"
+	SchemaAssignment          = "https://contracts.helpenx.com/schemas/assignment/assignment.schema.json"
+	SchemaLease               = "https://contracts.helpenx.com/schemas/assignment/lease.schema.json"
+	SchemaTask                = "https://contracts.helpenx.com/schemas/task/task.schema.json"
 )

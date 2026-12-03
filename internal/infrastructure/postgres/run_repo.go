@@ -45,6 +45,15 @@ func (r *runRepository) Get(ctx context.Context, tenantID, workflowID, runID str
 		runID, tenantID, workflowID))
 }
 
+func (r *runRepository) GetByID(ctx context.Context, runID string) (*execution.Run, error) {
+	return scanRun(r.query.QueryRow(ctx,
+		`SELECT id, tenant_id, workflow_id, definition_version, status, revision,
+		        created_at, started_at, updated_at, finished_at
+		 FROM workflow_runs
+		 WHERE id = $1`,
+		runID))
+}
+
 func (r *runRepository) GetActive(ctx context.Context, tenantID, workflowID string) (*execution.Run, error) {
 	return scanRun(r.query.QueryRow(ctx,
 		`SELECT id, tenant_id, workflow_id, definition_version, status, revision,

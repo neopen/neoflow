@@ -420,6 +420,19 @@ func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID str
 		if err := run.Cancel(now); err != nil {
 			return err
 		}
+		assignments, err := store.Assignments().ListActiveByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		for _, record := range assignments {
+			expectedAssignmentRevision := record.Revision
+			if err := record.Revoke(now); err != nil {
+				return err
+			}
+			if err := store.Assignments().Update(ctx, record, expectedAssignmentRevision); err != nil {
+				return err
+			}
+		}
 		for _, node := range nodes {
 			if node.State.Terminal() {
 				continue

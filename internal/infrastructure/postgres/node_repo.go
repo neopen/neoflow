@@ -6,7 +6,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/execution"
@@ -49,26 +52,74 @@ func (r *nodeExecutionRepository) ListByRun(ctx context.Context, runID string) (
 
 	var items []*execution.NodeExecution
 	for rows.Next() {
-		var (
-			item     execution.NodeExecution
-			state    string
-			revision int64
-		)
-		if err := rows.Scan(&item.ID, &item.RunID, &item.NodeID, &item.TaskType, &item.Agent,
-			&state, &item.Attempt, &item.FencingToken, &revision, &item.CreatedAt, &item.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan node execution: %w", err)
+		item, err := scanNode(rows)
+		if err != nil {
+			return nil, err
 		}
-		if revision <= 0 {
-			return nil, fmt.Errorf("node execution %s: invalid persisted revision %d", item.ID, revision)
-		}
-		item.State = execution.NodeState(state)
-		item.Revision = uint64(revision)
-		items = append(items, &item)
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list node executions for run %s: %w", runID, err)
 	}
 	return items, nil
+}
+
+func (r *nodeExecutionRepository) Get(ctx context.Context, id string) (*execution.NodeExecution, error) {
+	return scanNode(r.query.QueryRow(ctx,
+		`SELECT id, run_id, node_id, task_type, agent, state, attempt, fencing_token,
+		        revision, created_at, updated_at
+		 FROM node_executions
+		 WHERE id = $1`,
+		id))
+}
+
+func (r *nodeExecutionRepository) ListReady(ctx context.Context, limit int) ([]*execution.NodeExecution, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT id, run_id, node_id, task_type, agent, state, attempt, fencing_token,
+		        revision, created_at, updated_at
+		 FROM node_executions
+		 WHERE state = 'READY'
+		 ORDER BY created_at, id
+		 LIMIT $1`,
+		limit)
+	if err != nil {
+		return nil, fmt.Errorf("list ready node executions: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*execution.NodeExecution
+	for rows.Next() {
+		item, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list ready node executions: %w", err)
+	}
+	return items, nil
+}
+
+func scanNode(row interface{ Scan(dest ...any) error }) (*execution.NodeExecution, error) {
+	var (
+		item     execution.NodeExecution
+		state    string
+		revision int64
+	)
+	if err := row.Scan(&item.ID, &item.RunID, &item.NodeID, &item.TaskType, &item.Agent,
+		&state, &item.Attempt, &item.FencingToken, &revision, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: node execution", ports.ErrNotFound)
+		}
+		return nil, fmt.Errorf("scan node execution: %w", err)
+	}
+	if revision <= 0 {
+		return nil, fmt.Errorf("node execution %s: invalid persisted revision %d", item.ID, revision)
+	}
+	item.State = execution.NodeState(state)
+	item.Revision = uint64(revision)
+	return &item, nil
 }
 
 func (r *nodeExecutionRepository) Update(ctx context.Context, item *execution.NodeExecution, expectedRevision uint64) error {

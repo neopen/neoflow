@@ -42,6 +42,9 @@ func TestMigrateIntegration(t *testing.T) {
 		"worker_instances",
 		"workflow_runs",
 		"node_executions",
+		"assignments",
+		"leases",
+		"fencing_counters",
 	} {
 		var exists bool
 		err := pool.QueryRow(ctx,
