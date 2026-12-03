@@ -3,6 +3,23 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0](https://github.com/neopen/neoflow/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### ✨ Features (新功能)
+
+* 锁定契约 0.1.0 并切换官网域名 ([1175cc3](https://github.com/neopen/neoflow/commit/1175cc370b7d2e2e9ea7366699722dd64f99b891))
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* 修复 golangci-lint 错误链与整数溢出告警 ([e88cfdc](https://github.com/neopen/neoflow/commit/e88cfdc38ed1fb4842c254f0b6edb74a4c4a6893))
+
+
+### 📝 Documentation (文档更新)
+
+* 在 README 联系方式中补充官网地址 ([4c50a1e](https://github.com/neopen/neoflow/commit/4c50a1ed79845dbb1f2daadc1466a38b39dce5ad))
+
 ## [Unreleased]
 
 ### Added
