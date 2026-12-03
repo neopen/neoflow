@@ -26,10 +26,10 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 
 ## 3. 配置
 
-配置优先级：默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量。完整变量表见 [README](../README.md#配置)，示例文件：
+配置优先级：默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量。完整变量表见 [README](https://github.com/neopen/neoflow/blob/main/README.md#configuration)，示例文件：
 
-- [configs/config.example.yaml](../configs/config.example.yaml)
-- [.env.example](../.env.example)
+- [configs/config.example.yaml](https://github.com/neopen/neoflow/blob/main/configs/config.example.yaml)
+- [.env.example](https://github.com/neopen/neoflow/blob/main/.env.example)
 
 生产建议：
 
