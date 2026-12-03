@@ -168,6 +168,15 @@ make migrate        # explicit migration; startup never migrates automatically
 make run
 ```
 
+One-command container startup (requires private GHCR pull access):
+
+```bash
+docker login ghcr.io -u <github-user>
+docker compose up -d
+```
+
+Compose starts PostgreSQL/Redis, runs migrations, and starts NeoFlow. See the [deployment guide](docs/deployment.md).
+
 Or use `go` directly:
 
 ```bash

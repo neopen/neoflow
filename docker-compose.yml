@@ -1,27 +1,30 @@
 name: neoflow
 
+x-neoflow-image: &neoflow-image ${NEOFLOW_IMAGE:-ghcr.io/neopen/neoflow:0.1.0}
+
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: neoflow
-      POSTGRES_PASSWORD: neoflow
-      POSTGRES_DB: neoflow
+      POSTGRES_USER: ${POSTGRES_USER:-neoflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neoflow}
+      POSTGRES_DB: ${POSTGRES_DB:-neoflow}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U neoflow -d neoflow"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -29,31 +32,45 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  migrate:
+    image: *neoflow-image
+    command: ["migrate"]
+    environment:
+      NEOFLOW_ENV: ${NEOFLOW_ENV:-development}
+      NEOFLOW_LOG_LEVEL: ${NEOFLOW_LOG_LEVEL:-info}
+      NEOFLOW_DB_DSN: postgres://${POSTGRES_USER:-neoflow}:${POSTGRES_PASSWORD:-neoflow}@postgres:5432/${POSTGRES_DB:-neoflow}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   neoflow:
-    build:
-      context: .
-      args:
-        VERSION: dev
+    image: *neoflow-image
     environment:
-      NEOFLOW_ENV: development
+      NEOFLOW_ENV: ${NEOFLOW_ENV:-development}
       NEOFLOW_HTTP_ADDR: ":8080"
-      NEOFLOW_LOG_LEVEL: info
-      NEOFLOW_DB_DSN: postgres://neoflow:neoflow@postgres:5432/neoflow?sslmode=disable
+      NEOFLOW_LOG_LEVEL: ${NEOFLOW_LOG_LEVEL:-info}
+      NEOFLOW_DB_DSN: postgres://${POSTGRES_USER:-neoflow}:${POSTGRES_PASSWORD:-neoflow}@postgres:5432/${POSTGRES_DB:-neoflow}?sslmode=disable
       NEOFLOW_CONTRACTS_DIR: /contracts/schemas
       NEOFLOW_CONTRACTS_PROFILE: neoflow
       NEOFLOW_REDIS_URL: redis://redis:6379/0
-      NEOFLOW_REDIS_CONSUMER_NAME: neoflow-1
+      NEOFLOW_REDIS_PREFIX: ${NEOFLOW_REDIS_PREFIX:-neoflow}
+      NEOFLOW_REDIS_CONSUMER_NAME: ${NEOFLOW_REDIS_CONSUMER_NAME:-neoflow-1}
     ports:
-      - "8080:8080"
+      - "${NEOFLOW_PORT:-8080}:8080"
     volumes:
-      # 需要先在同级目录克隆 helfenx-shared-contracts。
-      - ../helpenx-shared-contracts:/contracts:ro
+      # 需要先克隆 helfenx-shared-contracts，可用 NEOFLOW_CONTRACTS_PATH 覆盖路径。
+      - ${NEOFLOW_CONTRACTS_PATH:-../helpenx-shared-contracts}:/contracts:ro
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
 volumes:
   postgres-data:

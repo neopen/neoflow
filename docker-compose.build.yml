@@ -1,0 +1,15 @@
+name: neoflow
+
+x-neoflow-build: &neoflow-build
+  context: .
+  args:
+    VERSION: ${NEOFLOW_VERSION:-dev}
+
+services:
+  migrate:
+    image: ${NEOFLOW_IMAGE:-ghcr.io/neopen/neoflow:dev}
+    build: *neoflow-build
+
+  neoflow:
+    image: ${NEOFLOW_IMAGE:-ghcr.io/neopen/neoflow:dev}
+    build: *neoflow-build

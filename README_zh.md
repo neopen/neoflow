@@ -170,6 +170,15 @@ make migrate        # 显式执行迁移；启动不会自动迁移
 make run
 ```
 
+容器一键启动（需私有 GHCR 拉取权限）：
+
+```bash
+docker login ghcr.io -u <github-user>
+docker compose up -d
+```
+
+Compose 会启动 PostgreSQL/Redis、执行迁移并启动 NeoFlow，详见[部署文档](docs/deployment.md)。
+
 也可以直接使用 `go`：
 
 ```bash
