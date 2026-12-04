@@ -53,7 +53,7 @@ jobs:
         with:
           repository: neotems/helpenx-community-contracts
           path: helpenx-community-contracts
-          ref: v0.1.0
+          ref: v0.2.0
 
       - name: Setup Go
         uses: actions/setup-go@v7

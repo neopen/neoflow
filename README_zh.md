@@ -159,14 +159,14 @@ timeline
 - **Go 1.26+**（以 `go.mod` 为准）
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
-- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.1.0`），与 NeoFlow 放在同级目录
+- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.2.0`），与 NeoFlow 放在同级目录
 
 ### 构建与运行
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.2.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow

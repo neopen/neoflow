@@ -19,7 +19,7 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 ## 2. 运行前提
 
 - Go 1.26+（仅构建需要，以 `go.mod` 为准）。
-- 公开契约仓库 `neotems/helpenx-community-contracts`（tag `v0.1.0`），克隆到同级目录 `../helpenx-community-contracts`，并保留 `schemas/` 与 `profiles/` 的相对结构。
+- 公开契约仓库 `neotems/helpenx-community-contracts`（tag `v0.2.0`），克隆到同级目录 `../helpenx-community-contracts`，并保留 `schemas/` 与 `profiles/` 的相对结构。
 - 默认加载 `neoflow` 消费者画像；如需加载全部 Schema，将 `NEOFLOW_CONTRACTS_PROFILE` 置空。
 - 可选：PostgreSQL。未配置 DSN 时进程可启动，但 `/readyz` 不包含数据库检查。
 
@@ -61,7 +61,7 @@ docker pull ghcr.io/neopen/neoflow:0.2.0
 直接运行：
 
 ```bash
-git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.2.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 docker run --rm -p 8080:8080 \
   -e NEOFLOW_CONTRACTS_DIR=/contracts/schemas \
   -e NEOFLOW_CONTRACTS_PROFILE=neoflow \
@@ -88,7 +88,7 @@ docker build -t ghcr.io/neopen/neoflow:dev .
 3. 同级目录存在 `helpenx-community-contracts`，或通过 `NEOFLOW_CONTRACTS_PATH` 指定路径。
 
 ```bash
-git clone --branch v0.1.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.2.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 docker compose up -d
 ```
 
