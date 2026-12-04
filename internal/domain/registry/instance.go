@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 var (
@@ -40,21 +42,24 @@ const maxVersionLength = 64
 
 // WorkerInstance 是 NeoTask 运行时实例的聚合根。
 type WorkerInstance struct {
-	WorkerInstanceID  string
-	NeoTaskInstanceID string
-	WorkerID          string
-	RuntimeVersion    string
-	RegistrationID    string
-	RegistrationHash  string
-	Status            Status
-	Sequence          uint64
-	Advertisements    json.RawMessage
-	RegisteredAt      time.Time
-	LastHeartbeatAt   time.Time
-	ExpiresAt         time.Time
-	Revision          uint64
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	WorkerInstanceID     string
+	NeoTaskInstanceID    string
+	WorkerID             string
+	RuntimeVersion       string
+	RegistrationID       string
+	RegistrationHash     string
+	Status               Status
+	Sequence             uint64
+	ActiveExecutionCount int
+	QueuedExecutionCount int
+	Advertisements       json.RawMessage
+	SandboxSupport       json.RawMessage
+	RegisteredAt         time.Time
+	LastHeartbeatAt      time.Time
+	ExpiresAt            time.Time
+	Revision             uint64
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 // RegisterParams 是首次注册的输入参数。
@@ -66,6 +71,7 @@ type RegisterParams struct {
 	RegistrationID    string
 	RegistrationHash  string
 	Advertisements    json.RawMessage
+	SandboxSupport    json.RawMessage
 	RegisteredAt      time.Time
 	ExpiresAt         time.Time
 	Now               time.Time
@@ -88,6 +94,9 @@ func Register(params RegisterParams) (*WorkerInstance, error) {
 	if len(params.Advertisements) == 0 {
 		return nil, fmt.Errorf("registry: advertisements must not be empty")
 	}
+	if _, err := sandbox.DecodeSupport(params.SandboxSupport); err != nil {
+		return nil, err
+	}
 
 	now := params.Now.UTC()
 	return &WorkerInstance{
@@ -99,6 +108,7 @@ func Register(params RegisterParams) (*WorkerInstance, error) {
 		RegistrationHash:  params.RegistrationHash,
 		Status:            StatusStarting,
 		Advertisements:    append(json.RawMessage(nil), params.Advertisements...),
+		SandboxSupport:    append(json.RawMessage(nil), params.SandboxSupport...),
 		RegisteredAt:      params.RegisteredAt.UTC(),
 		ExpiresAt:         params.ExpiresAt.UTC(),
 		Revision:          1,
@@ -124,6 +134,9 @@ func (w *WorkerInstance) ReRegister(params RegisterParams) error {
 	if len(params.Advertisements) == 0 {
 		return fmt.Errorf("registry: advertisements must not be empty")
 	}
+	if _, err := sandbox.DecodeSupport(params.SandboxSupport); err != nil {
+		return err
+	}
 	if params.WorkerInstanceID != w.WorkerInstanceID {
 		return ErrRegistrationConflict
 	}
@@ -135,6 +148,7 @@ func (w *WorkerInstance) ReRegister(params RegisterParams) error {
 	w.Status = StatusStarting
 	w.Sequence = 0
 	w.Advertisements = append(json.RawMessage(nil), params.Advertisements...)
+	w.SandboxSupport = append(json.RawMessage(nil), params.SandboxSupport...)
 	w.RegisteredAt = params.RegisteredAt.UTC()
 	w.ExpiresAt = params.ExpiresAt.UTC()
 	w.Revision++
@@ -142,9 +156,22 @@ func (w *WorkerInstance) ReRegister(params RegisterParams) error {
 	return nil
 }
 
+// HeartbeatLoad 是心跳携带的执行负载；nil 表示本次未上报该维度。
+type HeartbeatLoad struct {
+	ActiveExecutionCount *int
+	QueuedExecutionCount *int
+}
+
 // ApplyHeartbeat 在当前注册有效时推进心跳；旧序号被丢弃，不视为错误。
 // 返回值表示是否实际更新了实例状态。
-func (w *WorkerInstance) ApplyHeartbeat(subjectID string, sequence uint64, status Status, sentAt, now time.Time) (bool, error) {
+func (w *WorkerInstance) ApplyHeartbeat(
+	subjectID string,
+	sequence uint64,
+	status Status,
+	load HeartbeatLoad,
+	sentAt time.Time,
+	now time.Time,
+) (bool, error) {
 	if strings.TrimSpace(subjectID) != w.WorkerInstanceID {
 		return false, ErrSubjectMismatch
 	}
@@ -160,9 +187,21 @@ func (w *WorkerInstance) ApplyHeartbeat(subjectID string, sequence uint64, statu
 	if sentAt.IsZero() || now.IsZero() {
 		return false, fmt.Errorf("registry: heartbeat time must not be zero")
 	}
+	if load.ActiveExecutionCount != nil && *load.ActiveExecutionCount < 0 {
+		return false, fmt.Errorf("registry: active execution count must not be negative")
+	}
+	if load.QueuedExecutionCount != nil && *load.QueuedExecutionCount < 0 {
+		return false, fmt.Errorf("registry: queued execution count must not be negative")
+	}
 
 	if status != "" {
 		w.Status = status
+	}
+	if load.ActiveExecutionCount != nil {
+		w.ActiveExecutionCount = *load.ActiveExecutionCount
+	}
+	if load.QueuedExecutionCount != nil {
+		w.QueuedExecutionCount = *load.QueuedExecutionCount
 	}
 	w.Sequence = sequence
 	w.LastHeartbeatAt = sentAt.UTC()
@@ -185,6 +224,7 @@ func (s Status) Valid() bool {
 func (w *WorkerInstance) Clone() *WorkerInstance {
 	clone := *w
 	clone.Advertisements = append(json.RawMessage(nil), w.Advertisements...)
+	clone.SandboxSupport = append(json.RawMessage(nil), w.SandboxSupport...)
 	return &clone
 }
 

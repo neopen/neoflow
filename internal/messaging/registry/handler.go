@@ -63,19 +63,22 @@ type registrationMessage struct {
 	WorkerInstanceID  string          `json:"worker_instance_id"`
 	RuntimeVersion    string          `json:"runtime_version"`
 	Advertisements    json.RawMessage `json:"advertisements"`
+	SandboxSupport    json.RawMessage `json:"sandbox_support"`
 	RegisteredAt      time.Time       `json:"registered_at"`
 	ExpiresAt         *time.Time      `json:"expires_at"`
 }
 
 type heartbeatMessage struct {
-	HeartbeatID      string    `json:"heartbeat_id"`
-	SubjectType      string    `json:"subject_type"`
-	SubjectID        string    `json:"subject_id"`
-	Sequence         uint64    `json:"sequence"`
-	SentAt           time.Time `json:"sent_at"`
-	WorkerID         string    `json:"worker_id"`
-	WorkerInstanceID string    `json:"worker_instance_id"`
-	WorkerStatus     string    `json:"worker_status"`
+	HeartbeatID          string    `json:"heartbeat_id"`
+	SubjectType          string    `json:"subject_type"`
+	SubjectID            string    `json:"subject_id"`
+	Sequence             uint64    `json:"sequence"`
+	SentAt               time.Time `json:"sent_at"`
+	WorkerID             string    `json:"worker_id"`
+	WorkerInstanceID     string    `json:"worker_instance_id"`
+	WorkerStatus         string    `json:"worker_status"`
+	ActiveExecutionCount *int      `json:"active_execution_count"`
+	QueuedExecutionCount *int      `json:"queued_execution_count"`
 }
 
 type heartbeatAcknowledgement struct {
@@ -116,6 +119,7 @@ func (h *Handler) HandleRegistration(ctx context.Context, envelope ports.Envelop
 		WorkerInstanceID:  message.WorkerInstanceID,
 		RuntimeVersion:    message.RuntimeVersion,
 		Advertisements:    message.Advertisements,
+		SandboxSupport:    message.SandboxSupport,
 		RegisteredAt:      message.RegisteredAt,
 		ExpiresAt:         expiresAt,
 		Fingerprint:       fingerprint(document),
@@ -152,12 +156,14 @@ func (h *Handler) HandleHeartbeat(ctx context.Context, envelope ports.Envelope) 
 	}
 
 	applied, err := h.service.Heartbeat(ctx, registryapp.HeartbeatInput{
-		HeartbeatID:      message.HeartbeatID,
-		SubjectID:        message.SubjectID,
-		WorkerInstanceID: message.WorkerInstanceID,
-		Sequence:         message.Sequence,
-		Status:           registry.Status(message.WorkerStatus),
-		SentAt:           message.SentAt,
+		HeartbeatID:          message.HeartbeatID,
+		SubjectID:            message.SubjectID,
+		WorkerInstanceID:     message.WorkerInstanceID,
+		Sequence:             message.Sequence,
+		Status:               registry.Status(message.WorkerStatus),
+		ActiveExecutionCount: message.ActiveExecutionCount,
+		QueuedExecutionCount: message.QueuedExecutionCount,
+		SentAt:               message.SentAt,
 	})
 
 	status := "RECEIVED"

@@ -49,14 +49,18 @@ type runSummary struct {
 }
 
 type runNode struct {
-	NodeExecutionID string    `json:"node_execution_id"`
-	NodeID          string    `json:"node_id"`
-	TaskType        string    `json:"task_type"`
-	Agent           string    `json:"agent,omitempty"`
-	State           string    `json:"state"`
-	Attempt         int       `json:"attempt"`
-	FencingToken    int64     `json:"fencing_token"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	NodeExecutionID   string     `json:"node_execution_id"`
+	NodeID            string     `json:"node_id"`
+	TaskType          string     `json:"task_type"`
+	Agent             string     `json:"agent,omitempty"`
+	State             string     `json:"state"`
+	Attempt           int        `json:"attempt"`
+	FencingToken      int64      `json:"fencing_token"`
+	ProgressPercent   float64    `json:"progress_percent"`
+	ProgressStage     string     `json:"progress_stage,omitempty"`
+	ProgressMessage   string     `json:"progress_message,omitempty"`
+	ProgressUpdatedAt *time.Time `json:"progress_updated_at,omitempty"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 type runView struct {
@@ -207,15 +211,24 @@ func newRunSummary(item *execution.Run) runSummary {
 func newRunView(view workflowapp.RunView) runView {
 	nodes := make([]runNode, len(view.Nodes))
 	for i, item := range view.Nodes {
+		var progressUpdatedAt *time.Time
+		if !item.ProgressUpdatedAt.IsZero() {
+			value := item.ProgressUpdatedAt.UTC()
+			progressUpdatedAt = &value
+		}
 		nodes[i] = runNode{
-			NodeExecutionID: item.ID,
-			NodeID:          item.NodeID,
-			TaskType:        item.TaskType,
-			Agent:           item.Agent,
-			State:           string(item.State),
-			Attempt:         item.Attempt,
-			FencingToken:    item.FencingToken,
-			UpdatedAt:       item.UpdatedAt.UTC(),
+			NodeExecutionID:   item.ID,
+			NodeID:            item.NodeID,
+			TaskType:          item.TaskType,
+			Agent:             item.Agent,
+			State:             string(item.State),
+			Attempt:           item.Attempt,
+			FencingToken:      item.FencingToken,
+			ProgressPercent:   item.ProgressPercent,
+			ProgressStage:     item.ProgressStage,
+			ProgressMessage:   item.ProgressMessage,
+			ProgressUpdatedAt: progressUpdatedAt,
+			UpdatedAt:         item.UpdatedAt.UTC(),
 		}
 	}
 	return runView{Run: newRunSummary(view.Run), Nodes: nodes}

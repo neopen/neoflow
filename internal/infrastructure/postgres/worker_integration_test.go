@@ -83,7 +83,7 @@ func TestWorkerRepositoryIntegration(t *testing.T) {
 	}
 
 	expectedRevision := loaded.Revision
-	if _, err := loaded.ApplyHeartbeat(workerInstanceID, 2, registry.StatusReady, now.Add(time.Minute), now.Add(time.Minute)); err != nil {
+	if _, err := loaded.ApplyHeartbeat(workerInstanceID, 2, registry.StatusReady, registry.HeartbeatLoad{}, now.Add(time.Minute), now.Add(time.Minute)); err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
 	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {

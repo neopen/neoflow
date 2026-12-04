@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/protocol"
 )
 
@@ -61,10 +64,14 @@ type Service struct {
 	clock           ports.Clock
 	contractVersion string
 	options         Options
+	logger          *slog.Logger
 
 	cacheMu     sync.Mutex
 	cachedNodes []*registry.WorkerInstance
 	cacheExpiry time.Time
+
+	admissionMu     sync.Mutex
+	admissionLogged map[string]time.Time
 }
 
 func (s *Service) activeWorkers(ctx context.Context, store ports.Store, now time.Time) ([]*registry.WorkerInstance, error) {
@@ -106,7 +113,23 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock, c
 	if options.AcceptTimeout >= options.LeaseTTL {
 		return nil, errors.New("scheduler service: accept timeout must be shorter than lease TTL")
 	}
-	return &Service{tx: tx, ids: ids, clock: clock, contractVersion: contractVersion, options: options}, nil
+	return &Service{
+		tx:              tx,
+		ids:             ids,
+		clock:           clock,
+		contractVersion: contractVersion,
+		options:         options,
+		logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		admissionLogged: make(map[string]time.Time),
+	}, nil
+}
+
+// WithLogger 注入结构化日志器；未注入时丢弃日志。
+func (s *Service) WithLogger(logger *slog.Logger) *Service {
+	if logger != nil {
+		s.logger = logger
+	}
+	return s
 }
 
 // DispatchOnce 扫描一批 READY 节点并尝试派发，返回成功派发数量。
@@ -119,7 +142,7 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 		runs    map[string]*execution.Run
 	)
 	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
-		ready, err := store.Nodes().ListReady(ctx, s.options.BatchSize)
+		ready, err := store.Nodes().ListReady(ctx, now, s.options.BatchSize)
 		if err != nil {
 			return err
 		}
@@ -167,6 +190,9 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 		}
 		candidate := selectWorker(workers, counts, node, s.options.MaxExecutionsPerWorker)
 		if candidate == nil {
+			if node.SandboxPolicy != nil {
+				s.logSandboxAdmissionDenied(node, run, now)
+			}
 			continue
 		}
 		created, err := s.dispatch(ctx, node, candidate, now)
@@ -260,6 +286,8 @@ func (s *Service) dispatch(ctx context.Context, ready *execution.NodeExecution, 
 			ExecutionID:       executionID,
 			AgentID:           target.agentID,
 			AgentVersion:      target.agentVersion,
+			ExecutionTrust:    node.ExecutionTrust,
+			SandboxPolicy:     node.SandboxPolicy,
 			WorkerID:          worker.WorkerID,
 			WorkerInstanceID:  worker.WorkerInstanceID,
 			NeoTaskInstanceID: worker.NeoTaskInstanceID,
@@ -277,7 +305,11 @@ func (s *Service) dispatch(ctx context.Context, ready *execution.NodeExecution, 
 			return err
 		}
 
-		payload, err := buildDispatch(record, node, currentRun, s.contractVersion, s.options.TaskTimeout, now)
+		taskTimeout := s.options.TaskTimeout
+		if node.Timeout > 0 {
+			taskTimeout = node.Timeout
+		}
+		payload, err := buildDispatch(record, node, currentRun, s.contractVersion, taskTimeout, now)
 		if err != nil {
 			return err
 		}
@@ -309,14 +341,20 @@ func selectWorker(workers []*registry.WorkerInstance, counts map[string]int, nod
 	var best *candidate
 	bestCount := 0
 	for _, worker := range workers {
-		if counts[worker.WorkerInstanceID] >= maxPerWorker {
+		count := counts[worker.WorkerInstanceID]
+		if reported := worker.ActiveExecutionCount + worker.QueuedExecutionCount; reported > count {
+			count = reported
+		}
+		if count >= maxPerWorker {
+			continue
+		}
+		if node.SandboxPolicy != nil && !supportsSandbox(worker, node.SandboxPolicy) {
 			continue
 		}
 		agentID, agentVersion, ok := matchAdvertisement(worker.Advertisements, node.TaskType, node.Agent)
 		if !ok {
 			continue
 		}
-		count := counts[worker.WorkerInstanceID]
 		if best == nil || count < bestCount ||
 			(count == bestCount && worker.Status == registry.StatusReady && best.instance.Status == registry.StatusBusy) ||
 			(count == bestCount && worker.Status == best.instance.Status && worker.WorkerInstanceID < best.instance.WorkerInstanceID) {
@@ -325,6 +363,37 @@ func selectWorker(workers []*registry.WorkerInstance, counts map[string]int, nod
 		}
 	}
 	return best
+}
+
+func (s *Service) logSandboxAdmissionDenied(node *execution.NodeExecution, run *execution.Run, now time.Time) {
+	const logInterval = 5 * time.Minute
+	s.admissionMu.Lock()
+	if last, ok := s.admissionLogged[node.ID]; ok && now.Sub(last) < logInterval {
+		s.admissionMu.Unlock()
+		return
+	}
+	if len(s.admissionLogged) >= 10000 {
+		s.admissionLogged = make(map[string]time.Time)
+	}
+	s.admissionLogged[node.ID] = now
+	s.admissionMu.Unlock()
+
+	s.logger.Warn("sandbox admission denied",
+		"node_execution_id", node.ID,
+		"node_id", node.NodeID,
+		"run_id", node.RunID,
+		"tenant_id", run.TenantID,
+		"workflow_id", run.WorkflowID,
+		"isolation_level", node.SandboxPolicy.IsolationLevel,
+		"reason", "no worker sandbox support matches policy")
+}
+
+func supportsSandbox(worker *registry.WorkerInstance, policy *sandbox.Policy) bool {
+	support, err := sandbox.DecodeSupport(worker.SandboxSupport)
+	if err != nil || support == nil {
+		return false
+	}
+	return support.Supports(*policy)
 }
 
 type advertisement struct {

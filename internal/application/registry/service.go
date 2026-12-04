@@ -24,6 +24,7 @@ type RegisterInput struct {
 	WorkerInstanceID  string
 	RuntimeVersion    string
 	Advertisements    json.RawMessage
+	SandboxSupport    json.RawMessage
 	RegisteredAt      time.Time
 	ExpiresAt         time.Time
 	Fingerprint       string
@@ -31,12 +32,14 @@ type RegisterInput struct {
 
 // HeartbeatInput 是已通过 Schema 校验的心跳请求。
 type HeartbeatInput struct {
-	HeartbeatID      string
-	SubjectID        string
-	WorkerInstanceID string
-	Sequence         uint64
-	Status           registry.Status
-	SentAt           time.Time
+	HeartbeatID          string
+	SubjectID            string
+	WorkerInstanceID     string
+	Sequence             uint64
+	Status               registry.Status
+	ActiveExecutionCount *int
+	QueuedExecutionCount *int
+	SentAt               time.Time
 }
 
 // Service 编排实例注册与心跳，依赖端口注入以隔离存储实现。
@@ -85,6 +88,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*registry.
 			RegistrationID:    input.RegistrationID,
 			RegistrationHash:  input.Fingerprint,
 			Advertisements:    input.Advertisements,
+			SandboxSupport:    input.SandboxSupport,
 			RegisteredAt:      input.RegisteredAt,
 			ExpiresAt:         input.ExpiresAt,
 			Now:               now,
@@ -132,7 +136,10 @@ func (s *Service) Heartbeat(ctx context.Context, input HeartbeatInput) (bool, er
 			return err
 		}
 		expectedRevision := instance.Revision
-		applied, err = instance.ApplyHeartbeat(input.SubjectID, input.Sequence, input.Status, input.SentAt, now)
+		applied, err = instance.ApplyHeartbeat(input.SubjectID, input.Sequence, input.Status, registry.HeartbeatLoad{
+			ActiveExecutionCount: input.ActiveExecutionCount,
+			QueuedExecutionCount: input.QueuedExecutionCount,
+		}, input.SentAt, now)
 		if err != nil {
 			return err
 		}

@@ -7,6 +7,8 @@ package execution
 import (
 	"testing"
 	"time"
+
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 func TestRunLifecycle(t *testing.T) {
@@ -81,5 +83,40 @@ func TestNodeLifecycle(t *testing.T) {
 	}
 	if err := pending.TransitionTo(NodeReady, now); err == nil {
 		t.Fatal("expected error transitioning terminal node")
+	}
+}
+
+func TestNodeRejectsUntrustedWithoutSandbox(t *testing.T) {
+	_, err := NewNode(NewNodeParams{
+		ID: "node-exec-1", RunID: "run-1", NodeID: "a", TaskType: "noop",
+		ExecutionTrust: sandbox.Untrusted, State: NodeReady, Now: time.Now().UTC(),
+	})
+	if err == nil {
+		t.Fatal("NewNode() error = nil, want untrusted policy error")
+	}
+}
+
+func TestNodeClonesSandboxPolicy(t *testing.T) {
+	policy := &sandbox.Policy{
+		IsolationLevel: sandbox.IsolationContainer,
+		Network: sandbox.NetworkPolicy{
+			Mode:         sandbox.NetworkAllowlist,
+			AllowedHosts: []string{"api.example.com"},
+		},
+		FileSystem: sandbox.FileSystemPolicy{Mode: sandbox.FileSystemReadOnlyInputs},
+		Secrets:    sandbox.SecretsPolicy{Mode: sandbox.SecretsNone},
+	}
+	node, err := NewNode(NewNodeParams{
+		ID: "node-exec-1", RunID: "run-1", NodeID: "a", TaskType: "noop",
+		ExecutionTrust: sandbox.Untrusted, SandboxPolicy: policy,
+		State: NodeReady, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("NewNode() error = %v", err)
+	}
+	clone := node.Clone()
+	clone.SandboxPolicy.Network.AllowedHosts[0] = "evil.example.com"
+	if node.SandboxPolicy.Network.AllowedHosts[0] != "api.example.com" {
+		t.Fatalf("clone mutation leaked into source: %v", node.SandboxPolicy.Network.AllowedHosts)
 	}
 }

@@ -33,11 +33,15 @@ func (r *workerRepository) Create(ctx context.Context, item *registry.WorkerInst
 	_, err = r.query.Exec(ctx,
 		`INSERT INTO worker_instances (
 			worker_instance_id, neotask_instance_id, worker_id, runtime_version,
-			registration_id, registration_hash, status, sequence, advertisements,
+			registration_id, registration_hash, status, sequence,
+			active_execution_count, queued_execution_count,
+			advertisements, sandbox_support,
 			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
-		item.RegistrationID, item.RegistrationHash, string(item.Status), sequence, item.Advertisements,
+		item.RegistrationID, item.RegistrationHash, string(item.Status), sequence,
+		item.ActiveExecutionCount, item.QueuedExecutionCount, item.Advertisements,
+		encodeSandboxSupport(item.SandboxSupport),
 		item.RegisteredAt, nullableTime(item.LastHeartbeatAt), nullableTime(item.ExpiresAt),
 		revision, item.CreatedAt, item.UpdatedAt)
 	if err != nil {
@@ -52,7 +56,8 @@ func (r *workerRepository) Create(ctx context.Context, item *registry.WorkerInst
 func (r *workerRepository) Get(ctx context.Context, workerInstanceID string) (*registry.WorkerInstance, error) {
 	row := r.query.QueryRow(ctx,
 		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
-			registration_id, registration_hash, status, sequence, advertisements,
+			registration_id, registration_hash, status, sequence,
+			active_execution_count, queued_execution_count, advertisements, sandbox_support,
 			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
 		 FROM worker_instances WHERE worker_instance_id = $1`, workerInstanceID)
 	return scanWorker(row, workerInstanceID)
@@ -61,7 +66,8 @@ func (r *workerRepository) Get(ctx context.Context, workerInstanceID string) (*r
 func (r *workerRepository) GetByRegistration(ctx context.Context, registrationID string) (*registry.WorkerInstance, error) {
 	row := r.query.QueryRow(ctx,
 		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
-			registration_id, registration_hash, status, sequence, advertisements,
+			registration_id, registration_hash, status, sequence,
+			active_execution_count, queued_execution_count, advertisements, sandbox_support,
 			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
 		 FROM worker_instances WHERE registration_id = $1`, registrationID)
 	return scanWorker(row, registrationID)
@@ -70,7 +76,8 @@ func (r *workerRepository) GetByRegistration(ctx context.Context, registrationID
 func (r *workerRepository) ListActive(ctx context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error) {
 	rows, err := r.query.Query(ctx,
 		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
-			registration_id, registration_hash, status, sequence, advertisements,
+			registration_id, registration_hash, status, sequence,
+			active_execution_count, queued_execution_count, advertisements, sandbox_support,
 			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
 		 FROM worker_instances
 		 WHERE status IN ('READY', 'BUSY')
@@ -116,13 +123,15 @@ func (r *workerRepository) Update(ctx context.Context, item *registry.WorkerInst
 		`UPDATE worker_instances SET
 			neotask_instance_id = $2, worker_id = $3, runtime_version = $4,
 			registration_id = $5, registration_hash = $6, status = $7, sequence = $8,
-			advertisements = $9, registered_at = $10, last_heartbeat_at = $11,
-			expires_at = $12, revision = $13, updated_at = $14
-		 WHERE worker_instance_id = $1 AND revision = $15`,
+			active_execution_count = $9, queued_execution_count = $10,
+			advertisements = $11, sandbox_support = $12, registered_at = $13, last_heartbeat_at = $14,
+			expires_at = $15, revision = $16, updated_at = $17
+		 WHERE worker_instance_id = $1 AND revision = $18`,
 		item.WorkerInstanceID, item.NeoTaskInstanceID, item.WorkerID, item.RuntimeVersion,
 		item.RegistrationID, item.RegistrationHash, string(item.Status), sequence,
-		item.Advertisements, item.RegisteredAt, nullableTime(item.LastHeartbeatAt),
-		nullableTime(item.ExpiresAt), revision, item.UpdatedAt, expected)
+		item.ActiveExecutionCount, item.QueuedExecutionCount, item.Advertisements,
+		encodeSandboxSupport(item.SandboxSupport), item.RegisteredAt,
+		nullableTime(item.LastHeartbeatAt), nullableTime(item.ExpiresAt), revision, item.UpdatedAt, expected)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: registration %s", ports.ErrAlreadyExists, item.RegistrationID)
@@ -160,8 +169,10 @@ func scanWorker(row workerScanner, lookup string) (*registry.WorkerInstance, err
 	)
 	if err := row.Scan(
 		&item.WorkerInstanceID, &item.NeoTaskInstanceID, &item.WorkerID, &item.RuntimeVersion,
-		&item.RegistrationID, &item.RegistrationHash, &status, &sequence, &item.Advertisements,
-		&item.RegisteredAt, &lastHeartbeatAt, &expiresAt, &revision, &item.CreatedAt, &item.UpdatedAt,
+		&item.RegistrationID, &item.RegistrationHash, &status, &sequence,
+		&item.ActiveExecutionCount, &item.QueuedExecutionCount, &item.Advertisements,
+		&item.SandboxSupport, &item.RegisteredAt, &lastHeartbeatAt, &expiresAt, &revision,
+		&item.CreatedAt, &item.UpdatedAt,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: %s", ports.ErrNotFound, lookup)
@@ -181,6 +192,7 @@ func scanWorker(row workerScanner, lookup string) (*registry.WorkerInstance, err
 		item.ExpiresAt = expiresAt.UTC()
 	}
 	item.Advertisements = json.RawMessage(append([]byte(nil), item.Advertisements...))
+	item.SandboxSupport = json.RawMessage(append([]byte(nil), item.SandboxSupport...))
 	return &item, nil
 }
 

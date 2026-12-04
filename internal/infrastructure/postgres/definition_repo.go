@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,10 +40,22 @@ func (r *definitionRepository) Create(ctx context.Context, item ports.Definition
 		if join == "" {
 			join = dag.JoinAll
 		}
+		maxAttempts := node.MaxAttempts
+		if maxAttempts == 0 {
+			maxAttempts = dag.DefaultMaxAttempts
+		}
+		policy, err := encodeSandboxPolicy(node.SandboxPolicy)
+		if err != nil {
+			return fmt.Errorf("insert node %s of %s v%d: %w", node.ID, item.WorkflowID, item.Version, err)
+		}
 		if _, err := r.query.Exec(ctx,
-			`INSERT INTO workflow_nodes (workflow_version_id, node_id, task_type, agent, join_policy)
-			 VALUES ($1, $2, $3, NULLIF($4, ''), $5)`,
-			item.ID, node.ID, node.TaskType, node.Agent, string(join)); err != nil {
+			`INSERT INTO workflow_nodes
+				(workflow_version_id, node_id, task_type, agent, execution_trust, sandbox_policy,
+				 priority, timeout_ms, max_attempts, retry_backoff_ms, join_policy)
+			 VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8, $9, $10, $11)`,
+			item.ID, node.ID, node.TaskType, node.Agent, nullableTrust(node.ExecutionTrust), policy,
+			node.Priority, node.Timeout.Milliseconds(), maxAttempts,
+			node.RetryBackoff.Milliseconds(), string(join)); err != nil {
 			return fmt.Errorf("insert node %s of %s v%d: %w", node.ID, item.WorkflowID, item.Version, err)
 		}
 	}
@@ -95,7 +108,8 @@ func (r *definitionRepository) Get(ctx context.Context, workflowID string, versi
 
 func (r *definitionRepository) loadNodes(ctx context.Context, versionID string) ([]dag.Node, error) {
 	rows, err := r.query.Query(ctx,
-		`SELECT node_id, task_type, COALESCE(agent, ''), join_policy
+		`SELECT node_id, task_type, COALESCE(agent, ''), execution_trust, sandbox_policy,
+		        priority, timeout_ms, max_attempts, retry_backoff_ms, join_policy
 		 FROM workflow_nodes WHERE workflow_version_id = $1 ORDER BY node_id`, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("query nodes of version %s: %w", versionID, err)
@@ -104,10 +118,29 @@ func (r *definitionRepository) loadNodes(ctx context.Context, versionID string) 
 
 	nodes := make([]dag.Node, 0, 8)
 	for rows.Next() {
-		var node dag.Node
-		var join string
-		if err := rows.Scan(&node.ID, &node.TaskType, &node.Agent, &join); err != nil {
+		var (
+			node           dag.Node
+			trust          *string
+			policy         *[]byte
+			timeoutMS      int64
+			maxAttempts    int
+			retryBackoffMS int64
+			join           string
+		)
+		if err := rows.Scan(&node.ID, &node.TaskType, &node.Agent, &trust, &policy,
+			&node.Priority, &timeoutMS, &maxAttempts, &retryBackoffMS, &join); err != nil {
 			return nil, fmt.Errorf("scan node of version %s: %w", versionID, err)
+		}
+		node.Timeout = time.Duration(timeoutMS) * time.Millisecond
+		node.MaxAttempts = maxAttempts
+		node.RetryBackoff = time.Duration(retryBackoffMS) * time.Millisecond
+		node.ExecutionTrust = decodeTrust(trust)
+		if policy != nil {
+			decoded, err := decodeSandboxPolicy(*policy)
+			if err != nil {
+				return nil, fmt.Errorf("node %s of version %s: %w", node.ID, versionID, err)
+			}
+			node.SandboxPolicy = decoded
 		}
 		node.Join = dag.JoinPolicy(join)
 		nodes = append(nodes, node)

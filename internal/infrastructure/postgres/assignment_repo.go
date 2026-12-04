@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,19 +21,23 @@ type assignmentRepository struct {
 }
 
 func (r *assignmentRepository) Create(ctx context.Context, item *assignment.Assignment) error {
-	_, err := r.query.Exec(ctx,
+	policy, err := encodeSandboxPolicy(item.SandboxPolicy)
+	if err != nil {
+		return fmt.Errorf("insert assignment %s: %w", item.ID, err)
+	}
+	_, err = r.query.Exec(ctx,
 		`INSERT INTO assignments (
 			id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
 			agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
-			status, attempt, fencing_token, dispatched_at, accept_deadline_at,
-			revision, created_at, updated_at)
+			execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+			accept_deadline_at, revision, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		         $14, $15, $16, $17, $18, $19, $20, $21)`,
+		         $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
 		item.ID, item.TenantID, item.WorkflowID, item.RunID, item.NodeExecutionID, item.NodeID,
 		item.TaskID, item.ExecutionID, item.AgentID, item.AgentVersion, item.WorkerID,
-		item.WorkerInstanceID, item.NeoTaskInstanceID, string(item.Status), item.Attempt,
-		item.FencingToken, item.DispatchedAt, item.AcceptDeadlineAt, item.Revision,
-		item.CreatedAt, item.UpdatedAt)
+		item.WorkerInstanceID, item.NeoTaskInstanceID, nullableTrust(item.ExecutionTrust), policy,
+		string(item.Status), item.Attempt, item.FencingToken, item.DispatchedAt,
+		item.AcceptDeadlineAt, item.Revision, item.CreatedAt, item.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: assignment %s", ports.ErrAlreadyExists, item.ID)
@@ -58,8 +63,8 @@ func (r *assignmentRepository) Get(ctx context.Context, assignmentID string) (*a
 	row := r.query.QueryRow(ctx,
 		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
 		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
-		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
-		        revision, created_at, updated_at
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
 		 FROM assignments WHERE id = $1`, assignmentID)
 	item, err := scanAssignment(row)
 	if err != nil {
@@ -77,8 +82,8 @@ func (r *assignmentRepository) GetByExecutionID(ctx context.Context, executionID
 	row := r.query.QueryRow(ctx,
 		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
 		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
-		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
-		        revision, created_at, updated_at
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
 		 FROM assignments WHERE execution_id = $1`, executionID)
 	item, err := scanAssignment(row)
 	if err != nil {
@@ -96,8 +101,8 @@ func (r *assignmentRepository) GetActiveByNodeExecution(ctx context.Context, nod
 	row := r.query.QueryRow(ctx,
 		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
 		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
-		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
-		        revision, created_at, updated_at
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
 		 FROM assignments
 		 WHERE node_execution_id = $1 AND status IN ('PENDING', 'ACCEPTED')`,
 		nodeExecutionID)
@@ -117,8 +122,8 @@ func (r *assignmentRepository) ListActiveByRun(ctx context.Context, runID string
 	rows, err := r.query.Query(ctx,
 		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
 		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
-		        status, attempt, fencing_token, dispatched_at, accept_deadline_at,
-		        revision, created_at, updated_at
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
 		 FROM assignments
 		 WHERE run_id = $1 AND status IN ('PENDING', 'ACCEPTED')
 		 ORDER BY created_at`,
@@ -139,6 +144,46 @@ func (r *assignmentRepository) ListActiveByRun(ctx context.Context, runID string
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return nil, fmt.Errorf("list active assignments for run %s: %w", runID, err)
+	}
+	rows.Close()
+
+	for _, item := range items {
+		lease, err := r.getLease(ctx, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		item.Lease = lease
+	}
+	return items, nil
+}
+
+func (r *assignmentRepository) ListPendingExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
+		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
+		 FROM assignments
+		 WHERE status = 'PENDING' AND accept_deadline_at <= $1
+		 ORDER BY accept_deadline_at, id
+		 LIMIT $2`,
+		now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list expired pending assignments: %w", err)
+	}
+
+	var items []*assignment.Assignment
+	for rows.Next() {
+		item, err := scanAssignment(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("list expired pending assignments: %w", err)
 	}
 	rows.Close()
 
@@ -205,14 +250,16 @@ func (r *assignmentRepository) getLease(ctx context.Context, assignmentID string
 func scanAssignment(row interface{ Scan(dest ...any) error }) (*assignment.Assignment, error) {
 	var (
 		item     assignment.Assignment
+		trust    *string
+		policy   *[]byte
 		status   string
 		revision int64
 	)
 	if err := row.Scan(&item.ID, &item.TenantID, &item.WorkflowID, &item.RunID, &item.NodeExecutionID,
 		&item.NodeID, &item.TaskID, &item.ExecutionID, &item.AgentID, &item.AgentVersion,
-		&item.WorkerID, &item.WorkerInstanceID, &item.NeoTaskInstanceID, &status, &item.Attempt,
-		&item.FencingToken, &item.DispatchedAt, &item.AcceptDeadlineAt, &revision,
-		&item.CreatedAt, &item.UpdatedAt); err != nil {
+		&item.WorkerID, &item.WorkerInstanceID, &item.NeoTaskInstanceID, &trust, &policy,
+		&status, &item.Attempt, &item.FencingToken, &item.DispatchedAt, &item.AcceptDeadlineAt,
+		&revision, &item.CreatedAt, &item.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: active assignment", ports.ErrNotFound)
 		}
@@ -220,6 +267,14 @@ func scanAssignment(row interface{ Scan(dest ...any) error }) (*assignment.Assig
 	}
 	if revision <= 0 {
 		return nil, fmt.Errorf("assignment %s: invalid persisted revision %d", item.ID, revision)
+	}
+	item.ExecutionTrust = decodeTrust(trust)
+	if policy != nil {
+		decoded, err := decodeSandboxPolicy(*policy)
+		if err != nil {
+			return nil, fmt.Errorf("assignment %s: %w", item.ID, err)
+		}
+		item.SandboxPolicy = decoded
 	}
 	item.Status = assignment.Status(status)
 	item.Revision = uint64(revision)

@@ -95,7 +95,7 @@ func newFixture(t *testing.T, advertisements string) *fixture {
 	if err != nil {
 		t.Fatalf("registry.Register() error = %v", err)
 	}
-	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, now, now); err != nil {
+	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, registry.HeartbeatLoad{}, now, now); err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
 	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {

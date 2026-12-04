@@ -7,6 +7,8 @@ package assignment
 import (
 	"testing"
 	"time"
+
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 func newAssignment(t *testing.T) *Assignment {
@@ -57,6 +59,54 @@ func TestAssignmentExpire(t *testing.T) {
 	}
 	if record.Status != StatusExpired || record.Lease.Status != LeaseExpired {
 		t.Fatalf("unexpected expired assignment: %+v", record)
+	}
+}
+
+func TestAssignmentRejectsUntrustedWithoutSandbox(t *testing.T) {
+	now := time.Now().UTC()
+	_, err := New(NewParams{
+		ID: "assignment-1", TenantID: "tenant-1", WorkflowID: "workflow-1",
+		RunID: "run-1", NodeExecutionID: "node-exec-1", NodeID: "a",
+		TaskID: "task-1", ExecutionID: "execution-1", AgentID: "agent-1",
+		AgentVersion: "1.0.0", WorkerID: "worker-1", WorkerInstanceID: "worker-instance-1",
+		NeoTaskInstanceID: "neotask-1", Attempt: 1, FencingToken: 1, LeaseID: "lease-1",
+		ExecutionTrust: sandbox.Untrusted,
+		DispatchedAt:   now, AcceptDeadlineAt: now.Add(time.Minute),
+		LeaseExpiresAt: now.Add(5 * time.Minute),
+	})
+	if err == nil {
+		t.Fatal("New() error = nil, want untrusted policy error")
+	}
+}
+
+func TestAssignmentClonesSandboxPolicy(t *testing.T) {
+	now := time.Now().UTC()
+	policy := &sandbox.Policy{
+		IsolationLevel: sandbox.IsolationContainer,
+		Network: sandbox.NetworkPolicy{
+			Mode:         sandbox.NetworkAllowlist,
+			AllowedHosts: []string{"api.example.com"},
+		},
+		FileSystem: sandbox.FileSystemPolicy{Mode: sandbox.FileSystemReadOnlyInputs},
+		Secrets:    sandbox.SecretsPolicy{Mode: sandbox.SecretsNone},
+	}
+	record, err := New(NewParams{
+		ID: "assignment-1", TenantID: "tenant-1", WorkflowID: "workflow-1",
+		RunID: "run-1", NodeExecutionID: "node-exec-1", NodeID: "a",
+		TaskID: "task-1", ExecutionID: "execution-1", AgentID: "agent-1",
+		AgentVersion: "1.0.0", WorkerID: "worker-1", WorkerInstanceID: "worker-instance-1",
+		NeoTaskInstanceID: "neotask-1", Attempt: 1, FencingToken: 1, LeaseID: "lease-1",
+		ExecutionTrust: sandbox.Untrusted, SandboxPolicy: policy,
+		DispatchedAt: now, AcceptDeadlineAt: now.Add(time.Minute),
+		LeaseExpiresAt: now.Add(5 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	clone := record.Clone()
+	clone.SandboxPolicy.Network.AllowedHosts[0] = "evil.example.com"
+	if record.SandboxPolicy.Network.AllowedHosts[0] != "api.example.com" {
+		t.Fatalf("clone mutation leaked into source: %v", record.SandboxPolicy.Network.AllowedHosts)
 	}
 }
 

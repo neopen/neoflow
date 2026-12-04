@@ -319,13 +319,19 @@ func (s *Service) StartRun(ctx context.Context, tenantID, workflowID string) (Ru
 				state = execution.NodeReady
 			}
 			nodeExecution, err := execution.NewNode(execution.NewNodeParams{
-				ID:       nodeID,
-				RunID:    runID,
-				NodeID:   node.ID,
-				TaskType: node.TaskType,
-				Agent:    node.Agent,
-				State:    state,
-				Now:      now,
+				ID:             nodeID,
+				RunID:          runID,
+				NodeID:         node.ID,
+				TaskType:       node.TaskType,
+				Agent:          node.Agent,
+				ExecutionTrust: node.ExecutionTrust,
+				SandboxPolicy:  node.SandboxPolicy,
+				Priority:       node.Priority,
+				Timeout:        node.Timeout,
+				MaxAttempts:    node.MaxAttempts,
+				RetryBackoff:   node.RetryBackoff,
+				State:          state,
+				Now:            now,
 			})
 			if err != nil {
 				return err

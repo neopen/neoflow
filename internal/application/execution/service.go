@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -31,9 +34,10 @@ const (
 
 // Service 消费执行面确认与结果，维护节点、运行与工作流状态。
 type Service struct {
-	tx    ports.Transactor
-	ids   ports.IDGenerator
-	clock ports.Clock
+	tx     ports.Transactor
+	ids    ports.IDGenerator
+	clock  ports.Clock
+	logger *slog.Logger
 }
 
 // NewService 构造执行结果服务。
@@ -41,7 +45,26 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 	if tx == nil || ids == nil || clock == nil {
 		return nil, errors.New("execution service: dependencies must not be nil")
 	}
-	return &Service{tx: tx, ids: ids, clock: clock}, nil
+	return &Service{
+		tx:     tx,
+		ids:    ids,
+		clock:  clock,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}, nil
+}
+
+// WithLogger 注入结构化日志器；未注入时丢弃日志。
+func (s *Service) WithLogger(logger *slog.Logger) *Service {
+	if logger != nil {
+		s.logger = logger
+	}
+	return s
+}
+
+// FailureInfo 描述运行失败的结构化原因。
+type FailureInfo struct {
+	Code   string
+	Reason string
 }
 
 // AcknowledgementInput 是已通过 Schema 校验的授权确认。
@@ -51,14 +74,28 @@ type AcknowledgementInput struct {
 	Status           string
 	FencingToken     int64
 	AcknowledgedAt   time.Time
+	RejectionCode    string
+	RejectionMessage string
+}
+
+// ProgressInput 是已通过 Schema 校验的执行进度。
+type ProgressInput struct {
+	ExecutionID     string
+	TaskID          string
+	ProgressPercent float64
+	ProgressStage   string
+	ProgressMessage string
+	UpdatedAt       time.Time
+	Sequence        int64
 }
 
 // ResultInput 是已通过 Schema 校验的执行结果。
 type ResultInput struct {
-	ExecutionID  string
-	TaskID       string
-	ResultStatus string
-	ReportedAt   time.Time
+	ExecutionID        string
+	TaskID             string
+	ResultStatus       string
+	ReportedAt         time.Time
+	SandboxAttestation *sandbox.Attestation
 }
 
 // HandleAcknowledgement 确认或拒绝授权；迟到、重复或不匹配的确认被忽略。
@@ -97,12 +134,117 @@ func (s *Service) HandleAcknowledgement(ctx context.Context, input Acknowledgeme
 		}
 		applied = true
 		if input.Status == string(assignment.StatusRejected) {
-			return s.failRun(ctx, store, record, now)
+			reason := input.RejectionMessage
+			if reason == "" {
+				reason = "assignment rejected by execution plane"
+			}
+			s.logger.Warn("assignment rejected",
+				"assignment_id", record.ID,
+				"node_execution_id", record.NodeExecutionID,
+				"worker_instance_id", record.WorkerInstanceID,
+				"rejection_code", input.RejectionCode,
+				"rejection_message", reason)
+			return s.failRun(ctx, store, record, now, FailureInfo{
+				Code:   input.RejectionCode,
+				Reason: reason,
+			})
 		}
 		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("handle assignment acknowledgement: %w", err)
+	}
+	return applied, nil
+}
+
+// ExpirePendingAssignments 撤销超过接受截止仍未确认的授权，并把节点退回 READY 等待重新匹配。
+func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now()
+	expired := 0
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Assignments().ListPendingExpired(ctx, now, limit)
+		if err != nil {
+			return err
+		}
+		for _, record := range items {
+			if record.Status != assignment.StatusPending {
+				continue
+			}
+			expectedAssignment := record.Revision
+			if err := record.Expire(now); err != nil {
+				return err
+			}
+			if err := store.Assignments().Update(ctx, record, expectedAssignment); err != nil {
+				return err
+			}
+
+			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+			if err != nil {
+				return err
+			}
+			if node.State == execution.NodeRunning && node.FencingToken == record.FencingToken {
+				expectedNode := node.Revision
+				if err := node.TransitionTo(execution.NodeReady, now); err != nil {
+					return err
+				}
+				if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+					return err
+				}
+			}
+			s.logger.Warn("assignment accept deadline expired",
+				"assignment_id", record.ID,
+				"node_execution_id", record.NodeExecutionID,
+				"worker_instance_id", record.WorkerInstanceID,
+				"accept_deadline_at", record.AcceptDeadlineAt)
+			expired++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("expire pending assignments: %w", err)
+	}
+	return expired, nil
+}
+
+// HandleProgress 记录执行进度；迟于结果或乱序的进度被忽略。
+func (s *Service) HandleProgress(ctx context.Context, input ProgressInput) (bool, error) {
+	var applied bool
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		record, err := store.Assignments().GetByExecutionID(ctx, input.ExecutionID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		if input.TaskID != "" && record.TaskID != input.TaskID {
+			return nil
+		}
+		if record.Status != assignment.StatusAccepted {
+			return nil
+		}
+		node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+		if err != nil {
+			return err
+		}
+		if node.State != execution.NodeRunning || node.FencingToken != record.FencingToken {
+			return nil
+		}
+		expected := node.Revision
+		if !node.RecordProgress(input.ProgressPercent, input.ProgressStage, input.ProgressMessage, input.UpdatedAt, input.Sequence) {
+			return nil
+		}
+		if err := store.Nodes().Update(ctx, node, expected); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("handle execution progress: %w", err)
 	}
 	return applied, nil
 }
@@ -143,6 +285,15 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 		if err != nil {
 			return err
 		}
+		if cause := verifySandboxResult(record, node, input); cause != nil {
+			applied = true
+			return s.failSandboxVerification(ctx, store, record, node, run, item, cause, now)
+		}
+		if node.SandboxPolicy != nil && input.ResultStatus == string(execution.NodeSucceeded) {
+			s.logger.Debug("sandbox attestation verified",
+				"execution_id", record.ExecutionID,
+				"assignment_id", record.ID)
+		}
 
 		expectedAssignment := record.Revision
 		expectedNode := node.Revision
@@ -164,6 +315,23 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 			applied = true
 			return s.advance(ctx, store, run, item, node, now)
 		case string(execution.NodeFailed):
+			if node.Attempt < node.MaxAttempts {
+				if err := node.ScheduleRetry(now, node.RetryBackoff); err != nil {
+					return err
+				}
+				if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+					return err
+				}
+				applied = true
+				s.logger.Warn("execution retry scheduled",
+					"execution_id", record.ExecutionID,
+					"assignment_id", record.ID,
+					"node_execution_id", node.ID,
+					"attempt", node.Attempt,
+					"max_attempts", node.MaxAttempts,
+					"available_at", node.AvailableAt)
+				return nil
+			}
 			if err := node.TransitionTo(execution.NodeFailed, now); err != nil {
 				return err
 			}
@@ -171,7 +339,7 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 				return err
 			}
 			applied = true
-			return s.failRunWithReason(ctx, store, run, item, now)
+			return s.failRunWithReason(ctx, store, run, item, now, FailureInfo{Reason: "execution failed"})
 		default:
 			return fmt.Errorf("%w: unknown result status %q", ports.ErrInvalidMessage, input.ResultStatus)
 		}
@@ -248,10 +416,10 @@ func (s *Service) advance(ctx context.Context, store ports.Store, run *execution
 			return err
 		}
 	}
-	return s.appendWorkflowEvent(ctx, store, EventWorkflowSucceeded, item, run, now)
+	return s.appendWorkflowEvent(ctx, store, EventWorkflowSucceeded, item, run, now, nil)
 }
 
-func (s *Service) failRun(ctx context.Context, store ports.Store, record *assignment.Assignment, now time.Time) error {
+func (s *Service) failRun(ctx context.Context, store ports.Store, record *assignment.Assignment, now time.Time, failure FailureInfo) error {
 	run, err := store.Runs().GetByID(ctx, record.RunID)
 	if err != nil {
 		return err
@@ -273,10 +441,60 @@ func (s *Service) failRun(ctx context.Context, store ports.Store, record *assign
 			return err
 		}
 	}
-	return s.failRunWithReason(ctx, store, run, item, now)
+	return s.failRunWithReason(ctx, store, run, item, now, failure)
 }
 
-func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, now time.Time) error {
+func (s *Service) failSandboxVerification(
+	ctx context.Context,
+	store ports.Store,
+	record *assignment.Assignment,
+	node *execution.NodeExecution,
+	run *execution.Run,
+	item *workflow.Workflow,
+	cause error,
+	now time.Time,
+) error {
+	expectedAssignment := record.Revision
+	if err := record.Complete(now); err != nil {
+		return err
+	}
+	if err := store.Assignments().Update(ctx, record, expectedAssignment); err != nil {
+		return err
+	}
+	expectedNode := node.Revision
+	if err := node.TransitionTo(execution.NodeFailed, now); err != nil {
+		return err
+	}
+	if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+		return err
+	}
+	s.logger.Warn("sandbox attestation rejected",
+		"execution_id", record.ExecutionID,
+		"assignment_id", record.ID,
+		"node_execution_id", record.NodeExecutionID,
+		"trust", record.ExecutionTrust,
+		"reason", cause.Error())
+	return s.failRunWithReason(ctx, store, run, item, now, FailureInfo{
+		Code:   "SANDBOX_ATTESTATION_INVALID",
+		Reason: cause.Error(),
+	})
+}
+
+func verifySandboxResult(record *assignment.Assignment, node *execution.NodeExecution, input ResultInput) error {
+	policy := node.SandboxPolicy
+	if policy == nil {
+		policy = record.SandboxPolicy
+	}
+	if policy == nil || input.ResultStatus != string(execution.NodeSucceeded) {
+		return nil
+	}
+	if input.SandboxAttestation == nil {
+		return fmt.Errorf("sandbox attestation is required for sandboxed execution")
+	}
+	return sandbox.VerifyAttestation(*policy, *input.SandboxAttestation)
+}
+
+func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, now time.Time, failure FailureInfo) error {
 	assignments, err := store.Assignments().ListActiveByRun(ctx, run.ID)
 	if err != nil {
 		return err
@@ -322,7 +540,7 @@ func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run 
 			return err
 		}
 	}
-	return s.appendWorkflowEvent(ctx, store, EventWorkflowFailed, item, run, now)
+	return s.appendWorkflowEvent(ctx, store, EventWorkflowFailed, item, run, now, &failure)
 }
 
 func (s *Service) loadGraph(ctx context.Context, store ports.Store, run *execution.Run) (*dag.Graph, []*execution.NodeExecution, error) {
@@ -345,21 +563,31 @@ func (s *Service) loadGraph(ctx context.Context, store ports.Store, run *executi
 	return graph, nodes, nil
 }
 
-func (s *Service) appendWorkflowEvent(ctx context.Context, store ports.Store, eventType string, item *workflow.Workflow, run *execution.Run, now time.Time) error {
+func (s *Service) appendWorkflowEvent(ctx context.Context, store ports.Store, eventType string, item *workflow.Workflow, run *execution.Run, now time.Time, failure *FailureInfo) error {
 	eventID, err := s.ids.New()
 	if err != nil {
 		return fmt.Errorf("generate event id: %w", err)
 	}
+	code := ""
+	reason := ""
+	if failure != nil {
+		code = failure.Code
+		reason = failure.Reason
+	}
 	payload, err := json.Marshal(struct {
-		WorkflowID string          `json:"workflow_id"`
-		RunID      string          `json:"run_id"`
-		TenantID   string          `json:"tenant_id"`
-		Status     workflow.Status `json:"status"`
+		WorkflowID    string          `json:"workflow_id"`
+		RunID         string          `json:"run_id"`
+		TenantID      string          `json:"tenant_id"`
+		Status        workflow.Status `json:"status"`
+		RejectionCode string          `json:"rejection_code,omitempty"`
+		Reason        string          `json:"reason,omitempty"`
 	}{
-		WorkflowID: item.ID,
-		RunID:      run.ID,
-		TenantID:   item.TenantID,
-		Status:     item.Status,
+		WorkflowID:    item.ID,
+		RunID:         run.ID,
+		TenantID:      item.TenantID,
+		Status:        item.Status,
+		RejectionCode: code,
+		Reason:        reason,
 	})
 	if err != nil {
 		return fmt.Errorf("encode event payload: %w", err)

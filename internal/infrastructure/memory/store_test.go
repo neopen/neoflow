@@ -13,6 +13,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
@@ -31,6 +32,43 @@ func testWorkflow(t *testing.T) *workflow.Workflow {
 		t.Fatalf("workflow.New() error = %v", err)
 	}
 	return item
+}
+
+func TestListReadyOrdersByPriority(t *testing.T) {
+	store := NewStore()
+	makeNode := func(id string, priority int, createdAt time.Time) *execution.NodeExecution {
+		node, err := execution.NewNode(execution.NewNodeParams{
+			ID: id, RunID: "run-1", NodeID: id, TaskType: "noop",
+			Priority: priority, State: execution.NodeReady, Now: createdAt,
+		})
+		if err != nil {
+			t.Fatalf("NewNode() error = %v", err)
+		}
+		return node
+	}
+	nodes := []*execution.NodeExecution{
+		makeNode("low", 80, memoryNow),
+		makeNode("high-late", 10, memoryNow.Add(time.Minute)),
+		makeNode("high-early", 10, memoryNow),
+	}
+	ctx := context.Background()
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Nodes().CreateMany(ctx, nodes)
+	}); err != nil {
+		t.Fatalf("CreateMany() error = %v", err)
+	}
+
+	var ready []*execution.NodeExecution
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		items, err := tx.Nodes().ListReady(ctx, memoryNow.Add(time.Minute), 10)
+		ready = items
+		return err
+	}); err != nil {
+		t.Fatalf("ListReady() error = %v", err)
+	}
+	if len(ready) != 3 || ready[0].ID != "high-early" || ready[1].ID != "high-late" || ready[2].ID != "low" {
+		t.Fatalf("ready order = %v", []string{ready[0].ID, ready[1].ID, ready[2].ID})
+	}
 }
 
 func getWorkflow(t *testing.T, store *Store, tenantID, workflowID string) (*workflow.Workflow, error) {

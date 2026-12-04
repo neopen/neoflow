@@ -54,8 +54,8 @@ func TestLoadRegistryUsesNeoFlowProfile(t *testing.T) {
 	if registry.ContractVersion() != "0.1.0" {
 		t.Errorf("contract version = %q", registry.ContractVersion())
 	}
-	if registry.SchemaCount() != 82 {
-		t.Errorf("schema count = %d, want 82", registry.SchemaCount())
+	if registry.SchemaCount() != 85 {
+		t.Errorf("schema count = %d, want 85", registry.SchemaCount())
 	}
 	if err := registry.Validate(taskSchemaID, map[string]any{}); err == nil {
 		t.Fatal("expected validation error for empty task")

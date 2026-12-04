@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 // 当前支持的 API 版本与资源类型。
@@ -60,12 +62,15 @@ type spec struct {
 }
 
 type nodeSpec struct {
-	ID       string         `yaml:"id"`
-	TaskType string         `yaml:"taskType"`
-	Agent    string         `yaml:"agent"`
-	Join     dag.JoinPolicy `yaml:"join"`
-	Timeout  string         `yaml:"timeout"`
-	Retry    *retrySpec     `yaml:"retry"`
+	ID             string             `yaml:"id"`
+	TaskType       string             `yaml:"taskType"`
+	Agent          string             `yaml:"agent"`
+	ExecutionTrust sandbox.TrustLevel `yaml:"executionTrust"`
+	SandboxPolicy  *sandbox.Policy    `yaml:"sandboxPolicy"`
+	Priority       *int               `yaml:"priority"`
+	Join           dag.JoinPolicy     `yaml:"join"`
+	Timeout        string             `yaml:"timeout"`
+	Retry          *retrySpec         `yaml:"retry"`
 }
 
 type retrySpec struct {
@@ -128,11 +133,53 @@ func Parse(data []byte) (*Definition, error) {
 
 	nodes := make([]dag.Node, 0, len(doc.Spec.Nodes))
 	for _, item := range doc.Spec.Nodes {
+		if err := sandbox.ValidateTrust(item.ExecutionTrust, item.SandboxPolicy); err != nil {
+			return nil, &Error{
+				Code:    "sandbox_policy_invalid",
+				Message: fmt.Sprintf("node %q: %v", item.ID, err),
+			}
+		}
+		priority := dag.DefaultPriority
+		if item.Priority != nil {
+			if *item.Priority < dag.MinPriority || *item.Priority > dag.MaxPriority {
+				return nil, &Error{
+					Code:    "priority_invalid",
+					Message: fmt.Sprintf("node %q priority must be between %d and %d", item.ID, dag.MinPriority, dag.MaxPriority),
+				}
+			}
+			priority = *item.Priority
+		}
+		timeout, err := parseOptionalDuration(item.Timeout)
+		if err != nil || (item.Timeout != "" && timeout <= 0) {
+			return nil, &Error{Code: "timeout_invalid", Message: fmt.Sprintf("node %q: timeout must be a positive duration", item.ID)}
+		}
+		maxAttempts := dag.DefaultMaxAttempts
+		backoff := time.Duration(0)
+		if item.Retry != nil {
+			if item.Retry.MaxAttempts < 1 || item.Retry.MaxAttempts > dag.MaxAttemptsLimit {
+				return nil, &Error{
+					Code:    "retry_invalid",
+					Message: fmt.Sprintf("node %q maxAttempts must be between 1 and %d", item.ID, dag.MaxAttemptsLimit),
+				}
+			}
+			maxAttempts = item.Retry.MaxAttempts
+			parsedBackoff, err := parseOptionalDuration(item.Retry.Backoff)
+			if err != nil {
+				return nil, &Error{Code: "retry_invalid", Message: fmt.Sprintf("node %q: %v", item.ID, err)}
+			}
+			backoff = parsedBackoff
+		}
 		nodes = append(nodes, dag.Node{
-			ID:       strings.TrimSpace(item.ID),
-			TaskType: strings.TrimSpace(item.TaskType),
-			Agent:    strings.TrimSpace(item.Agent),
-			Join:     item.Join,
+			ID:             strings.TrimSpace(item.ID),
+			TaskType:       strings.TrimSpace(item.TaskType),
+			Agent:          strings.TrimSpace(item.Agent),
+			ExecutionTrust: item.ExecutionTrust,
+			SandboxPolicy:  item.SandboxPolicy.Clone(),
+			Priority:       priority,
+			Timeout:        timeout,
+			MaxAttempts:    maxAttempts,
+			RetryBackoff:   backoff,
+			Join:           item.Join,
 		})
 	}
 	edges := make([]dag.Edge, 0, len(doc.Spec.Edges))
@@ -151,18 +198,27 @@ func Parse(data []byte) (*Definition, error) {
 }
 
 // checkSupported 显式拒绝 v0.1 尚未实现的语义，避免静默丢弃用户意图。
+func parseOptionalDuration(value string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, nil
+	}
+	parsed, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid duration %q", value)
+	}
+	if parsed < 0 {
+		return 0, fmt.Errorf("duration must not be negative")
+	}
+	return parsed, nil
+}
+
 func checkSupported(s spec) error {
 	for _, node := range s.Nodes {
-		if node.Timeout != "" {
+		if node.Join != "" && node.Join != dag.JoinAll {
 			return &Error{
-				Code:    "field_unsupported",
-				Message: fmt.Sprintf("node %q timeout is not supported until v0.2", node.ID),
-			}
-		}
-		if node.Retry != nil {
-			return &Error{
-				Code:    "field_unsupported",
-				Message: fmt.Sprintf("node %q retry is not supported until v0.2", node.ID),
+				Code:    "join_policy_unsupported",
+				Message: fmt.Sprintf("node %q join policy %q is not supported", node.ID, node.Join),
 			}
 		}
 	}

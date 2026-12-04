@@ -6,6 +6,12 @@
 // Workflow 聚合不感知 DAG 结构，二者通过定义版本关联。
 package dag
 
+import (
+	"time"
+
+	"github.com/neopen/neoflow/internal/domain/sandbox"
+)
+
 // StartNodeID 与 EndNodeID 是保留的虚拟节点标识，不可用作真实节点。
 const (
 	StartNodeID = "START"
@@ -16,6 +22,17 @@ const (
 const (
 	MaxNodes = 1000
 	MaxEdges = 5000
+
+	// DefaultPriority 是节点未声明优先级时采用的规范默认值。
+	DefaultPriority = 50
+	// MinPriority 与 MaxPriority 是规范允许的优先级范围，0 最高。
+	MinPriority = 0
+	MaxPriority = 100
+
+	// DefaultMaxAttempts 表示不自动重试。
+	DefaultMaxAttempts = 1
+	// MaxAttemptsLimit 限制单节点自动重试次数。
+	MaxAttemptsLimit = 10
 )
 
 // JoinPolicy 决定多前驱全部完成时的推进条件；v0.1 仅支持 all。
@@ -26,10 +43,21 @@ const JoinAll JoinPolicy = "all"
 
 // Node 是图中的一个任务节点定义，不含运行时状态。
 type Node struct {
-	ID       string
-	TaskType string
-	Agent    string
-	Join     JoinPolicy
+	ID             string
+	TaskType       string
+	Agent          string
+	ExecutionTrust sandbox.TrustLevel
+	SandboxPolicy  *sandbox.Policy
+	Priority       int
+	Timeout        time.Duration
+	MaxAttempts    int
+	RetryBackoff   time.Duration
+	Join           JoinPolicy
+}
+
+func (n Node) clone() Node {
+	n.SandboxPolicy = n.SandboxPolicy.Clone()
+	return n
 }
 
 // Edge 是从 From 指向 To 的依赖边；条件边在后续版本引入。
@@ -67,7 +95,8 @@ func New(nodes []Node, edges []Edge) (*Graph, error) {
 		if node.Join == "" {
 			g.nodes[i].Join = JoinAll
 		}
-		g.byID[node.ID] = g.nodes[i]
+		g.nodes[i] = g.nodes[i].clone()
+		g.byID[node.ID] = g.nodes[i].clone()
 	}
 	for _, edge := range edges {
 		g.outgoing[edge.From] = append(g.outgoing[edge.From], edge.To)
@@ -77,7 +106,13 @@ func New(nodes []Node, edges []Edge) (*Graph, error) {
 }
 
 // Nodes 返回节点副本，调用方无法修改图内部状态。
-func (g *Graph) Nodes() []Node { return append([]Node(nil), g.nodes...) }
+func (g *Graph) Nodes() []Node {
+	nodes := make([]Node, len(g.nodes))
+	for i, node := range g.nodes {
+		nodes[i] = node.clone()
+	}
+	return nodes
+}
 
 // Edges 返回边副本。
 func (g *Graph) Edges() []Edge { return append([]Edge(nil), g.edges...) }
@@ -85,7 +120,7 @@ func (g *Graph) Edges() []Edge { return append([]Edge(nil), g.edges...) }
 // Node 按标识查找节点。
 func (g *Graph) Node(id string) (Node, bool) {
 	node, ok := g.byID[id]
-	return node, ok
+	return node.clone(), ok
 }
 
 // TopologicalOrder 返回真实节点的拓扑序，START/END 不包含在内。

@@ -13,6 +13,7 @@ const (
 	// TopicExecutionAssignPrefix 后接 worker_instance_id，定向投递执行授权。
 	TopicExecutionAssignPrefix = "out:execution.assign."
 	TopicExecutionAssignmentIn = "in:execution.assignment"
+	TopicExecutionProgressIn   = "in:execution.progress"
 	TopicExecutionResultIn     = "in:execution.result"
 	TopicWorkflowEventsOut     = "out:workflow.events"
 )
@@ -25,6 +26,7 @@ const (
 	TypeExecutionAssign    = "execution.assign"
 	TypeAssignmentAccepted = "execution.assignment.accepted"
 	TypeAssignmentRejected = "execution.assignment.rejected"
+	TypeExecutionProgress  = "execution.progress"
 	TypeExecutionSucceeded = "execution.succeeded"
 	TypeExecutionFailed    = "execution.failed"
 )
@@ -39,5 +41,6 @@ const (
 	SchemaAssignmentAck       = "https://contracts.helpenx.com/schemas/assignment/assignment-acknowledgement.schema.json"
 	SchemaLease               = "https://contracts.helpenx.com/schemas/assignment/lease.schema.json"
 	SchemaTask                = "https://contracts.helpenx.com/schemas/task/task.schema.json"
+	SchemaExecutionProgress   = "https://contracts.helpenx.com/schemas/execution/execution-progress.schema.json"
 	SchemaExecutionResult     = "https://contracts.helpenx.com/schemas/execution/execution-result.schema.json"
 )

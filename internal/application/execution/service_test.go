@@ -16,6 +16,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -87,7 +88,7 @@ func newExecutionFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatalf("registry.Register() error = %v", err)
 	}
-	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, now, now); err != nil {
+	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, registry.HeartbeatLoad{}, now, now); err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
 	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
@@ -240,6 +241,360 @@ func TestSuccessAdvancesDAG(t *testing.T) {
 	}
 	if duplicate {
 		t.Fatal("duplicate result must be ignored")
+	}
+}
+
+func sandboxPolicy() *sandbox.Policy {
+	return &sandbox.Policy{
+		IsolationLevel: sandbox.IsolationContainer,
+		Network:        sandbox.NetworkPolicy{Mode: sandbox.NetworkDenyAll},
+		FileSystem:     sandbox.FileSystemPolicy{Mode: sandbox.FileSystemReadOnlyInputs},
+		Secrets:        sandbox.SecretsPolicy{Mode: sandbox.SecretsNone},
+		ResourceLimits: &sandbox.ResourceLimits{CPUMillicores: int64Ptr(1000)},
+	}
+}
+
+func int64Ptr(value int64) *int64 { return &value }
+
+func (f *fixture) markSandboxed(t *testing.T, record *assignment.Assignment, policy *sandbox.Policy) {
+	t.Helper()
+	ctx := context.Background()
+	if err := f.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+		if err != nil {
+			return err
+		}
+		node.ExecutionTrust = sandbox.Untrusted
+		node.SandboxPolicy = policy
+		if err := store.Nodes().Update(ctx, node, node.Revision); err != nil {
+			return err
+		}
+		current, err := store.Assignments().Get(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		current.ExecutionTrust = sandbox.Untrusted
+		current.SandboxPolicy = policy
+		return store.Assignments().Update(ctx, current, current.Revision)
+	}); err != nil {
+		t.Fatalf("mark assignment sandboxed: %v", err)
+	}
+}
+
+func TestSandboxSuccessRequiresAttestation(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil {
+		t.Fatalf("ack error = %v", err)
+	}
+	fx.markSandboxed(t, taskA, sandboxPolicy())
+
+	applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleResult() = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Run.State != execution.RunFailed {
+		t.Fatalf("run state = %s, want FAILED", view.Run.State)
+	}
+}
+
+func TestSandboxSuccessAcceptsMatchingAttestation(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil {
+		t.Fatalf("ack error = %v", err)
+	}
+	policy := sandboxPolicy()
+	fx.markSandboxed(t, taskA, policy)
+	digest, err := sandbox.PolicyDigest(*policy)
+	if err != nil {
+		t.Fatalf("PolicyDigest() error = %v", err)
+	}
+	attestation := &sandbox.Attestation{
+		IsolationLevel: sandbox.IsolationContainer,
+		NetworkMode:    sandbox.NetworkDenyAll,
+		FileSystemMode: sandbox.FileSystemReadOnlyInputs,
+		SecretsMode:    sandbox.SecretsNone,
+		PolicyDigest:   digest,
+	}
+	applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID,
+		ResultStatus: string(execution.NodeSucceeded), SandboxAttestation: attestation,
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleResult() = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeSucceeded {
+		t.Fatalf("node a state = %s, want SUCCEEDED", view.Nodes[0].State)
+	}
+}
+
+func TestSandboxDowngradeFailsRun(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil {
+		t.Fatalf("ack error = %v", err)
+	}
+	policy := sandboxPolicy()
+	fx.markSandboxed(t, taskA, policy)
+	digest, err := sandbox.PolicyDigest(*policy)
+	if err != nil {
+		t.Fatalf("PolicyDigest() error = %v", err)
+	}
+	applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID,
+		ResultStatus: string(execution.NodeSucceeded),
+		SandboxAttestation: &sandbox.Attestation{
+			IsolationLevel: sandbox.IsolationProcess,
+			NetworkMode:    sandbox.NetworkDenyAll,
+			FileSystemMode: sandbox.FileSystemReadOnlyInputs,
+			SecretsMode:    sandbox.SecretsNone,
+			PolicyDigest:   digest,
+		},
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleResult() = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Run.State != execution.RunFailed {
+		t.Fatalf("run state = %s, want FAILED", view.Run.State)
+	}
+	if view.Nodes[0].State != execution.NodeFailed {
+		t.Fatalf("node a state = %s, want FAILED", view.Nodes[0].State)
+	}
+}
+
+func TestExpirePendingAssignmentRequiresNewDispatch(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	past := time.Now().UTC().Add(-time.Minute)
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		record, err := store.Assignments().Get(ctx, taskA.ID)
+		if err != nil {
+			return err
+		}
+		record.AcceptDeadlineAt = past
+		return store.Assignments().Update(ctx, record, record.Revision)
+	}); err != nil {
+		t.Fatalf("expire fixture update: %v", err)
+	}
+
+	expired, err := fx.service.ExpirePendingAssignments(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpirePendingAssignments() = %d, %v", expired, err)
+	}
+	var expiredRecord *assignment.Assignment
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Assignments().Get(ctx, taskA.ID)
+		expiredRecord = item
+		return err
+	}); err != nil {
+		t.Fatalf("load expired assignment: %v", err)
+	}
+	if expiredRecord.Status != assignment.StatusExpired || expiredRecord.Lease.Status != assignment.LeaseExpired {
+		t.Fatalf("expired assignment = %+v", expiredRecord)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeReady {
+		t.Fatalf("node a state = %s, want READY", view.Nodes[0].State)
+	}
+
+	if late, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || late {
+		t.Fatalf("late acknowledgement = %v, %v", late, err)
+	}
+
+	if assigned, err := fx.scheduler.DispatchOnce(ctx); err != nil || assigned != 1 {
+		t.Fatalf("redispatch = %d, %v", assigned, err)
+	}
+	retryAssignment := fx.activeAssignment(t, "a")
+	if retryAssignment.ID == taskA.ID || retryAssignment.FencingToken <= taskA.FencingToken {
+		t.Fatalf("retry assignment = %+v, previous = %+v", retryAssignment, taskA)
+	}
+}
+
+func TestFailedExecutionRetriesUntilMaxAttempts(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		node, err := store.Nodes().Get(ctx, taskA.NodeExecutionID)
+		if err != nil {
+			return err
+		}
+		node.MaxAttempts = 2
+		return store.Nodes().Update(ctx, node, node.Revision)
+	}); err != nil {
+		t.Fatalf("set max attempts: %v", err)
+	}
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil {
+		t.Fatalf("ack error = %v", err)
+	}
+
+	if applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeFailed),
+	}); err != nil || !applied {
+		t.Fatalf("first failure = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeReady || view.Run.State != execution.RunRunning {
+		t.Fatalf("after retry schedule node = %s run = %s", view.Nodes[0].State, view.Run.State)
+	}
+
+	if assigned, err := fx.scheduler.DispatchOnce(ctx); err != nil || assigned != 1 {
+		t.Fatalf("retry dispatch = %d, %v", assigned, err)
+	}
+	retryAssignment := fx.activeAssignment(t, "a")
+	if retryAssignment.Attempt != 2 || retryAssignment.FencingToken <= taskA.FencingToken {
+		t.Fatalf("retry assignment = %+v", retryAssignment)
+	}
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: retryAssignment.ID, WorkerInstanceID: retryAssignment.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: retryAssignment.FencingToken,
+	}); err != nil {
+		t.Fatalf("retry ack error = %v", err)
+	}
+	if _, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: retryAssignment.ExecutionID, TaskID: retryAssignment.TaskID,
+		ResultStatus: string(execution.NodeFailed),
+	}); err != nil {
+		t.Fatalf("second failure error = %v", err)
+	}
+	view, err = fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Run.State != execution.RunFailed {
+		t.Fatalf("run state = %s, want FAILED", view.Run.State)
+	}
+}
+
+func TestProgressUpdatesNode(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if _, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil {
+		t.Fatalf("ack error = %v", err)
+	}
+
+	now := time.Now().UTC()
+	applied, err := fx.service.HandleProgress(ctx, ProgressInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID,
+		ProgressPercent: 42, ProgressStage: "encode", ProgressMessage: "encoding frames",
+		UpdatedAt: now, Sequence: 2,
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleProgress() = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	node := view.Nodes[0]
+	if node.ProgressPercent != 42 || node.ProgressStage != "encode" || node.ProgressSequence != 2 {
+		t.Fatalf("node progress = %+v", node)
+	}
+
+	applied, err = fx.service.HandleProgress(ctx, ProgressInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID,
+		ProgressPercent: 10, ProgressStage: "late", UpdatedAt: now.Add(-time.Second), Sequence: 1,
+	})
+	if err != nil || applied {
+		t.Fatalf("stale progress = %v, %v", applied, err)
+	}
+	view, err = fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].ProgressPercent != 42 {
+		t.Fatalf("stale progress overwrote node: %+v", view.Nodes[0])
+	}
+}
+
+func TestSandboxRejectionIsRecorded(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusRejected), FencingToken: taskA.FencingToken,
+		RejectionCode: "SANDBOX_UNAVAILABLE", RejectionMessage: "no sandbox runtime",
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	var failurePayload map[string]any
+	for _, message := range fx.store.OutboxMessages() {
+		if message.Type == EventWorkflowFailed {
+			if err := json.Unmarshal(message.Payload, &failurePayload); err != nil {
+				t.Fatalf("decode failure event: %v", err)
+			}
+		}
+	}
+	if failurePayload["rejection_code"] != "SANDBOX_UNAVAILABLE" ||
+		failurePayload["reason"] != "no sandbox runtime" {
+		t.Fatalf("failure payload = %v", failurePayload)
 	}
 }
 

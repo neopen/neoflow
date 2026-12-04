@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 // Status 是授权在控制面内的生命周期状态。
@@ -56,6 +58,8 @@ type Assignment struct {
 	ExecutionID       string
 	AgentID           string
 	AgentVersion      string
+	ExecutionTrust    sandbox.TrustLevel
+	SandboxPolicy     *sandbox.Policy
 	WorkerID          string
 	WorkerInstanceID  string
 	NeoTaskInstanceID string
@@ -82,6 +86,8 @@ type NewParams struct {
 	ExecutionID       string
 	AgentID           string
 	AgentVersion      string
+	ExecutionTrust    sandbox.TrustLevel
+	SandboxPolicy     *sandbox.Policy
 	WorkerID          string
 	WorkerInstanceID  string
 	NeoTaskInstanceID string
@@ -125,6 +131,9 @@ func New(params NewParams) (*Assignment, error) {
 	if params.DispatchedAt.IsZero() || params.AcceptDeadlineAt.IsZero() || params.LeaseExpiresAt.IsZero() {
 		return nil, fmt.Errorf("assignment: dispatch and lease times must not be zero")
 	}
+	if err := sandbox.ValidateTrust(params.ExecutionTrust, params.SandboxPolicy); err != nil {
+		return nil, fmt.Errorf("assignment: %w", err)
+	}
 	dispatched := params.DispatchedAt.UTC()
 	accept := params.AcceptDeadlineAt.UTC()
 	expires := params.LeaseExpiresAt.UTC()
@@ -146,6 +155,8 @@ func New(params NewParams) (*Assignment, error) {
 		ExecutionID:       strings.TrimSpace(params.ExecutionID),
 		AgentID:           strings.TrimSpace(params.AgentID),
 		AgentVersion:      strings.TrimSpace(params.AgentVersion),
+		ExecutionTrust:    params.ExecutionTrust,
+		SandboxPolicy:     params.SandboxPolicy.Clone(),
 		WorkerID:          strings.TrimSpace(params.WorkerID),
 		WorkerInstanceID:  strings.TrimSpace(params.WorkerInstanceID),
 		NeoTaskInstanceID: strings.TrimSpace(params.NeoTaskInstanceID),
@@ -235,5 +246,6 @@ func (a *Assignment) Active() bool {
 // Clone 返回聚合副本。
 func (a *Assignment) Clone() *Assignment {
 	clone := *a
+	clone.SandboxPolicy = a.SandboxPolicy.Clone()
 	return &clone
 }

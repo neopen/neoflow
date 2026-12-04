@@ -32,6 +32,50 @@ func newInstance(t *testing.T) *WorkerInstance {
 	return instance
 }
 
+func TestRegisterValidatesSandboxSupport(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	base := RegisterParams{
+		WorkerInstanceID:  "worker-instance-001",
+		NeoTaskInstanceID: "neotask-001",
+		WorkerID:          "worker-001",
+		RuntimeVersion:    "2.0.0",
+		RegistrationID:    "registration-001",
+		RegistrationHash:  "hash-001",
+		Advertisements:    json.RawMessage(`[{"advertisement_id":"a"}]`),
+		RegisteredAt:      now,
+		ExpiresAt:         now.Add(10 * time.Minute),
+		Now:               now,
+	}
+
+	invalid := base
+	invalid.SandboxSupport = json.RawMessage(`{
+		"supported_isolation_levels": [],
+		"supported_network_modes": ["DENY_ALL"],
+		"supported_file_system_modes": ["EPHEMERAL"],
+		"supported_secrets_modes": ["NONE"]
+	}`)
+	if _, err := Register(invalid); err == nil {
+		t.Fatal("Register() error = nil, want invalid sandbox support error")
+	}
+
+	valid := base
+	valid.SandboxSupport = json.RawMessage(`{
+		"supported_isolation_levels": ["CONTAINER"],
+		"supported_network_modes": ["DENY_ALL"],
+		"supported_file_system_modes": ["EPHEMERAL"],
+		"supported_secrets_modes": ["NONE"]
+	}`)
+	instance, err := Register(valid)
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	clone := instance.Clone()
+	clone.SandboxSupport[0] = '['
+	if instance.SandboxSupport[0] != '{' {
+		t.Fatalf("clone mutation leaked into source: %s", instance.SandboxSupport)
+	}
+}
+
 func TestRegisterStartsInStartingState(t *testing.T) {
 	instance := newInstance(t)
 	if instance.Status != StatusStarting || instance.Revision != 1 || instance.Sequence != 0 {
@@ -43,7 +87,7 @@ func TestApplyHeartbeatAdvancesSequenceAndStatus(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.RegisteredAt.Add(time.Minute)
 
-	applied, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 2, StatusReady, now, now)
+	applied, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 2, StatusReady, HeartbeatLoad{}, now, now)
 	if err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
@@ -58,11 +102,11 @@ func TestApplyHeartbeatAdvancesSequenceAndStatus(t *testing.T) {
 func TestApplyHeartbeatDiscardsStaleSequence(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.RegisteredAt.Add(time.Minute)
-	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 5, StatusReady, now, now); err != nil {
+	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 5, StatusReady, HeartbeatLoad{}, now, now); err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
 
-	applied, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 5, StatusBusy, now.Add(time.Second), now.Add(time.Second))
+	applied, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 5, StatusBusy, HeartbeatLoad{}, now.Add(time.Second), now.Add(time.Second))
 	if err != nil {
 		t.Fatalf("stale ApplyHeartbeat() error = %v", err)
 	}
@@ -75,7 +119,7 @@ func TestApplyHeartbeatRejectsMismatchedSubject(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.RegisteredAt.Add(time.Minute)
 
-	_, err := instance.ApplyHeartbeat("other-instance", 2, StatusReady, now, now)
+	_, err := instance.ApplyHeartbeat("other-instance", 2, StatusReady, HeartbeatLoad{}, now, now)
 	if !errors.Is(err, ErrSubjectMismatch) {
 		t.Fatalf("ApplyHeartbeat() error = %v, want ErrSubjectMismatch", err)
 	}
@@ -85,7 +129,7 @@ func TestApplyHeartbeatRejectsExpiredRegistration(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.ExpiresAt.Add(time.Second)
 
-	_, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 2, StatusReady, now, now)
+	_, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 2, StatusReady, HeartbeatLoad{}, now, now)
 	if !errors.Is(err, ErrRegistrationExpired) {
 		t.Fatalf("ApplyHeartbeat() error = %v, want ErrRegistrationExpired", err)
 	}
@@ -94,7 +138,7 @@ func TestApplyHeartbeatRejectsExpiredRegistration(t *testing.T) {
 func TestReRegisterResetsSequence(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.RegisteredAt.Add(time.Minute)
-	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 8, StatusReady, now, now); err != nil {
+	if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 8, StatusReady, HeartbeatLoad{}, now, now); err != nil {
 		t.Fatalf("ApplyHeartbeat() error = %v", err)
 	}
 

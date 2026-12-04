@@ -88,6 +88,7 @@ func mustNodeMachine() *statemachine.Machine[NodeState] {
 		{From: NodePending, To: NodeCancelled},
 		{From: NodeReady, To: NodeRunning},
 		{From: NodeReady, To: NodeCancelled},
+		{From: NodeRunning, To: NodeReady},
 		{From: NodeRunning, To: NodeSucceeded},
 		{From: NodeRunning, To: NodeFailed},
 		{From: NodeRunning, To: NodeCancelled},

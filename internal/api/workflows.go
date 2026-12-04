@@ -20,6 +20,7 @@ import (
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/statemachine"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/platform/httpx"
@@ -98,10 +99,16 @@ type workflowSummary struct {
 }
 
 type definitionNode struct {
-	NodeID     string `json:"node_id"`
-	TaskType   string `json:"task_type"`
-	Agent      string `json:"agent,omitempty"`
-	JoinPolicy string `json:"join_policy"`
+	NodeID         string             `json:"node_id"`
+	TaskType       string             `json:"task_type"`
+	Agent          string             `json:"agent,omitempty"`
+	ExecutionTrust sandbox.TrustLevel `json:"execution_trust,omitempty"`
+	SandboxPolicy  *sandbox.Policy    `json:"sandbox_policy,omitempty"`
+	Priority       int                `json:"priority"`
+	TimeoutMS      int64              `json:"timeout_ms,omitempty"`
+	MaxAttempts    int                `json:"max_attempts"`
+	RetryBackoffMS int64              `json:"retry_backoff_ms,omitempty"`
+	JoinPolicy     string             `json:"join_policy"`
 }
 
 type definitionEdge struct {
@@ -348,11 +355,21 @@ func newDefinitionView(item *workflow.Workflow, snapshot ports.Definition) workf
 		if join == "" {
 			join = dag.JoinAll
 		}
+		maxAttempts := node.MaxAttempts
+		if maxAttempts == 0 {
+			maxAttempts = dag.DefaultMaxAttempts
+		}
 		nodes[i] = definitionNode{
-			NodeID:     node.ID,
-			TaskType:   node.TaskType,
-			Agent:      node.Agent,
-			JoinPolicy: string(join),
+			NodeID:         node.ID,
+			TaskType:       node.TaskType,
+			Agent:          node.Agent,
+			ExecutionTrust: node.ExecutionTrust,
+			SandboxPolicy:  node.SandboxPolicy,
+			Priority:       node.Priority,
+			TimeoutMS:      int64(node.Timeout / time.Millisecond),
+			MaxAttempts:    maxAttempts,
+			RetryBackoffMS: int64(node.RetryBackoff / time.Millisecond),
+			JoinPolicy:     string(join),
 		}
 	}
 	edges := make([]definitionEdge, len(snapshot.Edges))

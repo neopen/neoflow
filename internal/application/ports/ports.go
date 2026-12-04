@@ -112,7 +112,7 @@ type NodeExecutionRepository interface {
 	CreateMany(ctx context.Context, items []*execution.NodeExecution) error
 	Get(ctx context.Context, id string) (*execution.NodeExecution, error)
 	ListByRun(ctx context.Context, runID string) ([]*execution.NodeExecution, error)
-	ListReady(ctx context.Context, limit int) ([]*execution.NodeExecution, error)
+	ListReady(ctx context.Context, now time.Time, limit int) ([]*execution.NodeExecution, error)
 	Update(ctx context.Context, item *execution.NodeExecution, expectedRevision uint64) error
 }
 
@@ -123,6 +123,7 @@ type AssignmentRepository interface {
 	GetActiveByNodeExecution(ctx context.Context, nodeExecutionID string) (*assignment.Assignment, error)
 	GetByExecutionID(ctx context.Context, executionID string) (*assignment.Assignment, error)
 	ListActiveByRun(ctx context.Context, runID string) ([]*assignment.Assignment, error)
+	ListPendingExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error)
 	CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error)
 	Update(ctx context.Context, item *assignment.Assignment, expectedRevision uint64) error
 }

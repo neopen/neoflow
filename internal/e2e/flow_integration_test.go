@@ -191,7 +191,7 @@ func TestFanOutExecutionClosesWithTwoWorkers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("registry.Register() error = %v", err)
 		}
-		if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, now, now); err != nil {
+		if _, err := instance.ApplyHeartbeat(instance.WorkerInstanceID, 1, registry.StatusReady, registry.HeartbeatLoad{}, now, now); err != nil {
 			t.Fatalf("ApplyHeartbeat() error = %v", err)
 		}
 		if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {

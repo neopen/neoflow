@@ -104,6 +104,9 @@ func TestDefinitionRepositoryIntegration(t *testing.T) {
 	if loaded.Nodes[0].Join != dag.JoinAll {
 		t.Fatalf("loaded join = %q, want %q", loaded.Nodes[0].Join, dag.JoinAll)
 	}
+	if loaded.Nodes[0].MaxAttempts != dag.DefaultMaxAttempts {
+		t.Fatalf("loaded max attempts = %d, want %d", loaded.Nodes[0].MaxAttempts, dag.DefaultMaxAttempts)
+	}
 	if len(loaded.Edges) != 3 || loaded.Edges[0].From != dag.StartNodeID || loaded.Edges[2].To != dag.EndNodeID {
 		t.Fatalf("loaded edges = %+v", loaded.Edges)
 	}

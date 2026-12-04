@@ -404,14 +404,20 @@ func (r nodeExecutionRepository) Get(_ context.Context, id string) (*execution.N
 	return item.Clone(), nil
 }
 
-func (r nodeExecutionRepository) ListReady(_ context.Context, limit int) ([]*execution.NodeExecution, error) {
+func (r nodeExecutionRepository) ListReady(_ context.Context, now time.Time, limit int) ([]*execution.NodeExecution, error) {
 	items := make([]*execution.NodeExecution, 0)
 	for _, item := range r.state.nodes {
-		if item.State == execution.NodeReady {
+		if item.State == execution.NodeReady && !item.AvailableAt.After(now) {
 			items = append(items, item.Clone())
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
+		if items[i].Priority != items[j].Priority {
+			return items[i].Priority < items[j].Priority
+		}
+		if !items[i].AvailableAt.Equal(items[j].AvailableAt) {
+			return items[i].AvailableAt.Before(items[j].AvailableAt)
+		}
 		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
 			return items[i].ID < items[j].ID
 		}
@@ -490,6 +496,29 @@ func (r assignmentRepository) ListActiveByRun(_ context.Context, runID string) (
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].CreatedAt.Before(items[j].CreatedAt)
 	})
+	return items, nil
+}
+
+func (r assignmentRepository) ListPendingExpired(_ context.Context, now time.Time, limit int) ([]*assignment.Assignment, error) {
+	items := make([]*assignment.Assignment, 0)
+	for _, item := range r.state.assignments {
+		if item.Status != assignment.StatusPending {
+			continue
+		}
+		if item.AcceptDeadlineAt.IsZero() || item.AcceptDeadlineAt.After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].AcceptDeadlineAt.Equal(items[j].AcceptDeadlineAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].AcceptDeadlineAt.Before(items[j].AcceptDeadlineAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
 	return items, nil
 }
 

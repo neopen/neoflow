@@ -47,6 +47,7 @@ type App struct {
 	transport     ports.Transport
 	subscriptions []subscription
 	scheduler     *schedulerapp.Service
+	execution     *executionapp.Service
 	publisher     *outboxapp.Publisher
 }
 
@@ -76,6 +77,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	var transport ports.Transport
 	var subscriptions []subscription
 	var schedulerService *schedulerapp.Service
+	var executionService *executionapp.Service
 	var publisher *outboxapp.Publisher
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
@@ -94,7 +96,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 		if cfg.Transport.Redis.URL != "" {
 			var checker health.Checker
-			transport, checker, subscriptions, err = newTransport(cfg, logger, registry, transactor)
+			transport, checker, subscriptions, executionService, err = newTransport(cfg, logger, registry, transactor)
 			if err != nil {
 				pool.Close()
 				return nil, err
@@ -111,6 +113,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				pool.Close()
 				return nil, fmt.Errorf("create scheduler service: %w", err)
 			}
+			schedulerService = schedulerService.WithLogger(logger)
 			publisher, err = outboxapp.NewPublisher(transactor, transport, clock.System{}, 100)
 			if err != nil {
 				pool.Close()
@@ -156,11 +159,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		transport:     transport,
 		subscriptions: subscriptions,
 		scheduler:     schedulerService,
+		execution:     executionService,
 		publisher:     publisher,
 	}, nil
 }
 
-func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, error) {
+func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, *executionapp.Service, error) {
 	redisCfg := cfg.Transport.Redis
 	client, err := redisstream.NewClient(redisCfg.URL, redisstream.ClientOptions{
 		PoolSize:     redisCfg.PoolSize,
@@ -169,7 +173,7 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		WriteTimeout: redisCfg.WriteTimeout.Std(),
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	transport, err := redisstream.New(client, redisstream.Options{
 		Prefix:        redisCfg.Prefix,
@@ -186,28 +190,29 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 	})
 	if err != nil {
 		_ = client.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	service, err := registryapp.NewService(tx, clock.System{})
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	handler, err := registrymsg.NewHandler(service, transport, registry, idgen.UUIDv7{}, clock.System{}, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	executionService, err := executionapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
+	executionService = executionService.WithLogger(logger)
 	executionHandler, err := executionmsg.NewHandler(executionService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	subscriptions := []subscription{
@@ -224,11 +229,15 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 			handler: messaging.WithInbox(tx, executionHandler.HandleAcknowledgement),
 		},
 		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionProgressIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, executionHandler.HandleProgress),
+		},
+		{
 			spec:    ports.Subscription{Topic: protocol.TopicExecutionResultIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, executionHandler.HandleResult),
 		},
 	}
-	return transport, redisstream.NewChecker(client), subscriptions, nil
+	return transport, redisstream.NewChecker(client), subscriptions, executionService, nil
 }
 
 // Run 启动 HTTP 服务与消息消费，并阻塞到退出信号或服务异常。
@@ -254,6 +263,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	if a.scheduler != nil {
 		go a.runScheduler(runCtx)
+	}
+	if a.execution != nil {
+		go a.runAssignmentExpiry(runCtx)
 	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
@@ -296,6 +308,26 @@ func (a *App) runScheduler(ctx context.Context) {
 			}
 			if assigned > 0 {
 				a.logger.Debug("nodes assigned", "count", assigned)
+			}
+		}
+	}
+}
+
+func (a *App) runAssignmentExpiry(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			expired, err := a.execution.ExpirePendingAssignments(ctx, 100)
+			if err != nil {
+				a.logger.Warn("assignment expiry scan failed", "error", err)
+				continue
+			}
+			if expired > 0 {
+				a.logger.Warn("assignments expired before acknowledgement", "count", expired)
 			}
 		}
 	}

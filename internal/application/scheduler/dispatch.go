@@ -11,6 +11,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 )
 
 type dispatchDocument struct {
@@ -28,6 +29,8 @@ type assignmentDocument struct {
 	ExecutionID            string                  `json:"execution_id"`
 	AgentID                string                  `json:"agent_id"`
 	AgentVersion           string                  `json:"agent_version"`
+	ExecutionTrust         sandbox.TrustLevel      `json:"execution_trust,omitempty"`
+	SandboxPolicy          *sandbox.Policy         `json:"sandbox_policy,omitempty"`
 	CapabilityRequirements []capabilityRequirement `json:"capability_requirements"`
 	Target                 endpoint                `json:"target"`
 	Lease                  leaseDocument           `json:"lease"`
@@ -46,6 +49,8 @@ type taskDocument struct {
 	NodeID               string                  `json:"node_id"`
 	TaskInput            map[string]any          `json:"task_input"`
 	RequiredCapabilities []capabilityRequirement `json:"required_capabilities"`
+	ExecutionTrust       sandbox.TrustLevel      `json:"execution_trust,omitempty"`
+	SandboxPolicy        *sandbox.Policy         `json:"sandbox_policy,omitempty"`
 	Priority             int                     `json:"priority"`
 	TimeoutMS            int                     `json:"timeout_ms"`
 	DispatchID           string                  `json:"dispatch_id"`
@@ -101,6 +106,8 @@ func buildDispatch(
 			ExecutionID:            record.ExecutionID,
 			AgentID:                record.AgentID,
 			AgentVersion:           record.AgentVersion,
+			ExecutionTrust:         record.ExecutionTrust,
+			SandboxPolicy:          record.SandboxPolicy,
 			CapabilityRequirements: capabilities,
 			Target:                 owner,
 			Lease: leaseDocument{
@@ -113,7 +120,7 @@ func buildDispatch(
 				ExpiresAt:    record.Lease.ExpiresAt,
 				RenewCount:   record.Lease.RenewCount,
 			},
-			Priority:         0,
+			Priority:         node.Priority,
 			Attempt:          record.Attempt,
 			DispatchedAt:     record.DispatchedAt,
 			AcceptDeadlineAt: record.AcceptDeadlineAt,
@@ -127,7 +134,9 @@ func buildDispatch(
 			NodeID:               node.NodeID,
 			TaskInput:            map[string]any{},
 			RequiredCapabilities: capabilities,
-			Priority:             0,
+			ExecutionTrust:       record.ExecutionTrust,
+			SandboxPolicy:        record.SandboxPolicy,
+			Priority:             node.Priority,
 			TimeoutMS:            int(taskTimeout / time.Millisecond),
 			DispatchID:           record.ID,
 			IdempotencyKey:       run.ID + ":" + node.NodeID + ":" + fmt.Sprint(record.Attempt),

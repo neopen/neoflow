@@ -21,6 +21,7 @@ import (
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/dag"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/statemachine"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/health"
@@ -112,6 +113,28 @@ func sampleView() workflowapp.DefinitionView {
 			},
 			CreatedAt: apiNow.Add(time.Minute),
 		},
+	}
+}
+
+func TestDefinitionViewIncludesSandboxFields(t *testing.T) {
+	policy := &sandbox.Policy{
+		IsolationLevel: sandbox.IsolationContainer,
+		Network:        sandbox.NetworkPolicy{Mode: sandbox.NetworkDenyAll},
+		FileSystem:     sandbox.FileSystemPolicy{Mode: sandbox.FileSystemReadOnlyInputs},
+		Secrets:        sandbox.SecretsPolicy{Mode: sandbox.SecretsNone},
+	}
+	view := newDefinitionView(sampleWorkflow(), ports.Definition{
+		Nodes: []dag.Node{{
+			ID: "execute", TaskType: "code", ExecutionTrust: sandbox.Untrusted, SandboxPolicy: policy,
+		}},
+	})
+	if len(view.Definition.Nodes) != 1 {
+		t.Fatalf("nodes = %+v", view.Definition.Nodes)
+	}
+	node := view.Definition.Nodes[0]
+	if node.ExecutionTrust != sandbox.Untrusted || node.SandboxPolicy == nil ||
+		node.SandboxPolicy.IsolationLevel != sandbox.IsolationContainer {
+		t.Fatalf("projected node = %+v", node)
 	}
 }
 

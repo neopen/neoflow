@@ -15,6 +15,7 @@ import (
 
 	executionapp "github.com/neopen/neoflow/internal/application/execution"
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/protocol"
 )
 
@@ -26,6 +27,7 @@ type Validator interface {
 // Service 是执行结果用例的抽象。
 type Service interface {
 	HandleAcknowledgement(ctx context.Context, input executionapp.AcknowledgementInput) (bool, error)
+	HandleProgress(ctx context.Context, input executionapp.ProgressInput) (bool, error)
 	HandleResult(ctx context.Context, input executionapp.ResultInput) (bool, error)
 }
 
@@ -50,13 +52,26 @@ type acknowledgementMessage struct {
 	Status           string    `json:"status"`
 	FencingToken     int64     `json:"fencing_token"`
 	AcknowledgedAt   time.Time `json:"acknowledged_at"`
+	RejectionCode    string    `json:"rejection_code"`
+	RejectionMessage string    `json:"rejection_message"`
+}
+
+type progressMessage struct {
+	ExecutionID     string    `json:"execution_id"`
+	TaskID          string    `json:"task_id"`
+	ProgressPercent float64   `json:"progress_percent"`
+	ProgressStage   string    `json:"progress_stage"`
+	ProgressMessage string    `json:"progress_message"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	Sequence        int64     `json:"sequence"`
 }
 
 type resultMessage struct {
-	ExecutionID  string    `json:"execution_id"`
-	TaskID       string    `json:"task_id"`
-	ResultStatus string    `json:"result_status"`
-	ReportedAt   time.Time `json:"reported_at"`
+	ExecutionID        string               `json:"execution_id"`
+	TaskID             string               `json:"task_id"`
+	ResultStatus       string               `json:"result_status"`
+	ReportedAt         time.Time            `json:"reported_at"`
+	SandboxAttestation *sandbox.Attestation `json:"sandbox_attestation"`
 }
 
 // HandleAcknowledgement 处理 execution.assignment.accepted/rejected。
@@ -81,6 +96,8 @@ func (h *Handler) HandleAcknowledgement(ctx context.Context, envelope ports.Enve
 		Status:           message.Status,
 		FencingToken:     message.FencingToken,
 		AcknowledgedAt:   message.AcknowledgedAt,
+		RejectionCode:    message.RejectionCode,
+		RejectionMessage: message.RejectionMessage,
 	})
 	if err != nil {
 		return err
@@ -88,6 +105,38 @@ func (h *Handler) HandleAcknowledgement(ctx context.Context, envelope ports.Enve
 	h.logger.Info("assignment acknowledgement handled",
 		"assignment_id", message.AssignmentID,
 		"status", message.Status,
+		"rejection_code", message.RejectionCode,
+		"applied", applied)
+	return nil
+}
+
+// HandleProgress 处理 execution.progress。
+func (h *Handler) HandleProgress(ctx context.Context, envelope ports.Envelope) error {
+	if envelope.Type != protocol.TypeExecutionProgress {
+		return fmt.Errorf("%w: unexpected type %q", ports.ErrInvalidMessage, envelope.Type)
+	}
+	if err := validateDocument(envelope.Payload, protocol.SchemaExecutionProgress, h.validator); err != nil {
+		return err
+	}
+	var message progressMessage
+	if err := json.Unmarshal(envelope.Payload, &message); err != nil {
+		return fmt.Errorf("%w: decode execution progress: %w", ports.ErrInvalidMessage, err)
+	}
+	applied, err := h.service.HandleProgress(ctx, executionapp.ProgressInput{
+		ExecutionID:     message.ExecutionID,
+		TaskID:          message.TaskID,
+		ProgressPercent: message.ProgressPercent,
+		ProgressStage:   message.ProgressStage,
+		ProgressMessage: message.ProgressMessage,
+		UpdatedAt:       message.UpdatedAt,
+		Sequence:        message.Sequence,
+	})
+	if err != nil {
+		return err
+	}
+	h.logger.Debug("execution progress handled",
+		"execution_id", message.ExecutionID,
+		"progress_percent", message.ProgressPercent,
 		"applied", applied)
 	return nil
 }
@@ -112,10 +161,11 @@ func (h *Handler) HandleResult(ctx context.Context, envelope ports.Envelope) err
 		return fmt.Errorf("%w: message type and result_status disagree", ports.ErrInvalidMessage)
 	}
 	applied, err := h.service.HandleResult(ctx, executionapp.ResultInput{
-		ExecutionID:  message.ExecutionID,
-		TaskID:       message.TaskID,
-		ResultStatus: message.ResultStatus,
-		ReportedAt:   message.ReportedAt,
+		ExecutionID:        message.ExecutionID,
+		TaskID:             message.TaskID,
+		ResultStatus:       message.ResultStatus,
+		ReportedAt:         message.ReportedAt,
+		SandboxAttestation: message.SandboxAttestation,
 	})
 	if err != nil {
 		return err
@@ -123,6 +173,7 @@ func (h *Handler) HandleResult(ctx context.Context, envelope ports.Envelope) err
 	h.logger.Info("execution result handled",
 		"execution_id", message.ExecutionID,
 		"status", message.ResultStatus,
+		"sandbox_attested", message.SandboxAttestation != nil,
 		"applied", applied)
 	return nil
 }
