@@ -2,7 +2,7 @@
 
 **版本**：v1.1  
 **状态**：Redis Streams 适配器已实现；承载 NeoTask 注册心跳、执行授权派发、执行进度与结果回写。
-**契约基线**：HelpenX Shared Contracts 0.1.0  
+**契约基线**：HelpenX Shared Contracts 0.2.0  
 **执行接口**：HEPX-SC-INT-002
 
 ## 1. 边界

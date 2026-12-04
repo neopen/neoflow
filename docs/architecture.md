@@ -1,7 +1,7 @@
 # NeoFlow 架构说明
 
 **版本**：v1.0  
-**契约基线**：HelpenX Shared Contracts 0.1.0  
+**契约基线**：HelpenX Shared Contracts 0.2.0  
 **执行接口**：HEPX-SC-INT-002
 
 ## 1. 定位与边界

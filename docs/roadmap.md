@@ -2,7 +2,7 @@
 
 **状态**：规划稿，待确认  
 **文档版本**：1.0  
-**契约基线**：HelpenX Shared Contracts 0.1.0  
+**契约基线**：HelpenX Shared Contracts 0.2.0  
 **执行接口**：HEPX-SC-INT-002  
 **关联文档**：[development-plan.md](development-plan.md)、[architecture.md](architecture.md)、[database.md](database.md)、[deployment.md](deployment.md)
 
@@ -413,7 +413,7 @@ RPC 即使实现，也不替代事件流：
 
 ### 4.4 契约边界
 
-- 消息类型、字段、状态枚举以 Shared Contracts 0.1.0 为准。
+- 消息类型、字段、状态枚举以 Shared Contracts 0.2.0 为准。
 - Redis 键名、Stream 名称、消费组名称属于部署与集成配置，不写入领域模型，不作为跨服务 Schema。
 - 契约缺失时暂停实现，提交变更建议，等待新版本；不得私自扩字段。
 
@@ -717,7 +717,7 @@ flowchart TD
 
 ## 9. 契约与兼容性
 
-- 契约基线固定为 Shared Contracts 0.1.0；升级需单独评估与测试。
+- 契约基线固定为 Shared Contracts 0.2.0；升级需单独评估与测试。
 - 不复制 Schema、不私扩字段、不绑定 Go/Python/Java 类型。
 - 消息版本升级采用兼容字段与消费者灰度；破坏性变更走新契约版本。
 - YAML Definition 是 NeoFlow 内部编排格式，不是跨服务契约。

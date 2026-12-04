@@ -3,7 +3,7 @@
 > Project: HelpenX NeoFlow  
 > Language: Go  
 > Role: Distributed Workflow Control Plane  
-> Contract: HelpenX Shared Contracts 0.1.0
+> Contract: HelpenX Shared Contracts 0.2.0
 
 ---
 
@@ -84,7 +84,7 @@ HelpenX 由以下部分组成：
 
 当前开发基线：
 
-`0.1.0`
+`0.2.0`
 
 所有跨服务协议必须遵循 Shared Contracts。
 

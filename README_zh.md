@@ -254,7 +254,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 }
 ```
 
-状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.1.0`）。
+状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.2.0`）。
 
 ---
 

@@ -251,7 +251,7 @@ Errors use a fixed shape:
 }
 ```
 
-See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.1.0`).
+See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.2.0`).
 
 ---
 
