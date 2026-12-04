@@ -3,6 +3,18 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0](https://github.com/neopen/neoflow/compare/v0.2.0...v0.3.0) (2026-12-04)
+
+
+### ✨ Features (新功能)
+
+* **execution:** 完成 v0.2 执行面收尾与沙箱准入 ([b3a9f93](https://github.com/neopen/neoflow/commit/b3a9f939c758cdaabf6e7e45be801f4011044e24))
+
+
+### 📝 Documentation (文档更新)
+
+* 同步 v0.2 状态、运行 API 与沙箱文档 ([2609f93](https://github.com/neopen/neoflow/commit/2609f934f7390506971b4ac6f9a63ec912db2ba5))
+
 ## [0.2.0](https://github.com/neopen/neoflow/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
