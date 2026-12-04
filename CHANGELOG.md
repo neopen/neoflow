@@ -31,6 +31,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- 沙箱隔离准入：节点/授权透传 `execution_trust` 与 `sandbox_policy`，Worker 申报 `sandbox_support`，调度阶段按能力过滤并在执行结果中校验 `sandbox_attestation`。
+- 沙箱证明失败审计：证明缺失、降级或策略摘要不一致时终止运行，记录稳定 `rejection_code`，不做降级重试。
+- 节点优先级：定义、运行快照与 READY 队列按 `priority` 排序，派发使用节点优先级。
+- 节点超时与基础重试：`timeout_ms`、`max_attempts`、`retry_backoff_ms` 进入定义与执行状态；执行失败在剩余次数内退回 READY 并按退避重新调度。
+- Assignment 接受超时扫描：超过 `accept_deadline_at` 未确认的授权置为 EXPIRED，节点退回 READY 重新匹配。
+- 执行进度：消费 `in:execution.progress`，运行视图返回百分比、阶段、消息与序号。
+
+### Changed
+
+- 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
+- Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

@@ -10,6 +10,16 @@
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
 
+## 实施状态（2026-12-04）
+
+| 范围 | 状态 | 说明 |
+|---|---|---|
+| Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
+| Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
+| v0.2 功能 | 已完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度 |
+| v0.2 环境验证 | 待执行 | 真实 PostgreSQL/Redis 双实例与故障演练 |
+| Phase 9 之后 | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
+
 ---
 
 # 1. 项目概述
@@ -1707,6 +1717,39 @@ neoflow/
 - 多实例测试通过。
 - 端到端测试通过。
 
+## Phase 19：Sandbox Admission & Attestation（跨 Phase 5/6）
+
+目标：控制面只做信任级别与沙箱策略的透传、调度准入和证明审计；沙箱运行时由 NeoTask 提供。
+
+任务：
+
+- NF-178：Sandbox Contract Integration。接入 Shared Contracts 的 `execution_trust`、`sandbox_policy`、`sandbox_support` 与 `sandbox_attestation`，完成加载、Schema 校验、持久化与迁移。
+- NF-179：Trust Propagation。创建 Assignment 时复制 Task 的信任级别与策略；缺省或与 Task 不一致时拒绝授权，不按 `taskType` 推断。
+- NF-180：Sandbox Capability Index。消费注册与心跳中的 `sandbox_support`，维护实例沙箱能力快照与 TTL，缓存失效回源 PostgreSQL。
+- NF-181：Sandbox Admission Filter。调度时将沙箱覆盖作为硬性条件；无满足条件的实例时 fail-closed，不降级派发。
+- NF-182：Sandbox Rejection Handling。处理 `SANDBOX_UNAVAILABLE` 与策略不匹配拒绝，记录原因并进入等待人工、重新匹配或终止路径。
+- NF-183：Attestation Validation。校验执行证明的隔离强度不降级、`policy_digest` 一致；缺失或不一致拒绝结果并触发审计。
+- NF-184：Sandbox Audit & Metrics。记录准入决策、拒绝、证明校验与降级尝试；输出缺口率和拒绝率指标与告警。
+
+依赖：
+
+- NF-178 先于其余任务；NF-180 先于 NF-181；NF-181 先于 NF-182；NF-183 依赖 NF-178。
+- 若 v0.2 接入处理不可信内容的 Agent，NF-178 ~ NF-182 必须随 v0.2 提前交付。
+
+验收：
+
+- 带沙箱策略的 Task 只会落到 `sandbox_support` 覆盖策略的实例。
+- 无可用沙箱实例时任务不可调度，不产生降级授权。
+- Assignment 与 Task 的信任级别、策略不一致时被拒绝。
+- 执行证明缺失、降级或摘要不一致时结果被拒并审计。
+- 集成测试覆盖不可信任务、无沙箱实例、证明篡改与实例沙箱能力变化。
+
+实现状态（2026-12-04）：
+
+- NF-178 ~ NF-183 已实现并通过单元、契约与全量测试。
+- NF-184 已输出准入拒绝、授权拒绝与证明校验失败的审计日志；指标计数器待观测基础设施接入后补齐。
+- 真实 PostgreSQL 迁移与仓储集成用例需在具备数据库的环境执行。
+
 ---
 
 # 17. MVP 实施范围
@@ -1857,6 +1900,7 @@ sequenceDiagram
 | NF-150 ~ NF-158 | Observability & Security | Phase 16 |
 | NF-159 ~ NF-165 | Deployment & Operations | Phase 17 |
 | NF-166 ~ NF-177 | Integration & Fault Testing | Phase 18 |
+| NF-178 ~ NF-184 | Sandbox Admission & Attestation | Phase 19（跨 Phase 5/6，v0.3） |
 
 任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
 

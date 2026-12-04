@@ -1,7 +1,7 @@
 # 运维手册
 
-**版本**：v1.0  
-**适用**：Phase 0 单实例部署。指标、追踪与审计尚未实现。
+**版本**：v1.1
+**适用**：v0.2 单控制面部署。指标、追踪与审计尚未实现。
 
 ## 1. 探针语义
 
@@ -64,6 +64,10 @@ docker logs neoflow 2>&1 | jq 'select(.duration_ms > 1000)'
 | 数据库短暂中断 | `/readyz` 503，`database` 检查报错；进程存活 | 恢复数据库后自动恢复就绪 |
 | Redis 短暂中断 | `/readyz` 503，`redis` 检查报错；消费循环退避重连 | 恢复 Redis 后自动继续消费，无需重启 |
 | 消费积压 | Stream 长度增长、Pending 条目增多 | 扩容消费者或提高 `delivery_batch`；先确认下游数据库无慢查询 |
+| 调度循环失败 | 日志 `scheduler dispatch failed` | 检查数据库连接与 READY 节点/Worker 数据；循环每秒重试 |
+| 接受超时扫描失败 | 日志 `assignment expiry scan failed` | 检查数据库连接；恢复后自动继续扫描 |
+| 节点长期不就绪 | 节点 `PENDING`/`READY` 不推进 | 查看能力匹配、Worker 心跳与容量、`available_at` 是否已到 |
+| 执行证明校验失败 | 运行进入 `FAILED`，`rejection_code` 为 `SANDBOX_ATTESTATION_INVALID` | 检查 Worker 沙箱配置与策略摘要，禁止降级重试 |
 | 消息反复失败进入死信 | `dlq` Stream 出现记录，含 `failure_reason` | 查看原因后修复 Handler 或数据，再人工重投 |
 | 契约目录被卸载 | 启动期已加载进内存，运行期不受影响 | 重新部署时确保挂载 |
 | 持续 5xx | 日志 `internal_error` 或 panic 堆栈 | 保留日志与版本号，回滚或修复 |
@@ -75,11 +79,16 @@ Redis 键布局为 `{prefix}:{environment}:{topic}`，死信为 `{prefix}:{envir
 # 各主题积压长度
 redis-cli XLEN neoflow:production:in:runtime.register
 redis-cli XLEN neoflow:production:in:runtime.heartbeat
+redis-cli XLEN neoflow:production:in:execution.assignment
+redis-cli XLEN neoflow:production:in:execution.progress
+redis-cli XLEN neoflow:production:in:execution.result
 # 消费者组 Pending 概况
 redis-cli XPENDING neoflow:production:in:runtime.heartbeat neoflow
 # 死信内容
 redis-cli XRANGE neoflow:production:dlq - + COUNT 20
 ```
+
+控制面后台循环均以 1 秒间隔运行：调度派发、Assignment 接受超时扫描、Outbox 投递。循环失败只记录告警并下一轮重试，不退出进程。
 
 Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不要从 Redis 数据推导执行授权或任务状态。
 
@@ -87,7 +96,7 @@ Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不�
 
 发送 SIGTERM 后：
 
-1. 取消消费上下文，停止继续拉取新消息；在途消息处理完再退出循环，未 XACK 的消息保持 Pending，由重启后的消费者 reclaim。
+1. 取消运行上下文，停止消费循环、调度循环、接受超时扫描与 Outbox 投递；在途消息处理完再退出循环，未 XACK 的消息保持 Pending，由重启后的消费者 reclaim。
 2. HTTP 停止接收新连接。
 3. 在 `NEOFLOW_SHUTDOWN_TIMEOUT` 内等待在途请求。
 4. 关闭 Redis 客户端。
@@ -105,7 +114,7 @@ Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不�
 ## 7. 升级与回滚
 
 1. 构建带版本号的镜像，确认 `/version` 输出正确。
-2. 单实例部署直接替换容器；数据库迁移（未来）必须先执行向后兼容迁移，再滚动应用。
+2. 单实例部署直接替换容器；数据库迁移必须先执行向后兼容迁移，再滚动应用。
 3. 回滚使用上一版本镜像；若已执行不可逆迁移，需按迁移预案处理。
 
 ## 8. 当前可观测性缺口

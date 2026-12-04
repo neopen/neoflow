@@ -1,7 +1,7 @@
 # 传输层
 
 **版本**：v1.1  
-**状态**：Redis Streams 适配器已实现；承载 NeoTask 注册心跳、执行授权派发与结果回写。  
+**状态**：Redis Streams 适配器已实现；承载 NeoTask 注册心跳、执行授权派发、执行进度与结果回写。
 **契约基线**：HelpenX Shared Contracts 0.1.0  
 **执行接口**：HEPX-SC-INT-002
 
@@ -40,7 +40,8 @@ type Transport interface {
 | `out:heartbeat.acknowledgement` | `neoflow:development:out:heartbeat.acknowledgement` | NeoFlow → NeoTask | 心跳确认 |
 | `out:execution.assign.<worker_instance_id>` | `neoflow:development:out:execution.assign.w-1` | NeoFlow → Worker | 定向执行授权派发 |
 | `in:execution.assignment` | `neoflow:development:in:execution.assignment` | Worker → NeoFlow | 授权接受/拒绝 |
-| `in:execution.result` | `neoflow:development:in:execution.result` | Worker → NeoFlow | 执行成功/失败结果 |
+| `in:execution.progress` | `neoflow:development:in:execution.progress` | Worker → NeoFlow | 执行进度、阶段与消息 |
+| `in:execution.result` | `neoflow:development:in:execution.result` | Worker → NeoFlow | 执行成功/失败结果与沙箱证明 |
 | `out:workflow.events` | `neoflow:development:out:workflow.events` | NeoFlow 内部 | 工作流状态事件 |
 | `dlq` | `neoflow:development:dlq` | NeoFlow 内部 | 重投耗尽或永久非法消息 |
 
@@ -63,7 +64,7 @@ Stream 条目字段：
 5. 投递次数超过 `max_deliveries` 进入死信流；`ErrInvalidMessage` 立即进入死信。
 6. 消费成功后写入 `inbox_messages`，按 `message_id` 去重；失败消息不写 Inbox。
 
-投递语义为 **at-least-once**，不保证顺序。业务处理必须幂等：注册按 `registration_id` 幂等，心跳按 `sequence` 单调丢弃旧消息。
+投递语义为 **at-least-once**，不保证顺序。业务处理必须幂等：注册按 `registration_id` 幂等，心跳按 `sequence` 单调丢弃旧消息，进度按 `sequence` 丢弃旧值，授权确认与结果按 `assignment_id` / FencingToken 拒绝陈旧消息。
 
 ## 5. 注册与心跳流程
 
@@ -113,6 +114,6 @@ sequenceDiagram
 ## 8. 当前未覆盖
 
 - Capability Advertisement 独立消息：契约消息目录尚无对应 message type，暂不实现。
-- 执行进度与租约续期消息处理，等待执行管理器与 Lease 生命周期收口。
+- Lease 续租消息与续租处理，等待 Lease 生命周期收口。
 - Outbox Dispatcher 当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。
 - Redis 缓存层（心跳/能力快照）。

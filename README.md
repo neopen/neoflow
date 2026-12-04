@@ -33,7 +33,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 | :--- | :--- |
 | **DAG coordination across services** | Validated YAML definitions, dependency waves, fan-out/fan-in, and deterministic completion semantics |
 | **Lost or duplicate execution state** | PostgreSQL-authoritative state, optimistic concurrency, transactional outbox, and idempotent inbox deduplication |
-| **Unsafe retries and stale workers** | Contract-based registration and heartbeat, with assignment/lease/fencing planned for v0.3 |
+| **Unsafe retries and stale workers** | Contract-based registration and heartbeat, assignment/lease/fencing tokens, and stale-result rejection |
 | **Coupling to one message broker** | A dedicated Transport port with a Redis Streams adapter and room for MQ/RPC |
 
 ---
@@ -42,12 +42,15 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 
 - **Workflow definitions as code** — `neoflow.io/v1alpha1` YAML with strict loading, normalization, and structured validation errors
 - **Definition API** — create, query the current definition view, publish new versions, and validate without side effects
-- **DAG engine** — dependency resolution, node readiness, parallel waves, completion propagation, and failure short-circuiting; v0.1 is driven by a test executor
+- **DAG engine** — dependency resolution, node readiness, parallel waves, completion propagation, and failure short-circuiting, driven by the real execution plane since v0.2
 - **Durable persistence** — `workflows`, `workflow_versions`, `workflow_nodes`, `node_dependencies`, outbox, and inbox tables managed by embedded migrations
 - **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction
 - **Optimistic concurrency** — revision-based updates reject conflicting writers
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
 - **NeoTask runtime registry** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements
+- **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
+- **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored
+- **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
 - **Inbox deduplication** — at-least-once delivery becomes effectively-once processing per message ID
 - **Operational readiness** — `/healthz`, `/readyz` (contracts, database, Redis), `/version`, structured JSON logs, and graceful shutdown
 - **Layered configuration** — defaults < YAML (`NEOFLOW_CONFIG`) < environment variables, with unknown-field rejection
@@ -55,7 +58,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 
 > **Status**
 >
-> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 is in progress: Redis Streams transport, runtime registry, heartbeat, and inbox deduplication are available; scheduler, assignment, lease/fencing, execution management, and the outbox dispatcher are not yet implemented.
+> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 functionality is complete: PostgreSQL repositories, Redis Streams transport, runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. The only remaining item is the two-instance PostgreSQL/Redis failover drill, which requires a real environment.
 >
 > NeoFlow does not execute agent code and does not own worker capacity. It is the single authority for execution control decisions.
 
@@ -73,7 +76,7 @@ graph TB
         HTTP[HTTP API + Probes]
         WF[Workflow Application]
         REG[Runtime Registry]
-        DAGE[DAG Engine<br/>v0.1 test executor]
+        DAGE[DAG Engine]
         PORTS[Ports<br/>Store / Outbox / Transport]
 
         HTTP --> WF
@@ -90,7 +93,7 @@ graph TB
 
     PORTS --> PG
     PORTS --> RS
-    RS <-->|register / heartbeat| NT[NeoTask Instances]
+    RS <-->|register / heartbeat / assignment / result| NT[NeoTask Instances]
 
     SC[[Shared Contracts<br/>JSON Schema]] -.->|validate| HTTP
     SC -.->|validate| REG
@@ -111,13 +114,16 @@ timeline
                                : PostgreSQL & migrations
                                : YAML definitions and DAG engine
 
-    section v0.2 (In Progress)
+    section v0.2 (Delivered, drill pending)
         Execution Plane Loop : Redis Streams transport
                              : Registry, heartbeat, inbox
-                             : Scheduler, assignment, lease
+                             : Scheduler, priority, capacity
+                             : Assignment timeout and retry
+                             : Progress, results and outbox
 
-    section v0.3
-        Safe Recovery : Lease / FencingToken
+    section v0.3 (In Progress)
+        Safe Recovery : Sandbox admission and attestation
+                      : Lease renewal
                       : Restart recovery
                       : Safe reassignment
 
@@ -229,6 +235,10 @@ Tenant identity comes exclusively from the gateway-injected `X-NeoFlow-Tenant-ID
 | `GET` | `/v1/workflows/{workflow_id}` | Get the current definition summary and projection |
 | `POST` | `/v1/workflows/{workflow_id}/definition-versions` | Publish a higher definition version |
 | `POST` | `/v1/workflow-definition-validations` | Validate a definition document without side effects |
+| `POST` | `/v1/workflows/{workflow_id}/runs` | Start a run; returns the active run idempotently |
+| `GET` | `/v1/workflows/{workflow_id}/runs` | List recent runs (`limit` defaults to 20, max 100) |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | Get a run with node execution states and progress |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | Cancel a run; repeated cancels are idempotent |
 
 Errors use a fixed shape:
 

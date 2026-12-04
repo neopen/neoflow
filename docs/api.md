@@ -159,6 +159,7 @@ curl -X POST http://localhost:8080/v1/workflows \
       "state": "READY",
       "attempt": 0,
       "fencing_token": 0,
+      "progress_percent": 0,
       "updated_at": "2026-12-03T13:53:19Z"
     }
   ]

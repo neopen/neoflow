@@ -43,7 +43,8 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 镜像发布到公开 GHCR：`ghcr.io/neopen/neoflow`。
 
 - 多架构：`linux/amd64`、`linux/arm64`
-- 标签：`0.1.0`、`0.1`、`latest`、`sha-<commit>`
+- 标签：`0.2.0`、`0.2`、`latest`、`sha-<commit>`（历史版本 `0.1.0` 仍可拉取）
+- `0.2.0` 镜像对应 2026-12-03 的发布内容；当前源码中的沙箱准入、节点优先级与执行进度将在下一版本镜像提供，源码运行不受影响
 - 构建阶段：`golang:1.27-alpine`，在构建平台交叉编译，`CGO_ENABLED=0`、`-trimpath`、剥离符号
 - 运行阶段：`gcr.io/distroless/static-debian12:nonroot`，非 root 用户，仅包含二进制
 - 默认监听 `:8080`，默认契约目录 `/contracts/schemas`
@@ -52,7 +53,7 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 公开包支持匿名拉取，无需登录：
 
 ```bash
-docker pull ghcr.io/neopen/neoflow:0.1.0
+docker pull ghcr.io/neopen/neoflow:0.2.0
 ```
 
 > 该包可见性为公开，GitHub 不支持将公开包改回私有（只能删除后重新发布）。不要切换为私有可见性。
@@ -65,7 +66,7 @@ docker run --rm -p 8080:8080 \
   -e NEOFLOW_CONTRACTS_DIR=/contracts/schemas \
   -e NEOFLOW_CONTRACTS_PROFILE=neoflow \
   -v "$PWD/../helpenx-community-contracts:/contracts:ro" \
-  ghcr.io/neopen/neoflow:0.1.0
+  ghcr.io/neopen/neoflow:0.2.0
 ```
 
 本地构建：
@@ -107,7 +108,7 @@ curl http://localhost:8080/readyz
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `NEOFLOW_IMAGE` | `ghcr.io/neopen/neoflow:0.1.0` | 镜像与标签 |
+| `NEOFLOW_IMAGE` | `ghcr.io/neopen/neoflow:0.2.0` | 镜像与标签 |
 | `NEOFLOW_CONTRACTS_PATH` | `../helpenx-community-contracts` | 契约仓库路径 |
 | `NEOFLOW_PORT` | `8080` | NeoFlow 宿主端口 |
 | `POSTGRES_PORT` | `5432` | PostgreSQL 宿主端口 |
@@ -159,7 +160,7 @@ docker compose down -v    # 同时删除 PostgreSQL/Redis 数据，谨慎使用
 | 无认证与授权 | 依赖网关注入租户头，仅限内网/开发 | Phase 16 |
 | 无指标与追踪 | 排障依赖日志 | Phase 16 |
 | 单实例 | 无调度所有权与故障切换；Outbox 轮询不跨实例抢占 | Phase 15 |
-| 无租约续期与超时回收 | 接受截止或执行超时不会自动重派，节点可能停 RUNNING | v0.3 |
-| 无自动重试 | 节点失败或拒绝即终止运行 | v0.2.x / v0.3 |
+| 无 Lease 续租与运行中失联回收 | 长任务无法续租；Worker 失联后的恢复需人工或后续恢复能力 | v0.3 |
+| 重试范围有限 | 仅执行失败按 `max_attempts` 重试；拒绝、超时与恢复重放尚无统一策略 | v0.3 |
 | NeoTask 适配未完成 | NeoTask 1.x 尚无 assignment/lease 适配器；当前闭环由契约兼容 Worker 验证 | 后续 NeoTask 版本 |
 | 镜像依赖外部契约 | Compose 需挂载公开契约仓库 `helpenx-community-contracts` | 后续内置契约 |

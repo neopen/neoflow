@@ -1,6 +1,6 @@
 name: neoflow
 
-x-neoflow-image: &neoflow-image ${NEOFLOW_IMAGE:-ghcr.io/neopen/neoflow:0.1.0}
+x-neoflow-image: &neoflow-image ${NEOFLOW_IMAGE:-ghcr.io/neopen/neoflow:0.2.0}
 
 services:
   postgres:

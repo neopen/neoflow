@@ -9,7 +9,7 @@
 NeoFlow 是 HelpenX 的分布式工作流控制面。
 
 - **负责**：Workflow 生命周期、DAG 推进、全局调度、执行授权、状态对账、故障恢复、人工介入协调。
-- **不负责**：Agent 代码执行、本地 Worker 管理、大文件传输。这些由 NeoTask 执行面承担。
+- **不负责**：Agent 代码执行、沙箱运行时、本地 Worker 管理、大文件传输。这些由 NeoTask 执行面承担；NeoFlow 只负责信任级别与沙箱策略的透传、调度准入、拒绝降级和执行证明审计。
 - **通信方式**：与 NeoTask 之间只通过 Shared Contracts 定义的消息交互；默认使用 Redis Streams 承担任务/事件传输与缓存，传输层通过端口可替换。
 
 控制权唯一：任一时刻，同一 Node Execution 只有一个被认可的 Assignment + Lease + FencingToken 组合。
@@ -67,22 +67,32 @@ flowchart TB
 flowchart LR
     CLIENT["调用方"] --> HTTP["net/http Server"]
     HTTP --> MW["中间件 日志 恢复"]
-    MW --> ROUTER["路由 healthz readyz version"]
+    MW --> ROUTER["路由 healthz readyz version workflows runs"]
     ROUTER --> HEALTH["health.Service"]
     ROUTER --> REGISTRY["contracts.Registry"]
+    ROUTER --> WFSVC["Workflow / Run 用例"]
     HEALTH --> POOL["pgxpool"]
     HEALTH --> REDIS["Redis"]
     HEALTH --> REGISTRY
     BOOT["app.New 装配"] --> HTTP
     BOOT --> REGISTRY
     BOOT --> POOL
-    BOOT --> STREAMS["redisstream + 注册/心跳 Handler"]
+    BOOT --> STREAMS["redisstream 消费者<br/>注册 心跳 授权 进度 结果"]
+    BOOT --> SCHED["Scheduler 1s 派发"]
+    BOOT --> EXEC["Execution 1s 接受超时扫描"]
+    BOOT --> PUB["Outbox 1s 投递"]
+    WFSVC --> POOL
     STREAMS --> POOL
     STREAMS --> REDIS
+    SCHED --> POOL
+    SCHED --> REDIS
+    EXEC --> POOL
+    PUB --> POOL
+    PUB --> REDIS
     SIGNAL["SIGINT SIGTERM"] --> BOOT
 ```
 
-启动顺序：加载配置 → 初始化日志 → 加载契约 Registry → 可选建立 PostgreSQL 连接池 → 可选建立 Redis 传输与消费者 → 装配健康检查 → 启动 HTTP → 等待信号 → 停止消费并限时优雅关闭。
+启动顺序：加载配置 → 初始化日志 → 加载契约 Registry → 可选建立 PostgreSQL 连接池 → 可选建立 Redis 传输与消费者 → 装配健康检查与后台循环（调度、接受超时扫描、Outbox 投递）→ 启动 HTTP → 等待信号 → 停止消费与后台循环并限时优雅关闭。
 
 契约加载失败、配置非法属于启动期致命错误；数据库或 Redis 不可用只影响 `/readyz`，不阻断进程启动。启用 Redis 传输时必须配置数据库，因为注册状态与 Inbox 去重以 PostgreSQL 为准。
 
@@ -118,17 +128,25 @@ flowchart LR
 已实现并有测试：
 
 - 配置、日志、生命周期、HTTP 探针、契约校验、PostgreSQL 连接池。
-- Workflow 与 Worker 实例聚合、状态机、应用服务、端口、内存适配器。
-- PostgreSQL 事务 Store（Workflow/Definition/Outbox/Worker/Inbox 仓储）、内嵌迁移执行器。
-- Workflow Definition HTTP API 与 DAG 基础内核。
-- Redis Streams 传输端口与适配器、注册/心跳消息处理、Inbox 去重。
+- Workflow 与 Worker 实例聚合、状态机、应用服务、端口、内存与 PostgreSQL 适配器。
+- PostgreSQL 事务 Store、内嵌迁移执行器、Workflow/Definition/Node/Assignment/Worker/Outbox/Inbox 仓储。
+- Workflow Definition HTTP API、DAG 内核、运行启动/查询/取消与运行视图。
+- NeoTask 注册、心跳、Inbox 去重，Redis Streams Transport、Outbox 投递器。
+- Scheduler、Assignment、基础 Lease/FencingToken、Execution 确认/结果处理。
+- 沙箱策略透传、调度准入、执行证明校验与审计日志。
 
-尚未实现，按 [development-plan.md](development-plan.md) 推进：
+v0.2 功能已完成：
 
-- 调度、Assignment、Lease/FencingToken、Execution、恢复与对账。
-- 其余 NeoTask 消息：授权派发/确认、状态/进度/结果、控制命令、租约续期。
-- Outbox Dispatcher、Redis 缓存、指标、追踪与审计。
-- 指标、追踪、审计、认证与租户隔离。
+- 节点优先级、超时与基础重试。
+- 容量匹配与 Assignment 接受超时重新匹配。
+- 执行进度回传。
+- 待执行：双实例闭环与 PostgreSQL/Redis 故障演练。
+
+后续版本，按 [development-plan.md](development-plan.md) 推进：
+
+- Lease 续租、Recovery、Checkpoint、对账与人工介入。
+- Outbox 重试/退避/死信、健康状态滞回。
+- 指标、追踪、多租户配额、认证与 HA。
 
 ## 7. 扩展点
 

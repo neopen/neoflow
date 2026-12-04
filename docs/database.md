@@ -1,8 +1,8 @@
 # 数据库设计
 
-**版本**：v1.0  
+**版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：连接池、就绪检查与迁移执行器（NF-007）已实现；已落地 `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`outbox_messages`、`inbox_messages`、`worker_instances`，其余按 Phase 2/3 任务以新增迁移补充。
+**当前状态**：迁移 `0001`–`0007` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级与进度；Checkpoint、Recovery、人工介入、审计等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -10,32 +10,37 @@
 - Redis 承担任务/事件传输、缓存、非权威调度索引、限流与可重建数据，不得作为执行授权的唯一依据。
 - 内存适配器（`internal/infrastructure/memory`）仅用于测试与本地开发，不参与生产装配。
 
-## 2. 规划中的表
+## 2. 已落地的表
 
-下表来自 [development-plan.md](development-plan.md) 第 13 节，按 Phase 1 逐步落地；落表前以领域模型最终定稿为准。
+由 `migrations/0001`–`0007` 创建并演进：
 
-| 表 | 用途 | 关键约束 |
+| 表 | 用途 | 关键约束与字段 |
 |---|---|---|
 | `workflows` | 工作流定义与元数据 | PK `id`；`tenant_id` 索引；`revision` 乐观锁 |
 | `workflow_versions` | 不可变定义版本 | 唯一 `workflow_id, version` |
-| `workflow_runs` | 运行实例 | PK `id`；`workflow_id` 外键；同一工作流至多一个活动运行（部分唯一索引） |
-| `workflow_nodes` | 节点定义 | 唯一 `workflow_version_id, node_id` |
+| `workflow_nodes` | 节点定义 | 唯一 `workflow_version_id, node_id`；含 `execution_trust`、`sandbox_policy`、`priority`、`timeout_ms`、`max_attempts`、`retry_backoff_ms` |
 | `node_dependencies` | 节点依赖边 | 复合唯一，禁止自环 |
-| `node_executions` | 节点运行实例 | PK `id`；`run_id` 外键；唯一 `run_id, node_id`；`revision` 乐观锁 |
-| `assignments` | 执行授权 | 部分唯一：同一 `node_execution_id` 至多一个有效授权 |
-| `leases` | 租约 | FK `assignment_id`；`expires_at` 索引 |
-| `fencing_counters` | 授权代际 | PK `scope_id`；原子自增 |
-| `neotask_instances` | 实例注册 | PK `instance_id`；`heartbeat_at` 索引 |
-| `worker_capabilities` | 能力声明 | FK `instance_id` |
-| `resource_reports` | 资源报告 | 按时间分区可后置 |
-| `checkpoints` | Checkpoint 引用 | FK `node_execution_id` |
-| `recovery_records` | 恢复审计 | PK `recovery_id` |
-| `human_interactions` | 人工介入 | `status`、`deadline_at` 索引 |
-| `artifacts` | 产物引用 | 只存引用与元数据 |
-| `domain_events` | 领域事件记录 | 仅追加 |
+| `workflow_runs` | 运行实例 | PK `id`；`workflow_id` 外键；同一工作流至多一个活动运行（部分唯一索引） |
+| `node_executions` | 节点运行实例 | 唯一 `run_id, node_id`；`revision` 乐观锁；含信任/沙箱、优先级、超时/重试、`available_at` 与 `progress_*` |
+| `assignments` | 执行授权 | 部分唯一：同一 `node_execution_id` 至多一个 PENDING/ACCEPTED 授权；含 `accept_deadline_at`、信任/沙箱 |
+| `leases` | 租约 | FK `assignment_id`（唯一）；`status, expires_at` 索引 |
+| `fencing_counters` | 授权代际 | PK `scope_id`；数据库原子自增 |
+| `worker_instances` | 实例注册与心跳 | PK `worker_instance_id`；`registration_id` 唯一；含 `sandbox_support`、活跃/排队执行数 |
 | `outbox_messages` | 事务性 Outbox | `published_at IS NULL` 部分索引 |
 | `inbox_messages` | 消息去重 | 唯一 `message_id` |
-| `audit_logs` | 审计 | 仅追加 |
+
+后续迁移计划补充：
+
+| 表 | 用途 |
+|---|---|
+| `worker_capabilities` | 细粒度能力声明 |
+| `resource_reports` | 资源报告（可按时间分区） |
+| `checkpoints` | Checkpoint 引用 |
+| `recovery_records` | 恢复决策审计 |
+| `human_interactions` | 人工介入 |
+| `artifacts` | 产物引用，只存引用与元数据 |
+| `domain_events` | 领域事件记录，仅追加 |
+| `audit_logs` | 审计，仅追加 |
 
 ## 3. Outbox
 
@@ -69,7 +74,7 @@ type OutboxMessage struct {
 | 唯一授权 | Assignment 部分唯一索引 + 状态条件更新 |
 | FencingToken | `UPDATE fencing_counters SET value = value + 1 WHERE scope_id = $1 RETURNING value` |
 | Outbox 投递 | `FOR UPDATE SKIP LOCKED` |
-| 心跳更新 | 直接覆盖时间戳，不做 revision 校验 |
+| 心跳更新 | 序号单调丢弃旧消息，更新携带期望 `revision`，冲突即失败 |
 
 FencingToken 必须来自数据库原子操作，不得使用本地计数器，进程重启后不得回退。
 
@@ -86,7 +91,7 @@ FencingToken 必须来自数据库原子操作，不得使用本地计数器，�
 
 - 主键使用 UUIDv7（时间有序），减少 B-tree 页分裂并提升范围扫描局部性。
 - 高频查询按 `tenant_id`、`status`、`created_at` 建复合索引。
-- READY 队列与超时扫描在 Phase 5 / 9 落地时建立部分索引，例如 `WHERE status = 'READY'`。
+- READY 队列按 `priority DESC, available_at, created_at` 排序；高负载下建议补充 `(state, available_at, priority)` 部分索引，不以当前数据量提前添加。
 - 大 payload 不入主表，使用 `result_ref` / Artifact 引用。
 - 上线前用 `EXPLAIN (ANALYZE, BUFFERS)` 验证关键查询，不以猜测添加索引。
 

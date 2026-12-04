@@ -84,18 +84,52 @@ stateDiagram-v2
 
 非法迁移或并发冲突时，聚合字段不做任何修改。
 
-## 4. 规划中的状态机
+## 4. WorkflowRun 状态机（已实现）
+
+`internal/domain/execution` 定义运行状态与迁移：
+
+| 源状态 | 允许目标 |
+|---|---|
+| `RUNNING` | `PAUSING`、`CANCELLING`、`SUCCEEDED`、`FAILED`、`TIMED_OUT` |
+| `PAUSING` | `PAUSED`、`CANCELLING`、`FAILED` |
+| `PAUSED` | `RUNNING`、`CANCELLING` |
+| `CANCELLING` | `CANCELLED`、`FAILED` |
+
+终态：`CANCELLED`、`SUCCEEDED`、`FAILED`、`TIMED_OUT`。暂停与恢复尚未通过 HTTP 暴露。
+
+## 5. NodeExecution 状态机（已实现）
+
+| 源状态 | 允许目标 |
+|---|---|
+| `PENDING` | `READY`、`CANCELLED` |
+| `READY` | `RUNNING`、`CANCELLED` |
+| `RUNNING` | `READY`（失败重试或接受超时重派）、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT` |
+
+终态：`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。`RUNNING → READY` 仅由控制面在授权过期、执行失败且仍有重试次数时触发。
+
+## 6. Assignment 与 Lease 状态（已实现）
+
+Assignment：
+
+| 源状态 | 允许目标 | 触发 |
+|---|---|---|
+| `PENDING` | `ACCEPTED`、`REJECTED` | Worker 确认 |
+| `PENDING` | `EXPIRED`、`REVOKED` | 接受超时扫描、控制面撤销 |
+| `ACCEPTED` | `COMPLETED`、`REVOKED` | 执行结束、撤销 |
+
+Lease 与 Assignment 同步：`ACTIVE → EXPIRED`（完成或接受超时），`ACTIVE → REVOKED`（撤销）。Lease 续租尚未实现。
+
+## 7. 规划中的状态机
 
 以下状态迁移表在对应 Phase 落地，语义以 Shared Contracts 为准：
 
 | 实体 | 源状态 | 说明 |
 |---|---|---|
-| NodeExecution | BLOCKED, PENDING, READY, SCHEDULING, ASSIGNED, ACCEPTED, RUNNING, PAUSING, PAUSED, WAITING_HUMAN, RECOVERING, RETRY_WAIT, CANCELLING, CANCELLED, SUCCEEDED, FAILED, SKIPPED | DAG 推进与恢复的核心 |
-| Assignment | CREATED, DISPATCHING, ACKNOWLEDGED, ACCEPTED, REJECTED, RUNNING, COMPLETED, FAILED, CANCELLED, EXPIRED, SUPERSEDED | 授权生命周期 |
-| Lease | ACTIVE, RENEWING, EXPIRED, REVOKED | 与 Assignment 绑定 |
 | HumanInteraction | PENDING, SUBMITTED, TIMED_OUT, CANCELLED | 等待人工不占用 Worker |
+| NodeExecution 扩展 | WAITING_HUMAN, RECOVERING, RETRY_WAIT | 人工介入与恢复阶段引入 |
+| Assignment 扩展 | SUPERSEDED | 恢复时旧授权被新授权取代 |
 
-## 5. 新增状态机的步骤
+## 8. 新增状态机的步骤
 
 1. 在 `domain/<entity>` 定义状态枚举与 `transitions` 表。
 2. 用 `statemachine.New` 构造并 panic-free 地处理构造错误（通常是编程错误，测试覆盖）。

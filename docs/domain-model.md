@@ -27,7 +27,7 @@
 
 ## 2. 聚合：Workflow（已实现）
 
-`internal/domain/workflow` 当前承载 Phase 0 的生命周期最小闭环。
+`internal/domain/workflow` 承载 Workflow 生命周期与定义版本发布；定义内容由不可变快照持久化，不进入 Workflow 聚合。
 
 字段：
 
@@ -54,21 +54,30 @@
 
 `PublishDefinition` 仅允许 `DRAFT` / `READY` 状态调用，将 `DefinitionVersion` 指向新版本并递增 `Revision`；运行中与终态工作流拒绝发布，避免影响已启动的执行实例。
 
-## 3. 聚合：规划中
+## 3. 其他聚合与值对象
+
+已实现：
+
+| 聚合/模型 | 关键职责 | 关联 |
+|---|---|---|
+| Definition Version | 不可变定义快照（YAML 规范化后的节点与依赖） | workflow_id + version |
+| WorkflowRun | 一次运行的总状态、当前定义版本与 revision | workflow_id |
+| NodeExecution | 节点运行状态、尝试次数、FencingToken、优先级/超时/重试、可用时间与进度 | run_id |
+| WorkerInstance | 运行时注册、心跳序号、状态、能力申报、沙箱支持与负载计数 | worker_instance_id |
+| Assignment | 执行授权：目标 Worker、Task 快照、接受截止、信任/沙箱策略 | node_execution_id |
+| Lease | 授权有效期、续租计数与代际 | assignment_id |
+| FencingCounter | 授权代际，由数据库原子自增 | node_execution_id 作用域 |
+| Sandbox Policy / Support / Attestation | 信任级别、沙箱策略、能力与执行证明；属于值对象而非聚合 | task / assignment / execution result |
+
+规划中：
 
 | 聚合 | 关键职责 | 关联 |
 |---|---|---|
-| WorkflowVersion | 不可变定义版本 | workflow_id |
-| WorkflowExecution | 一次运行的总状态 | workflow_id + definition_version |
-| FlowNode / NodeExecution | 节点定义与运行时 | node_execution 挂在 execution 下 |
-| Assignment | 执行授权 | node_execution + instance |
-| Lease | 授权有效期 | assignment |
-| FencingCounter | 授权代际 | node_execution 为作用域 |
-| NeoTaskInstance | 实例注册与健康 | service_id + instance_id |
 | CheckpointRef | 恢复上下文引用 | node_execution |
 | RecoveryRecord | 恢复决策审计 | 新旧 assignment |
 | HumanInteraction | 人工介入 | node_execution |
 | ArtifactRef | 产物引用 | node_execution |
+| WorkerCapability / ResourceReport | 细粒度能力与资源报告 | worker_instance |
 
 规划阶段的聚合在对应 Phase 落地时创建，先定义不变量与状态机，再实现持久化。
 
@@ -87,7 +96,12 @@
 |---|---|---|
 | `workflow.created` | 创建并进入 READY | workflow_id, tenant_id, status |
 | `workflow.started` | READY → RUNNING | workflow_id, tenant_id, status |
+| `workflow.succeeded` | 运行成功结束 | workflow_id, tenant_id, status |
+| `workflow.failed` | 运行失败结束 | workflow_id, tenant_id, status, rejection_code, reason |
 | `workflow.cancelled` | → CANCELLED | workflow_id, tenant_id, status |
+| `execution.assign` | 调度派发执行授权 | assignment、task、lease 快照，定向到 Worker 的 Topic |
+
+`execution.assignment`、`execution.progress`、`execution.result` 是 NeoTask → NeoFlow 的入站协议消息，不是 NeoFlow 写出的领域事件。
 
 事件约定：
 

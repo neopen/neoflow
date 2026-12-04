@@ -35,7 +35,7 @@
 | :--- | :--- |
 | **跨服务 DAG 协同** | 校验后的 YAML 定义、依赖波次、扇出/扇入与确定的完成语义 |
 | **执行状态丢失或重复** | PostgreSQL 权威状态、乐观并发、事务 Outbox 与 Inbox 幂等去重 |
-| **不安全的重试与陈旧 Worker** | 基于契约的注册与心跳；Assignment/Lease/Fencing 计划在 v0.3 落地 |
+| **不安全的重试与陈旧 Worker** | 基于契约的注册与心跳、Assignment/Lease/FencingToken、旧授权结果拒绝 |
 | **绑定单一消息中间件** | 独立的 Transport 端口，Redis Streams 适配器，可扩展 MQ/RPC |
 
 ---
@@ -44,12 +44,16 @@
 
 - **定义即代码** — `neoflow.io/v1alpha1` YAML，严格加载、规范化存储与结构化校验错误
 - **Definition API** — 创建工作流、查询当前定义视图、发布新版本、无副作用校验
-- **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停；v0.1 由测试执行器驱动
-- **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、Outbox 与 Inbox 表，由内嵌迁移管理
+- **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停，v0.2 起由真实执行面驱动
+- **运行生命周期 API** — 启动、查询、取消与最近运行历史；同一工作流至多一个活动运行
+- **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`worker_instances`、Outbox 与 Inbox 表，由内嵌迁移管理
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
-- **NeoTask 运行时注册** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调与 `RECEIVED`/`REJECTED` 确认
+- **NeoTask 运行时注册** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报
+- **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
+- **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；支持执行进度、节点超时与基础重试
+- **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
 - **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、结构化 JSON 日志与优雅关闭
 - **分层配置** — 默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量，未知字段启动即失败
@@ -57,7 +61,7 @@
 
 > **当前状态**
 >
-> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 进行中：Redis Streams 传输、运行时注册、心跳与 Inbox 去重已可用；调度、Assignment、Lease/Fencing、Execution Manager 与 Outbox Dispatcher 尚未实现。
+> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 功能完成：PostgreSQL 仓储、Redis Streams 传输、运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。唯一剩余项是真实环境下的 PostgreSQL/Redis 双实例故障演练。
 >
 > NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
 
@@ -75,7 +79,7 @@ graph TB
         HTTP[HTTP API + 探针]
         WF[Workflow 应用服务]
         REG[运行时注册]
-        DAGE[DAG 引擎<br/>v0.1 测试执行器]
+        DAGE[DAG 引擎]
         PORTS[端口<br/>Store / Outbox / Transport]
 
         HTTP --> WF
@@ -92,7 +96,7 @@ graph TB
 
     PORTS --> PG
     PORTS --> RS
-    RS <-->|注册 / 心跳| NT[NeoTask 实例]
+    RS <-->|注册 / 心跳 / 授权 / 结果| NT[NeoTask 实例]
 
     SC[[Shared Contracts<br/>JSON Schema]] -.->|校验| HTTP
     SC -.->|校验| REG
@@ -113,13 +117,16 @@ timeline
                  : PostgreSQL 与迁移
                  : YAML 定义与 DAG 引擎
 
-    section v0.2（进行中）
+    section v0.2（已交付，演练待执行）
         执行面闭环 : Redis Streams 传输
                    : 注册、心跳、Inbox
-                   : 调度、Assignment、Lease
+                   : 调度、优先级、容量匹配
+                   : 接受超时与基础重试
+                   : 执行进度、结果与 Outbox
 
-    section v0.3
-        安全恢复 : Lease / FencingToken
+    section v0.3（进行中）
+        安全恢复 : 沙箱准入与执行证明
+                 : Lease 续租
                  : 重启恢复
                  : 安全重新分配
 
@@ -231,6 +238,10 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `GET` | `/v1/workflows/{workflow_id}` | 查询当前定义摘要与投影 |
 | `POST` | `/v1/workflows/{workflow_id}/definition-versions` | 发布更高版本定义 |
 | `POST` | `/v1/workflow-definition-validations` | 无副作用校验定义文档 |
+| `POST` | `/v1/workflows/{workflow_id}/runs` | 启动一次运行；已有活动运行时幂等返回该运行 |
+| `GET` | `/v1/workflows/{workflow_id}/runs` | 查询最近运行，`limit` 默认 20、上限 100 |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | 查询运行与节点执行状态、进度 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 |
 
 错误响应结构固定：
 
