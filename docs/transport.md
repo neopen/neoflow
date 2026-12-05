@@ -1,7 +1,7 @@
 # 传输层
 
 **版本**：v1.1  
-**状态**：Redis Streams 适配器已实现；承载 NeoTask 注册心跳、执行授权派发、执行进度与结果回写。
+**状态**：NeoFlow 侧 Redis Streams 适配器已实现；NeoTask 1.x 尚无 NeoFlow consumer/reporter，当前跨面闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入归 v0.2.1 Phase 25。
 **契约基线**：HelpenX Shared Contracts 0.2.0  
 **执行接口**：HEPX-SC-INT-002
 
@@ -68,9 +68,11 @@ Stream 条目字段：
 
 ## 5. 注册与心跳流程
 
+注册与心跳由执行面适配器发送；NeoTask 1.x 原生 NodeManager 的 Redis hash 格式不兼容此协议，必须经 v0.2.1 bridge 转换。
+
 ```mermaid
 sequenceDiagram
-    participant NT as NeoTask
+    participant NT as NeoTask bridge
     participant R as Redis Streams
     participant NF as NeoFlow
     NT->>R: XADD in:runtime.register
@@ -85,7 +87,7 @@ sequenceDiagram
     end
 ```
 
-注册没有独立响应；NeoTask 通过后续心跳的 `RECEIVED` / `REJECTED` 确认注册是否生效。心跳 `sequence` 不大于已处理值时不更新状态，但仍返回 `RECEIVED`。
+注册没有独立响应；执行面通过后续心跳的 `RECEIVED` / `REJECTED` 确认注册是否生效。心跳 `sequence` 不大于已处理值时不更新状态，但仍返回 `RECEIVED`。
 
 ## 6. 配置
 
@@ -111,9 +113,13 @@ sequenceDiagram
 4. 复用 `messaging.WithInbox` 与业务 Handler，保证幂等语义一致。
 5. 使用同一套一致性测试：重复投递、ACK 丢失、重试、死信、关闭与重连。
 
-## 8. 当前未覆盖
+## 8. 跨面接入与当前未覆盖
 
-- Capability Advertisement 独立消息：契约消息目录尚无对应 message type，暂不实现。
-- Lease 续租消息与续租处理，等待 Lease 生命周期收口。
-- Outbox Dispatcher 当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。
-- Redis 缓存层（心跳/能力快照）。
+- **NeoTask 接入未完成**：NeoTask 1.x 只有本地 TaskPool/EventBus，没有 NeoFlow consumer/reporter；其 `task.*` 线协议不等同于 Shared Contracts。v0.2.1 需新增 TaskConsumer/EventReporter 或独立 bridge，并做 assignment/task/event 映射。
+- **Capability Advertisement 独立消息**：契约消息目录尚无对应 message type，暂不实现。
+- **Lease 续租与活动 Lease 过期扫描**：当前只签发 Lease，没有续租和运行中过期处理；v0.3 + 契约 0.3.0。
+- **取消/暂停/恢复控制通道**：当前取消只落库，未下发执行面；v0.3 需要 `assignment_id` + `fencing_token`。
+- **Checkpoint/Recovery/Artifact**：契约与实现都未闭环；v0.3/v0.4。
+- **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
+- **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。
+- **Redis 缓存层**：心跳/能力快照目前以进程内 TTL 缓存为主，尚未接入 Redis 缓存。

@@ -47,7 +47,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction
 - **Optimistic concurrency** — revision-based updates reject conflicting writers
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
-- **NeoTask runtime registry** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements
+- **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements. NeoTask itself has no NeoFlow consumer/reporter yet; the adapter is planned for v0.2.1.
 - **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
 - **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
@@ -58,7 +58,9 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 
 > **Status**
 >
-> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 functionality is complete: PostgreSQL repositories, Redis Streams transport, runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. The only remaining item is the two-instance PostgreSQL/Redis failover drill, which requires a real environment.
+> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher.
+>
+> **This is not an end-to-end release yet.** NeoTask 1.x has no NeoFlow consumer/reporter, and NeoTask 2.0's execution-plane integration is still deferred. The current two-instance loop is validated with a contract-compatible worker stand-in. Real NeoTask integration, contract 0.3.0, and cross-repo closure are tracked as v0.2.1 / Phase 25.
 >
 > NeoFlow does not execute agent code and does not own worker capacity. It is the single authority for execution control decisions.
 

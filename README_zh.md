@@ -50,7 +50,7 @@
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
-- **NeoTask 运行时注册** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报
+- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
 - **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；支持执行进度、节点超时与基础重试
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
@@ -61,7 +61,9 @@
 
 > **当前状态**
 >
-> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 功能完成：PostgreSQL 仓储、Redis Streams 传输、运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。唯一剩余项是真实环境下的 PostgreSQL/Redis 双实例故障演练。
+> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。
+>
+> **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.3.0 与跨仓闭环归 v0.2.1 / Phase 25。
 >
 > NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
 

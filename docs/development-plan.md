@@ -17,8 +17,9 @@
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
-| v0.2 功能 | 已完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度 |
-| v0.2 环境验证 | 待执行 | 真实 PostgreSQL/Redis 双实例与故障演练 |
+| Phase 25（NF-241 ~ NF-252） | 未开始 | NeoTask bridge、跨面契约/CI 与版本兼容；v0.2.1 阻塞项 |
+| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
+| v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
 | Phase 9 ~ Phase 19（除沙箱） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
@@ -1775,6 +1776,7 @@ neoflow/
 依赖：
 
 - 先完成 Phase 7/9/10/13 的 Lease 续租、Recovery、Checkpoint 与 Outbox 重试。
+- 跨面依赖：Phase 25 的 NF-243/246/248 必须先于或并行于结果、checkpoint 与版本字段落地。
 - NF-185 ~ NF-188 先扩 Shared Contracts；NF-189 依赖 NF-185/188；NF-191 依赖 NF-189；NF-194 依赖 NF-188。
 
 验收：
@@ -1867,6 +1869,44 @@ neoflow/
 - NF-240：v1.x Design Gate。Saga/补偿、多集群/多地域、成本感知与 Agent 质量门禁的设计评审。
 
 验收：故障矩阵与长稳通过；正式模型覆盖关键不变量；契约兼容与性能基准进入 CI；数据保留与删除演练通过。
+
+## Phase 25：NeoTask Execution Bridge & Cross-Plane Closure（v0.2.1 ~ v1.0）
+
+目标：把 NeoFlow 与 NeoTask 从“各自有协议文档”推进到“真实进程、真实消息、真实故障下闭环”。没有本 Phase 的最小闭环，不得把 v0.2 或 v0.3 标为完成。
+
+背景：
+
+- NeoTask 1.x 是独立任务队列，没有 NeoFlow consumer/reporter；NeoTask 2.0「NeoFlow 执行面接入」仍后移。
+- NeoTask 1.x 的 `task.*` 线协议与 Shared Contracts HEPX-SC-INT-002 不是同一协议；必须在适配层映射，不能把两套协议都当控制面标准。
+- 当前 NeoFlow 双实例验证只能使用契约兼容 Worker 替身，不属于真实跨面验收。
+
+任务：
+
+- NF-241：Contract Delta 0.3.0。补齐 checkpoint、recovery、artifact、control fencing、error-code、worker_version 与运行 I/O 字段；同步 NeoFlow/NeoTask profile 与 Fixture。
+- NF-242：NeoTask TaskConsumer。消费 Shared Contracts assignment，映射为 NeoTask 本地 Task；保证 task_id/attempt/idempotency_key 稳定。
+- NF-243：NeoTask EventReporter。把 `task.progress/completed/failed/checkpointed/waiting` 映射为 `execution.progress/result` 与 checkpoint/human 消息。
+- NF-244：Assignment / Lease / Fencing Bridge。传递 assignment_id、lease_id、fencing_token；续租、过期、撤销与旧结果拒绝在执行面生效。
+- NF-245：Control Channel。取消/暂停/恢复/重试指令携带 assignment_id + fencing_token；旧指令不得影响新授权。
+- NF-246：Checkpoint / Recovery Mapping。NeoTask 本地 checkpoint/恢复能力映射为契约引用；控制面拥有全局恢复决策。
+- NF-247：Sandbox Attestation Adapter。NeoTask 注册上报真实 sandbox_support；结果携带 attestation 或明确不支持。
+- NF-248：Capability / Version Registration。注册 worker_version、task_type_version、能力与资源报告；建立兼容矩阵。
+- NF-249：Human Signal Bridge。NeoTask waiting/signal 映射为 Human Interaction；等待不占 Worker，跨重启可恢复。
+- NF-250：Cross-Repo Integration CI。固定 NeoFlow/NeoTask/Contracts 版本，真实启动 PostgreSQL、Redis 与两个 NeoTask 进程。
+- NF-251：Cross-Plane Fault Matrix。覆盖重复 assignment/ACK/result、消息丢失、Redis 重启、Worker 崩溃、旧 FencingToken 复活、版本不匹配。
+- NF-252：NeoTask Compatibility Gate。发布前验证 NeoTask 1.x/2.0 兼容矩阵、迁移说明与回滚路径。
+
+依赖：
+
+- NF-241 先于所有跨面实现；NF-242/243 先于 NF-244/245；NF-250 覆盖 NF-242 ~ NF-249。
+- v0.2.1 只要求 NF-241 ~ NF-245 + NF-250 的最小子集；v0.3 要求 NF-244/246；v0.4 要求 NF-243/246/248；v0.5 要求 NF-249；v1.0 要求 NF-251/252。
+- NeoTask 2.0 未启动时，允许实现独立 bridge，但不得改变 NeoTask 1.x 公开 API，也不得让 bridge 成为第二套控制面。
+
+验收：
+
+- 两个真实 NeoTask 进程完成 5+ 节点 DAG；重复消息不产生重复副作用，旧结果被拒绝。
+- 杀死 Worker、Redis 重启、控制面重启后状态可收敛；取消/暂停能到达执行面。
+- 所有跨面消息通过 Shared Contracts Schema；NeoTask 本地线协议不出现在控制面。
+- 固定三仓版本的跨仓 CI 通过；不得用 mock、空实现或契约兼容 Worker 替代真实验收。
 
 ---
 
@@ -2024,6 +2064,7 @@ sequenceDiagram
 | NF-209 ~ NF-218 | Scheduling Fairness & Resource Model | Phase 22（v0.9） |
 | NF-219 ~ NF-230 | Identity, Policy & Observability | Phase 23（v0.9） |
 | NF-231 ~ NF-240 | Verification, Governance & Lifecycle | Phase 24（v1.0 / v1.x） |
+| NF-241 ~ NF-252 | NeoTask Execution Bridge & Cross-Plane Closure | Phase 25（v0.2.1 ~ v1.0） |
 
 任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
 
@@ -2075,6 +2116,11 @@ NeoFlow 的完成标准不是能够将任务发送给 NeoTask。
 38. 支持 OpenTelemetry Trace/Metrics/SLO 与多语言 SDK。
 39. 支持数据保留、归档、PITR 与租户级删除。
 40. 支持故障矩阵、属性测试与关键不变量形式化验证。
+41. 支持真实 NeoTask 执行面接入与两个 NeoTask 进程闭环。
+42. 支持 Shared Contracts 0.3+ 跨面协议、契约 Fixture 与版本兼容矩阵。
+43. 支持取消/暂停/恢复的控制通道与 FencingToken 校验。
+44. 支持固定 NeoFlow/NeoTask/Contracts 版本的跨仓集成 CI。
+45. 支持跨面故障矩阵：重复、丢失、重启、旧实例复活与版本不匹配。
 
 ---
 
@@ -2105,6 +2151,8 @@ NeoFlow 从零开始，应严格按照以下顺序推进：
 第十一批：触发/人工/补偿（Phase 21）与公平调度/资源模型（Phase 22）。
 
 第十二批：身份/策略/可观测（Phase 23）与验证/治理/生命周期（Phase 24）。
+
+跨面批次：Phase 25 最小子集必须先于 v0.3；其后按 v0.3/v0.4/v0.5/v1.0 增量交付。
 
 其中，建议在第三批完成后就与 NeoTask 建立早期联调，不必等到所有模块开发完成。
 

@@ -20,6 +20,7 @@ go build -ldflags "-X github.com/neopen/neoflow/internal/version.Version=... \
 
 - Go 1.26+（仅构建需要，以 `go.mod` 为准）。
 - 公开契约仓库 `neotems/helpenx-community-contracts`（tag `v0.2.0`），克隆到同级目录 `../helpenx-community-contracts`，并保留 `schemas/` 与 `profiles/` 的相对结构。
+- 真实执行面接入需要 NeoFlow v0.2.1 的 NeoTask bridge（Phase 25）；当前仓库自带的端到端测试使用契约兼容 Worker 替身，不代表真实 NeoTask 已验证。
 - 默认加载 `neoflow` 消费者画像；如需加载全部 Schema，将 `NEOFLOW_CONTRACTS_PROFILE` 置空。
 - 可选：PostgreSQL。未配置 DSN 时进程可启动，但 `/readyz` 不包含数据库检查。
 
@@ -162,5 +163,6 @@ docker compose down -v    # 同时删除 PostgreSQL/Redis 数据，谨慎使用
 | 单实例 | 无调度所有权与故障切换；Outbox 轮询不跨实例抢占 | Phase 15 |
 | 无 Lease 续租与运行中失联回收 | 长任务无法续租；Worker 失联后的恢复需人工或后续恢复能力 | v0.3 |
 | 重试范围有限 | 仅执行失败按 `max_attempts` 重试；拒绝、超时与恢复重放尚无统一策略 | v0.3 |
-| NeoTask 适配未完成 | NeoTask 1.x 尚无 assignment/lease 适配器；当前闭环由契约兼容 Worker 验证 | 后续 NeoTask 版本 |
+| NeoTask 适配未完成 | NeoTask 1.x 尚无 assignment/lease 适配器；当前闭环由契约兼容 Worker 验证，不是真实跨面验收 | v0.2.1 Phase 25 |
+| 跨面契约缺口 | checkpoint、recovery、control fencing、artifact 引用与错误码未闭环 | 契约 0.3.0 + Phase 25 |
 | 镜像依赖外部契约 | Compose 需挂载公开契约仓库 `helpenx-community-contracts` | 后续内置契约 |
