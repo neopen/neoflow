@@ -1,7 +1,7 @@
 # HTTP 接口
 
 **版本**：v1.2  
-**状态**：已实现运维探针、Workflow Definition API 与 Workflow Run 生命周期（启动、查询、取消、历史）；Execution / Human Interaction API 待实现。
+**状态**：已实现运维探针、Workflow Definition API 与 Workflow Run 生命周期（启动、查询、取消、历史）；Execution / Human Interaction API 待实现。v0.4 计划增加运行输入/输出、运行事件时间线、Incident 与定时器相关端点。
 
 ## 1. 通用约定
 
@@ -170,6 +170,8 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 暂停与恢复尚未暴露，将在调度与执行面接入后补充。
 
+当前启动运行不接受业务输入，派发到执行面的 `task_input` 为空；节点输入/输出、结果查询与运行事件时间线属于 v0.4「执行语义与运行历史」范围。
+
 ## 3. 中间件行为
 
 | 中间件 | 行为 |
@@ -181,9 +183,13 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 以下分组来自 [development-plan.md](development-plan.md) 第 14 节。Workflow 定义管理与运行生命周期（启动、查询、取消、历史）已实现；其余操作实施时须继续完成细粒度授权与审计：
 
+- Run Inputs / Outputs：启动参数、输入快照、节点结果与 Artifact 引用（v0.4）。
+- Run History：运行事件时间线、状态重建与重放基础（v0.4）。
+- Incident / Timer：Incident 查询与处理、定时器与长等待（v0.4 ~ v0.5）。
 - Execution：查询执行、节点执行、进度、结果。
 - Human Interaction：待办查询、提交结果、取消。
 - Operations：实例、健康、调度、恢复记录、系统状态。
+- OpenAPI 3.1、幂等键、游标分页与 Webhook（v0.5 ~ v0.9）。
 
 未实现接口的路径、请求体与响应字段需先与 Shared Contracts 对齐，不在本文预设未定稿的路径。
 

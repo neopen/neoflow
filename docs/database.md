@@ -2,7 +2,7 @@
 
 **版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：迁移 `0001`–`0007` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级与进度；Checkpoint、Recovery、人工介入、审计等表仍待后续迁移补充。
+**当前状态**：迁移 `0001`–`0007` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级与进度；Checkpoint、Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -35,12 +35,21 @@
 |---|---|
 | `worker_capabilities` | 细粒度能力声明 |
 | `resource_reports` | 资源报告（可按时间分区） |
+| `workflow_run_inputs` | 运行输入参数快照 |
+| `node_results` | 节点结果：小 JSON + Artifact 引用与大小限制 |
+| `run_events` | 运行事件时间线，仅追加；用于诊断、审计与状态重建 |
+| `workflow_timers` | 持久化定时器：超时、SLA、延迟重试与人工等待 |
+| `incidents` | Incident：毒消息、不可重放、待人工处理的失败 |
+| `worker_versions` | Worker/任务类型实现版本与兼容矩阵 |
 | `checkpoints` | Checkpoint 引用 |
 | `recovery_records` | 恢复决策审计 |
 | `human_interactions` | 人工介入 |
 | `artifacts` | 产物引用，只存引用与元数据 |
-| `domain_events` | 领域事件记录，仅追加 |
-| `audit_logs` | 审计，仅追加 |
+| `domain_events` | 领域事件记录，仅追加；用于跨服务集成，不是运行时间线 |
+| `audit_logs` | 审计，仅追加；v0.9 增加哈希链/WORM 导出 |
+| `policy_decisions` | 策略引擎决策留痕（v0.9） |
+
+`run_events` 与 `domain_events` 职责不同：前者面向单次运行的时间线与重建，后者面向跨服务集成事件；不得用同一张表混合两类语义。
 
 ## 3. Outbox
 

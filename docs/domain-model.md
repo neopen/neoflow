@@ -18,6 +18,8 @@
 | `recovery_id` | 恢复过程标识 | 一次恢复决策一条记录 |
 | `instance_id` | NeoTask 实例标识 | 监控粒度是实例而非服务 |
 | `interaction_id` | 人工介入标识 | 一次等待人工的完整生命周期 |
+| `incident_id` | Incident 标识 | 毒消息、不可重放或待人工处理的失败 |
+| `timer_id` | 持久化定时器标识 | 超时、SLA、延迟重试与人工等待 |
 
 规则：
 
@@ -73,6 +75,13 @@
 
 | 聚合 | 关键职责 | 关联 |
 |---|---|---|
+| WorkflowRunInput | 运行输入参数快照与 Schema 校验 | workflow_run |
+| NodeResult | 节点结果摘要、Artifact 引用、大小与校验信息 | node_execution |
+| RunEvent | 仅追加的运行事件时间线，用于诊断、审计与状态重建 | workflow_run |
+| WorkflowTimer | 持久化定时器：到期时间、类型、目标与状态 | workflow_run / node_execution |
+| Incident | 毒消息、不可重放失败与人工处理动作 | workflow_run / node_execution |
+| WorkerVersion | Worker 实现版本、任务类型版本与兼容矩阵 | worker_instance |
+| PolicyDecision | 策略引擎的准入/配额/恢复决策留痕 | tenant / run / node_execution |
 | CheckpointRef | 恢复上下文引用 | node_execution |
 | RecoveryRecord | 恢复决策审计 | 新旧 assignment |
 | HumanInteraction | 人工介入 | node_execution |
@@ -102,6 +111,15 @@
 | `execution.assign` | 调度派发执行授权 | assignment、task、lease 快照，定向到 Worker 的 Topic |
 
 `execution.assignment`、`execution.progress`、`execution.result` 是 NeoTask → NeoFlow 的入站协议消息，不是 NeoFlow 写出的领域事件。
+
+规划中的内部事件（v0.4 起）：
+
+| 事件类型 | 触发 | 用途 |
+|---|---|---|
+| `run.event.appended` | 运行事件写入 | 时间线投影与调试 |
+| `timer.fired` | 持久化定时器到期 | 触发超时、SLA 或唤醒等待 |
+| `incident.opened` / `incident.resolved` | Incident 状态变化 | 告警、人工处理与审计 |
+| `policy.denied` | 策略引擎拒绝 | 准入、配额与恢复自治审计 |
 
 事件约定：
 

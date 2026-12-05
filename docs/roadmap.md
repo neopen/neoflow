@@ -1,15 +1,17 @@
 # NeoFlow 版本演进路线图
 
 **状态**：规划稿，待确认  
-**文档版本**：1.0  
+**文档版本**：1.1（2026-12-05 增补 v0.4、执行语义与生产门槛）
 **契约基线**：HelpenX Shared Contracts 0.2.0  
 **执行接口**：HEPX-SC-INT-002  
 **关联文档**：[development-plan.md](development-plan.md)、[architecture.md](architecture.md)、[database.md](database.md)、[deployment.md](deployment.md)
 
 ## 0. 结论摘要
 
-- 版本主线：`0.1 工程底座 + 基础 DAG → 0.2 MVP 闭环 → 0.3 可靠执行 → 0.5 Alpha → 0.9 Beta → 1.0 GA → 1.x 规模化 → 2.0 可视化`。
+- 版本主线：`0.1 工程底座 + 基础 DAG → 0.2 MVP 闭环 → 0.3 可靠执行 → 0.4 执行语义与运行历史 → 0.5 Alpha → 0.9 Beta → 1.0 GA → 1.x 规模化 → 2.0 可视化`。
 - 当前实现状态：v0.1 已交付；v0.2 功能已完成，仅剩真实 PostgreSQL/Redis 双实例闭环验证待执行；v0.3 的沙箱准入与执行证明已提前交付，Lease 续租、Recovery、Checkpoint 与 Outbox 重试仍未完成。
+- **v0.4 是本次增补的关键版本**：补齐输入/输出、结果持久化、运行事件史、持久化定时器、Incident 与 Worker/任务版本兼容。没有这层，复杂 DAG、重放与生产诊断都缺乏数据基础。
+- 1.0 前必须通过三条硬门槛：崩溃一致性、执行语义完整性与运行可诊断性（见第 10.1 节）。
 - **Redis 同时承担任务/事件传输与缓存**；首个且默认传输采用 Redis Streams，不使用 Pub/Sub 承担任务通道，也不把 MQ 作为并行主线。
 - **PostgreSQL 始终是控制面权威状态**；Redis 只承担传输、缓存、限流与可重建索引，不承担执行授权；MQ/RPC 仅保留 Transport 端口，是否实现由后续需求触发。
 - 1.x 唯一编排入口是 YAML；2.0 可视化编辑器复用同一套定义模型，不引入第二套执行语义。
@@ -20,7 +22,8 @@
 flowchart LR
     V01["v0.1 工程底座 + 基础 DAG<br/>已交付"] --> V02["v0.2 MVP 闭环<br/>功能完成，待环境验证"]
     V02 --> V03["v0.3 可靠执行<br/>进行中：沙箱已交付"]
-    V03 --> V05["v0.5 Alpha"]
+    V03 --> V04["v0.4 执行语义与运行历史"]
+    V04 --> V05["v0.5 Alpha"]
     V05 --> V09["v0.9 Beta"]
     V09 --> V10["v1.0 GA"]
     V10 --> V1X["v1.x 规模化"]
@@ -36,8 +39,9 @@ flowchart LR
 | v0.1 | 可运行、可迁移、可校验的工程底座；基础 DAG 推进可用（测试执行器） | 已交付 |
 | v0.2 | 单控制面、DAG 对接真实执行面、Redis 传输/缓存的最小闭环 | 功能完成，环境验证待执行 |
 | v0.3 | 具备 Lease/Fencing、重启恢复、安全重分配与不可信执行准入能力 | 进行中（沙箱已交付） |
-| v0.5 | 复杂 DAG、对账、Checkpoint、人工介入、Agent 影子模式 | 规划中 |
-| v0.9 | 多实例 HA、节点健康监控、Agent 辅助恢复、Redis 缓存层 | 规划中 |
+| v0.4 | 执行语义与运行历史：输入/输出、结果持久化、事件史、定时器、Incident、Worker 版本 | 规划中 |
+| v0.5 | 复杂 DAG、触发器、人工介入、Artifact 引用、Agent 影子模式 | 规划中 |
+| v0.9 | 多实例 HA、节点健康监控、公平调度、身份与策略、OpenTelemetry、Agent 辅助恢复 | 规划中 |
 | v1.0 | 可上线生产的调度控制面：回填、SLA、多租户、Redis Streams GA | 规划中 |
 | v1.x | 规模化调度、按需扩展适配器、受限自治恢复 | 规划中 |
 | v2.0 | 可视化拖拽编排与运行视图 | 规划中 |
@@ -54,6 +58,9 @@ flowchart LR
 8. 2.0 之前不提供可视化编排；YAML 是唯一编排入口。
 9. Agent 不得绕过 Recovery Manager、状态机、事务和审计直接修改执行状态。
 10. NeoFlow 不执行模型生成的代码或命令，也不提供沙箱运行时；控制面只负责信任级别与沙箱策略的透传、调度准入、拒绝降级与执行证明审计。
+11. 节点间数据必须通过显式输入/输出、参数映射与 Artifact 引用传递，不依赖进程内共享内存或隐式全局状态。
+12. 每次运行必须保留可审计的事件时间线；状态应能由快照与事件重建，不能只保留最终状态。
+13. 身份、租户、策略与配额必须在服务端强制执行；不得信任客户端自报的租户头或执行结果。
 
 ### 1.3 版本与发布原则
 
@@ -80,10 +87,16 @@ flowchart LR
 | 容量匹配 | v0.2 | 已交付 | 取数据库活跃授权与心跳上报负载的较大值 |
 | Assignment 接受超时与重新匹配 | v0.2 | 已交付 | 超过截止未确认则撤销并退回 READY |
 | 执行进度回传 | v0.2 | 已交付 | 运行视图展示进度、阶段与消息 |
+| 节点输入/输出与结果持久化 | v0.4 | 未开始 | 当前定义无 I/O 字段，派发任务输入为空，结果只回写状态 |
+| 运行事件史与重放基础 | v0.4 | 未开始 | 无 append-only 运行时间线，无法做重放与单步诊断 |
+| 持久化定时器、Incident 与 DLQ 重放 | v0.4 | 未开始 | 长等待、毒消息与人工接管缺少持久模型 |
+| Worker/任务类型版本兼容 | v0.4 | 未开始 | 无 worker_version/task_type_version 兼容矩阵 |
 | 双实例闭环与 PG/Redis 故障验证 | v0.2 | 待环境验证 | 代码具备，需真实环境执行 |
 | 沙箱准入、执行证明与审计 | v0.3 | 已提前交付 | 无匹配实例时不降级派发 |
 | Lease 续租、Recovery、Checkpoint、Outbox 重试 | v0.3 | 未完成 | 按 Phase 7/9/10/13 推进 |
-| 对账、HA、指标、追踪、认证 | v0.5 ~ v1.0 | 未完成 | 按路线图推进 |
+| 公平调度、资源模型、配额与背压 | v0.9 | 未完成 | 当前仅静态优先级与活跃授权计数 |
+| 身份、策略、OpenTelemetry 与 OpenAPI/SDK | v0.9 | 未完成 | 目前只信任网关注入的租户头 |
+| 对账与 HA 收口、Redis 缓存层 | v0.5 ~ v0.9 | 未完成 | 按路线图推进 |
 
 ### 2.2 结论
 
@@ -91,6 +104,7 @@ flowchart LR
 - v0.2 功能已全部落地：优先级/容量匹配、Assignment 接受超时、节点超时/基础重试与进度回传。
 - v0.2 唯一未完成项是真实 PostgreSQL/Redis 双实例与故障演练，属于环境验证，不是代码缺口。
 - v0.3 已提前交付沙箱切片，但可靠执行主体仍未完成，不能把 v0.3 标为完成。
+- 当前定义没有节点输入/输出，派发 `task_input` 为空，结果只回写状态；在 v0.4 补齐前，复杂 DAG、运行重放与生产诊断都不具备数据基础。
 
 ## 3. 版本范围与退出条件
 
@@ -178,32 +192,68 @@ flowchart LR
 - 不安全任务进入等待人工或失败，不盲目重放。
 - 故障注入测试通过。
 
-### 3.4 v0.5 Alpha
+### 3.4 v0.4 执行语义与运行历史
+
+**状态**：规划中。
+
+**定位**：让 DAG 从“能推进”升级为“能传数据、能诊断、能重放”，是 v0.5 复杂 DAG 与 v1.0 运行重放的前置版本。
+
+交付：
+
+- **运行输入**：Workflow 输入参数 Schema；启动运行时冻结输入快照；支持参数化运行与输入校验。
+- **节点输入/输出**：节点声明 `inputs`、`outputs`、`params`；支持受限 CEL 参数映射与输出选择；禁止任意脚本、网络访问与副作用。
+- **结果持久化**：小结果以 JSON 存 `node_results`，大结果只存 Artifact 引用；结果必须按 Schema 校验并限制大小。
+- **运行事件史**：新增 append-only `run_events`，记录运行/节点状态迁移、Assignment、Lease、重试、结果、人工操作与策略决策；提供运行时间线查询。
+- **重放基础**：基于事件史与定义快照重建运行状态；先提供诊断与单步查看，不在本版本承诺完整时间旅行调试。
+- **持久化定时器**：新增 `workflow_timers`，支撑超时、SLA、延迟重试、人工等待与后续 Cron；重启后定时器不丢失。
+- **Incident 与毒消息隔离**：失败达到阈值或不可重放时进入 Incident，支持重试、跳过、终止、转人工；DLQ 支持受控重放。
+- **Worker/任务版本兼容**：引入 `worker_version` 与 `task_type_version`，在途运行固定实现版本；支持 drain、固定与灰度升级。
+- **节点结果缓存（可选）**：仅对显式声明可缓存的节点启用，键包含定义版本、任务版本与输入摘要。
+
+依赖与契约：
+
+- 先完成 v0.3 的 Lease 续租、Recovery、Checkpoint 与 Outbox 重试，否则事件史与定时器无法保证一致性。
+- 运行输入、结果、事件、Incident 与 Worker 版本字段必须先扩 Shared Contracts，再实现端点与表结构；不得在 NeoFlow 私扩跨服务字段。
+
+退出条件：
+
+- 20+ 节点、含扇出/扇入与参数映射的 DAG 能正确传参、完成，并可在运行视图中查看每个节点的输入/输出摘要。
+- 大结果不进入主表或消息体，Artifact 引用可校验、可过期、不可越权读取。
+- 杀死 NeoFlow 或 NeoTask 后，事件时间线完整；用快照与事件可重建运行状态。
+- 持久化定时器在预期窗口触发，进程重启与主备切换后不丢失。
+- 重复结果、迟到结果、旧 FencingToken 结果被拒绝；Worker 滚动升级期间在途运行不因版本变化失败。
+- Incident 可查询、可处理，处理动作有审计记录；DLQ 重放具备幂等保护。
+
+不做：条件边、`ANY_SUCCESS`/`N_OF_M`、动态扇出、人工表单与可视化（v0.5/v2.0）。
+
+### 3.5 v0.5 Alpha
 
 **定位**：复杂 DAG 与恢复体系成形，Agent 进入只读影子模式。
 
 交付：
 
 - 复杂 DAG：条件边、`ANY_SUCCESS`、`N_OF_M`、跳过传播、失败策略、子工作流、并发上限。
-- 人工介入节点：暂停、等待、提交、恢复调度，等待期间不占 Worker。
-- Reconciliation Engine：实例、Assignment、Execution、Lease、Checkpoint、Human Interaction。
-- Artifact 引用管理，大结果不进入消息与 DAG 状态。
+- 高级 DAG 语义：动态扇出/Map、`finally`/Exit Handler 清理钩子、跨运行 Mutex/Semaphore 同步原语。
+- 人工介入节点：暂停、等待、提交、恢复调度，等待期间不占 Worker；支持表单 Schema、候选组、升级与 SLA。
+- 外部信号与消息关联：按业务键唤醒等待中的运行，参考 Camunda Message Correlation；不得绕过状态机。
+- Reconciliation Engine：实例、Assignment、Execution、Lease、Checkpoint、Human Interaction 收口。
+- Artifact 引用管理，大结果不进入消息与 DAG 状态；建立基础 Artifact 血缘。
 - Recovery Advisor 影子模式：只输出根因假设与建议，不执行动作。
-- 调度触发：手动、Cron、Redis 事件触发；参数化运行与计划暂停。
-- 运行历史与任务日志：节点输入/输出摘要、重试记录、失败原因。
-- 开发者接入：OpenAPI 定义与最小 CLI（validate/start/status）。
-- 观测基线：调度、恢复、Outbox、消费组积压指标。
+- 调度触发：手动、Cron（含时区/DST）、事件/资产触发、Webhook；参数化运行、计划暂停、backfill/catch-up 与并发策略。
+- 运行历史增强与任务日志：节点输入/输出摘要、重试记录、失败原因、运行时间线。
+- 开发者接入：OpenAPI 3.1 定义与最小 CLI（validate/start/status/backfill）。
+- 观测基线：调度、恢复、Outbox、消费组积压、定时器、Incident 指标；接入 OpenTelemetry Trace 上下文。
 
 退出条件：
 
 - 100+ 节点 DAG 可校验、启动、推进。
-- 条件分支、汇聚、跳过、失败策略行为确定。
-- Cron/事件触发、参数化运行、计划暂停行为确定。
+- 条件分支、汇聚、跳过、失败策略、动态扇出、同步原语与 Exit Handler 行为确定。
+- Cron/事件/资产触发、参数化运行、计划暂停、backfill 与并发策略行为确定。
 - 72 小时稳定性测试通过。
-- 故障注入覆盖心跳丢失、ACK 丢失、Redis 重启、结果重复。
+- 故障注入覆盖心跳丢失、ACK 丢失、Redis 重启、结果重复、定时器丢失。
 - Agent 建议有准确率与误报率报告，但无自动动作。
 
-### 3.5 v0.9 Beta
+### 3.6 v0.9 Beta
 
 **定位**：多实例分布式部署与生产前最后验证。
 
@@ -211,13 +261,18 @@ flowchart LR
 
 - 无状态 API 多副本；调度、Outbox、对账采用数据库抢占或所有权租约。
 - 后台任务所有权、Leader 失效、启动恢复、滚动升级。
-- Outbox 多实例安全；`FOR UPDATE SKIP LOCKED` 批量抢占。
+- Outbox 多实例安全；`FOR UPDATE SKIP LOCKED` 批量抢占与分区扩展。
 - Redis Sentinel/Cluster、TLS、ACL、独立前缀、Streams 不驱逐策略。
+- **公平调度与资源模型**：分层队列、WFQ/DRF、优先级老化、租户/工作流/任务类型配额、预留、隔离组与受限抢占；资源维度覆盖 CPU/内存/GPU/VRAM。
+- **准入与背压**：按租户、工作流、taskType 与实例的并发上限、令牌桶限流、队列深度上限与过载降级。
 - 节点健康监控覆盖执行面与控制面；告警与仪表盘。
 - Agent 恢复辅助模式：建议 + 人工批准；SAFE 场景确定性自动恢复。
 - Redis 缓存层：心跳、调度索引、限流；缓存失效可回退 PostgreSQL。
 - LLM/Agent 治理基线：模型与 Prompt 版本固定、Token 预算、按租户成本核算。
-- 安全基线：认证、租户隔离、限流、Secret 管理、审计。
+- **零信任安全**：OIDC/JWT、RBAC/ABAC、mTLS/SPIFFE 工作负载身份、租户隔离、限流、外部 Secret 管理、审计。
+- **策略即代码**：OPA/CEL 统一处理准入、配额、沙箱与恢复自治，策略决策留痕可审计。
+- **可观测**：OpenTelemetry 指标、Trace 与结构化日志；Run/Node/Assignment/Lease/Recovery Span 跨 Outbox/Redis 传播；SLO 与错误预算。
+- **开发者接入**：OpenAPI 3.1、Go/Python/Java SDK、幂等键、游标分页、Webhook 签名与重试。
 
 退出条件：
 
@@ -226,8 +281,11 @@ flowchart LR
 - 不发生脑裂或重复有效执行授权。
 - 恢复检测与恢复时延达到阶段目标。
 - Redis 传输、缓存与故障转移测试通过；缓存失效可回退。
+- 多租户压测下公平性与配额生效，无饥饿；GPU/VRAM 资源匹配正确。
+- 越权访问、缺失身份、策略拒绝与审计链路测试通过。
+- 任一次运行可凭 Trace 与事件时间线定位跨服务故障。
 
-### 3.6 v1.0 GA
+### 3.7 v1.0 GA
 
 **定位**：可上线生产的调度控制面。
 
@@ -238,11 +296,12 @@ flowchart LR
 - Redis Streams GA；Redis 传输与缓存双角色达到生产可用。
 - 回填/补跑/catch-up、SLA/基线告警、Cron 日历/时区增强、批量暂停与恢复。
 - 调度体验：批量重跑/取消、从失败节点重跑、Worker/能力池、多租户配额。
-- 复杂 DAG 生产可用；定义版本不可变、执行固定版本；Artifact 引用与基础血缘。
+- 复杂 DAG 生产可用；定义版本不可变、执行固定版本；Artifact 引用、基础血缘与保留策略。
+- **运行重放与时间旅行**：基于事件史重放运行、对比差异、从失败节点重跑；重放不产生重复外部副作用。
+- **数据生命周期**：Execution、事件、审计按租户保留期分区归档；支持 PITR、租户级删除与冷热分层。
 - 对外通知：Webhook 订阅（完成/失败/SLA 违约），签名、重试与死信。
-- 数据保留与归档：Execution、事件、审计的保留期与冷热分层，主表不无限膨胀。
-- 开发者接入收口：OpenAPI、CLI/SDK 生产可用，2.0 前端复用同一 API。
-- LLM 治理强制：Token 预算硬限制、成本报表、模型/Prompt 变更审计。
+- 开发者接入收口：OpenAPI、CLI/SDK 生产可用，跨语言 Conformance Kit；2.0 前端复用同一 API。
+- LLM 治理强制：Token 预算硬限制、成本报表、模型/Prompt 变更审计；成本可按租户/工作流分摊。
 - Agent 恢复：L2 辅助默认开启，L3 受限自治可选开启。
 - 全量契约、集成、并发、故障、E2E、长稳测试。
 
@@ -267,7 +326,7 @@ flowchart LR
 | SAFE 场景恢复 p95 | ≤ 60s |
 | 消息丢失 | 保留期内为 0；超出保留期由对账修复 |
 
-### 3.7 v1.x 规模化
+### 3.8 v1.x 规模化
 
 - 按需求扩展 MQ/RPC 适配器；默认仍以 Redis 为主，不追求适配器数量。
 - 高级调度：租户配额、预留、公平性、成本感知、多集群。
@@ -279,7 +338,7 @@ flowchart LR
 - 插件/适配器 SDK、运行分析、容量预测。
 - 多地域部署按需求评估，不作为 1.0 前置条件。
 
-### 3.8 v2.0 可视化编排
+### 3.9 v2.0 可视化编排
 
 **定位**：独立可视化编排与运行视图，复用 1.x 的定义与执行语义。
 
@@ -302,19 +361,21 @@ flowchart LR
 - 2.0 不改变执行面协议；旧 YAML 工作流可继续运行。
 - 可视化编辑器不是第二个执行引擎。
 
-### 3.9 NF 与版本映射
+### 3.10 NF 与版本映射
 
 | 版本 | 主要 Phase / NF | 说明 |
 |---|---|---|
 | v0.1 | Phase 0：NF-000 ~ NF-010；Phase 1：NF-011 ~ NF-023 部分；Phase 2：NF-024 ~ NF-027；Phase 3：NF-034 ~ NF-042（测试执行器） | 定义、持久化、校验、基础 DAG 推进 |
 | v0.2 | NF-028 ~ NF-033；NF-037 ~ NF-042 对接执行面；NF-043；NF-044 ~ NF-051；NF-052 ~ NF-061；NF-062 ~ NF-071；NF-072 ~ NF-081 最小子集；NF-082 ~ NF-090 部分；NF-123 ~ NF-132 的 Redis 适配器 | MVP 闭环 |
 | v0.3 | NF-072 ~ NF-081 收口；NF-082 ~ NF-090 收口；NF-091 ~ NF-103 部分；NF-104 ~ NF-109；NF-133 ~ NF-141 部分；NF-178 ~ NF-184 | 可靠执行 + 不可信执行准入 |
-| v0.5 | NF-037 ~ NF-043 增强；NF-110 ~ NF-117；NF-118 ~ NF-122；NF-133 ~ NF-141 收口；NF-150 ~ NF-158 部分；NF-159 ~ NF-165 部分；NF-166 ~ NF-177 部分；新增调度触发任务组 | Alpha |
-| v0.9 | NF-123 ~ NF-132 收口；NF-142 ~ NF-149；NF-150 ~ NF-158 收口；NF-159 ~ NF-165 收口；NF-166 ~ NF-177 收口 | Beta |
-| v1.0 | 生产验收与加固；补齐回填、SLA、多租户、Worker 池等生产必需能力 | GA |
+| v0.4 | Phase 20：NF-185 ~ NF-196 | 执行语义与运行历史 |
+| v0.5 | Phase 21：NF-197 ~ NF-208；NF-037 ~ NF-043 增强；NF-110 ~ NF-117；NF-118 ~ NF-122；NF-133 ~ NF-141 收口；NF-150 ~ NF-158 部分；NF-159 ~ NF-165 部分；NF-166 ~ NF-177 部分 | Alpha |
+| v0.9 | Phase 22：NF-209 ~ NF-218；Phase 23：NF-219 ~ NF-230；NF-123 ~ NF-132 收口；NF-142 ~ NF-149；NF-150 ~ NF-158 收口；NF-159 ~ NF-165 收口；NF-166 ~ NF-177 收口 | Beta |
+| v1.0 | Phase 24：NF-231 ~ NF-240；生产验收与加固；补齐回填、SLA、多租户、Worker 池等生产必需能力 | GA |
+| v1.x | 规模化与差异化能力；Phase 24 收口 | 规模化 |
 | v2.0 | 新增可视化编辑器任务组 | 2.0 |
 
-同一 NF 可跨版本增量交付；表中标注的是首批交付与收口版本。Agent 恢复顾问、调度触发/回填/SLA、多租户与配额、LLM 治理、Webhook、OpenAPI/CLI/SDK、数据保留归档、Saga 补偿、质量门禁、A2A 适配与可视化编辑器需要新增任务编号，待确认后再写入 development-plan；MQ/RPC 适配器仅在明确需求触发时新增，不擅自扩展现有 NF 编号。
+同一 NF 可跨版本增量交付；表中标注的是首批交付与收口版本。Phase 20 ~ Phase 24（NF-185 ~ NF-240）已作为 2026-12-05 增补写入 development-plan；后续新增任务编号仍须先确认，不擅自扩展现有 NF 范围。MQ/RPC 适配器仅在明确需求触发时新增。
 
 ## 4. 通信演进
 
@@ -710,10 +771,12 @@ flowchart TD
 ### 8.5 容量与背压
 
 - 限制单实例在途消息、并发调度数、Outbox 批量大小。
-- 监控 Outbox、消费组、READY 队列、恢复队列积压。
-- 支持租户配额、工作流并发上限、全局并发上限。
-- 过载时优先保证已授权任务，降级新任务与低优先级任务。
-- 不允许无限重试与无界内存队列。
+- 监控 Outbox、消费组、READY 队列、恢复队列、定时器与 Incident 积压。
+- 采用分层队列 + WFQ/DRF + 配额，避免单一优先级导致饥饿；对紧急租户保留容量。
+- 支持租户配额、工作流并发上限、taskType/Agent 并发上限、全局并发上限。
+- 资源匹配不止计数：覆盖 CPU、内存、GPU、VRAM、沙箱能力与拓扑约束。
+- 过载时优先保证已授权任务，降级新任务与低优先级任务；必要时拒绝准入而非无限排队。
+- 不允许无限重试与无界内存队列；毒消息进入 Incident/DLQ，不阻塞正常队列。
 
 ## 9. 契约与兼容性
 
@@ -729,16 +792,25 @@ flowchart TD
 
 | 维度 | 验收项 |
 |---|---|
-| 功能 | YAML 复杂 DAG、Cron/事件触发、回填、SLA、Assignment、Lease/Fencing、恢复、人工介入、Artifact 引用 |
-| 可靠性 | 重复、丢失、乱序、旧实例复活、Redis/PG 故障、Outbox 重放 |
-| HA | 多副本、故障转移、滚动升级、无脑裂、无重复有效授权 |
-| 安全 | 认证、授权、租户隔离、Secret、TLS、限流、审计、依赖扫描、沙箱准入与执行证明 |
-| 可观测 | 指标、日志、Trace、告警、仪表盘、恢复审计 |
-| 运维 | 备份恢复、容量规划、升级回滚、运行手册、故障演练 |
-| 成本与保留 | Token 预算、按租户成本报表、数据保留与归档演练 |
-| 性能 | 调度延迟、Outbox 延迟、消费积压、恢复时延、长稳 |
-| 契约 | Schema 校验、Fixtures、跨语言契约测试、版本兼容 |
+| 功能 | YAML 复杂 DAG、Cron/事件/资产触发、回填、SLA、Assignment、Lease/Fencing、恢复、人工介入、Artifact 引用 |
+| 执行语义 | 输入/输出、参数映射、结果持久化、大产物引用、事件时间线、Incident、重放基础 |
+| 可靠性 | 重复、丢失、乱序、旧实例复活、Redis/PG 故障、定时器丢失、Outbox/死信重放 |
+| HA | 多副本、故障转移、滚动升级、无脑裂、无重复有效授权、后台任务所有权 |
+| 安全 | 认证、授权、租户隔离、Secret、TLS、mTLS/SPIFFE、策略引擎、限流、审计、依赖扫描、沙箱准入与执行证明 |
+| 可观测 | OpenTelemetry 指标、日志、Trace、SLO、错误预算、告警、仪表盘、恢复审计 |
+| 运维 | 备份恢复、PITR、容量规划、升级回滚、运行手册、故障演练 |
+| 成本与保留 | Token/算力预算、按租户成本报表、数据保留与归档演练、租户级删除 |
+| 性能 | 调度延迟、Outbox 延迟、消费积压、恢复时延、公平性、长稳 |
+| 契约 | Schema 校验、Fixtures、跨语言契约测试、版本兼容、OpenAPI/AsyncAPI |
 | 文档 | API、部署、运维、集成、升级、限制与边界 |
+
+### 10.1 一票否决门槛
+
+无论版本号如何推进，以下三条不满足，不得把版本称为 1.0：
+
+1. **崩溃一致性**：任意时刻杀死 NeoFlow、NeoTask、Redis，或切换 PostgreSQL 主备，不产生重复有效执行授权，状态最终收敛。
+2. **执行语义完整性**：100 节点、扇出/扇入、条件、汇聚、重试、超时、子流程、人工等待、大产物可以被表达、执行、重放。
+3. **运行可诊断性**：任一次运行都能仅凭事件时间线、Trace 与审计记录定位问题，不需要连数据库手工排查。
 
 ## 11. 待确认决策
 
@@ -759,6 +831,12 @@ flowchart TD
 | D-13 | 竞品借鉴边界 | 借鉴能力，不照搬产品形态 | 防止范围膨胀 |
 | D-14 | A2A/MCP 边界 | 内部链路不用 A2A；A2A 仅 1.x 北向适配，MCP 归执行面 | 防止双协议成本与控制权稀释 |
 | D-15 | 沙箱归属 | 运行时归 NeoTask；NeoFlow 只做策略透传、准入与证明审计 | 防止控制面执行不可信代码导致全租户沦陷 |
+| D-16 | 运行数据模型 | 输入/输出显式建模；小结果存 JSON，大结果存 Artifact 引用 | 决定 DAG 能否表达数据依赖 |
+| D-17 | 运行历史 | append-only `run_events` + 快照；先诊断与重放基础，后完整时间旅行 | 决定可诊断性、审计与重放能力 |
+| D-18 | 持久化定时器 | PostgreSQL `workflow_timers`，按到期批量抢占 | 决定长等待、SLA、Cron 的精度与成本 |
+| D-19 | Worker 版本 | 在途运行固定 taskType/worker 版本；升级走 drain + 灰度 | 防止执行面升级破坏在途运行 |
+| D-20 | 公平调度 | 分层队列 + WFQ/DRF + 配额 + 优先级老化 | 决定多租户下是否饥饿与互相干扰 |
+| D-21 | 身份与策略 | OIDC/JWT + mTLS/SPIFFE + OPA/CEL，服务端强制执行 | 决定零信任与配额/恢复自治的统一入口 |
 
 ## 12. 成熟产品借鉴与功能取舍
 
@@ -766,25 +844,32 @@ flowchart TD
 
 | 产品/类别 | 可借鉴能力 | 对 NeoFlow 的取舍 | 版本 |
 |---|---|---|---|
-| Temporal | 持久化执行、确定性重放、Activity 隔离、定时器、版本兼容 | 借鉴持久状态机、执行版本固定、数据库定时器与恢复历史；不把代码定义工作流作为主入口 | v0.3 ~ v1.0 |
-| Apache Airflow | Cron、回填/补跑、catch-up、SLA、重试、任务日志 | 借鉴定时触发、回填、SLA、参数化运行、任务日志；不采用 Python-only DAG | v0.5 ~ v1.0 |
+| Temporal | 持久化执行、事件历史、确定性重放、Worker Versioning、Schedules、Signals/Updates、Continue-as-New | 借鉴事件史、执行版本固定、持久化定时器与运行重放；不把代码定义工作流作为主入口 | v0.4 ~ v1.0 |
+| Apache Airflow | Cron、回填/补跑、catch-up、SLA、Assets 数据触发、Dynamic Task Mapping、Pools、Deferrable Operators | 借鉴定时/资产触发、回填、SLA、动态扇出、池化并发与长等待；不采用 Python-only DAG | v0.5 ~ v1.0 |
 | Kestra | 声明式 YAML、触发器、命名空间、回填、插件 | 验证 YAML-first 方向；借鉴触发器、命名空间/租户、回填 | v0.5 ~ v1.0 |
 | Dagster | 资产/分区、血缘、数据质量、新鲜度 | 借鉴分区回填、Artifact 血缘、新鲜度/SLA 检查；不做完整数据资产目录 | v1.x |
 | Prefect | 动态流程、重试、缓存、并发限制、Work Pool、人工审核 | 借鉴并发限制、幂等缓存、Worker/能力池、人工审核 | v0.5 ~ v1.0 |
-| Argo Workflows | 容器原生 DAG、suspend/resume、退出处理器、Artifact、Cron | 借鉴暂停/恢复、清理钩子、Artifact 引用、Cron；不绑定 Kubernetes | v0.5 ~ v1.0 |
+| Argo Workflows | 容器原生 DAG、suspend/resume、Exit Handler、Synchronization（Mutex/Semaphore）、Memoization、Artifact、Cron、TTL/GC | 借鉴清理钩子、跨运行同步、结果缓存、暂停/恢复、Artifact 与 Cron；不绑定 Kubernetes | v0.4 ~ v1.0 |
+| AWS Step Functions | Choice/Map/Wait、Activity Heartbeat、Standard/Express | 借鉴条件、动态 Map、持久等待与心跳语义；不绑定 AWS | v0.4 ~ v0.5 |
+| Netflix Conductor | 动态 Fork、Isolation Group、Rate Limit、Task Domain | 借鉴隔离组、速率限制与动态分支；不引入其 JSON DSL | v0.9 ~ v1.x |
+| Camunda / Zeebe | 人工任务、消息/信号关联、Incident、DMN、定义版本 | 借鉴人工任务、消息关联、Incident 管理与决策表 | v0.4 ~ v1.0 |
 | DolphinScheduler | 可视化 DAG、多租户、回填、SLA、Worker 分组、权限 | 借鉴多租户、Worker 分组、回填、SLA；可视化放 2.0 | v1.0 / v2.0 |
-| Camunda / Zeebe | 人工任务、消息/信号、事件关联、Incident、版本 | 借鉴人工任务、消息关联、Incident 管理、定义版本 | v0.5 ~ v1.0 |
 | n8n / Dify / Windmill | 可视化画布、模板、节点库、调试、运行历史、子流程 | 借鉴 2.0 画布、模板、调试/回放、AI 辅助草稿；不做任意脚本节点与连接器市场 | v2.0 |
 | DataWorks / SchedulerX | AI 诊断、批量重跑、基线/SLA、实例诊断 | 借鉴 Recovery Advisor、批量操作、SLA/基线；AI 不持有执行授权 | v0.5 ~ v1.0 |
+| OpenLineage | Job/Run/Dataset 血缘事件模型 | 作为 Artifact 血缘的交换格式参考，不引入完整数据平台 | v1.x |
+| OpenTelemetry | Trace/Metrics/Logs 语义约定与跨服务传播 | 作为可观测统一标准，贯穿 Outbox、Redis、NeoTask 与 Agent 调用 | v0.5 ~ v0.9 |
+| OPA / SPIFFE | 策略即代码、工作负载身份 | 统一准入、配额、恢复自治与零信任身份 | v0.9 |
 
 ### 12.1 建议直接纳入版本
 
 | 版本 | 新增能力 |
 |---|---|
 | v0.3 | 沙箱策略透传与调度准入、无可用沙箱实例时 fail-closed、执行证明校验与审计 |
-| v0.5 | Cron/事件触发、参数化运行、计划暂停；人工介入作为持久信号；节点级重试/超时；运行历史与日志；OpenAPI/CLI 初版 |
-| v1.0 | 回填/补跑/catch-up；SLA/基线告警；多租户与配额；Worker/能力池；批量重跑与取消；Artifact 血缘；RBAC/审计；从失败节点重跑；Webhook 订阅；数据保留与归档；LLM 成本与版本治理 |
-| v1.x | 分区回填、动态扇出、跨工作流触发、成本感知、多集群、插件 SDK；Saga 补偿；Agent 质量门禁；A2A 北向适配（按需） |
+| v0.4 | 运行输入、节点输入/输出、结果持久化、Artifact 引用、运行事件史、持久化定时器、Incident/DLQ 重放、Worker/任务版本、节点结果缓存 |
+| v0.5 | 条件边、`ANY_SUCCESS`/`N_OF_M`、动态扇出、子工作流、同步原语、Exit Handler；Cron/事件/资产触发、参数化运行、计划暂停、backfill；人工任务表单与消息关联；OpenAPI/CLI 初版；OTel Trace 基线 |
+| v0.9 | WFQ/DRF 公平调度、分层配额、优先级老化、隔离组、GPU/VRAM 资源模型、准入与背压；OIDC/JWT、mTLS/SPIFFE、RBAC/ABAC、OPA/CEL；OpenTelemetry 指标/Trace、SLO；OpenAPI 3.1 与多语言 SDK |
+| v1.0 | 回填/补跑/catch-up；SLA/基线告警；多租户与配额；Worker/能力池；批量重跑与取消；Artifact 血缘；运行重放与从失败节点重跑；Webhook 订阅；数据保留、PITR 与归档；LLM/算力成本治理 |
+| v1.x | 分区回填、动态扇出增强、跨工作流触发、成本感知、多集群、插件 SDK、Worker SDK；Saga 补偿；Agent 质量门禁；A2A 北向适配（按需） |
 | v2.0 | 画布、模板/节点库、AI 辅助生成草稿、单步调试、运行回放、协作与权限 |
 
 ### 12.2 明确不照搬
@@ -799,7 +884,7 @@ flowchart TD
 
 ## 13. 与现有文档关系
 
-- [development-plan.md](development-plan.md)：NF-000 ~ NF-177 的任务编号与阶段定义保持稳定；本文件提供版本映射，不重新编号。
+- [development-plan.md](development-plan.md)：NF-000 ~ NF-184 的既有任务编号与阶段定义保持稳定；Phase 20 ~ Phase 24（NF-185 ~ NF-240）为 2026-12-05 增补，不重新编号既有任务。本文件提供版本映射。
 - [orchestrator-evolution.md](orchestrator-evolution.md)：早期“Redis 作为唯一状态权威”的独立编排服务草案，已被本路线图取代；Redis 仅保留传输/缓存角色。
 - [communication-protocol.md](communication-protocol.md)：已废弃的 Redis 专用草案，不作为实现依据。
 - [architecture.md](architecture.md)：分层与端口原则继续有效。
@@ -807,12 +892,13 @@ flowchart TD
 
 ## 14. 下一步
 
-1. 确认第 11 节 D-01 ~ D-14 的默认决策，特别是 Redis 唯一传输、MQ/RPC 仅保留端口、A2A 仅北向适配。
+1. 确认第 11 节 D-01 ~ D-21 的默认决策，特别是运行数据模型、运行事件史、持久化定时器、Worker 版本、公平调度与零信任身份。
 2. 冻结 v0.1 范围：契约基线、PostgreSQL 迁移与 Repository、YAML v1alpha1 校验、基础 DAG 引擎（测试执行器）；Transport 端口与 Redis Streams 最小验证归 v0.2。
-3. 在 development-plan 中增加版本映射列或附录，不改变 NF 编号。
-4. 与 NeoTask 对齐 Redis Streams 键布局、消费组、心跳与联调 Fixture。
-5. 按第 12 节的功能取舍，把 Cron/事件触发、回填/SLA、多租户、Worker 池等能力拆成独立 NF 任务后再实现。
-6. 确认后按 AGENTS.md 单任务推进，不并行铺开多个 Phase。
+3. 按第 10.1 节的三条硬门槛建立验收基线；不满足前不提升 1.0。
+4. 优先启动 v0.3 可靠执行收口，再进入 v0.4 执行语义与运行历史；不得跳过 v0.3 直接做复杂 DAG。
+5. 在 Shared Contracts 中增加运行输入、结果、事件、Incident 与 Worker 版本字段，再实现 Phase 20。
+6. 与 NeoTask 对齐 Redis Streams 键布局、消费组、心跳、执行版本与联调 Fixture。
+7. 按 AGENTS.md 单任务推进，不并行铺开多个 Phase。
 
 ---
 

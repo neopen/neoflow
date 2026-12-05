@@ -1,6 +1,6 @@
 # 状态机
 
-**版本**：v1.0
+**版本**：v1.1
 
 NeoFlow 的所有生命周期状态变更都必须经过状态机校验。禁止通过直接更新数据库字段绕过状态机。
 
@@ -128,6 +128,9 @@ Lease 与 Assignment 同步：`ACTIVE → EXPIRED`（完成或接受超时），
 | HumanInteraction | PENDING, SUBMITTED, TIMED_OUT, CANCELLED | 等待人工不占用 Worker |
 | NodeExecution 扩展 | WAITING_HUMAN, RECOVERING, RETRY_WAIT | 人工介入与恢复阶段引入 |
 | Assignment 扩展 | SUPERSEDED | 恢复时旧授权被新授权取代 |
+| Incident | OPEN, ACKNOWLEDGED, RESOLVED, CANCELLED | 毒消息/不可重放失败进入 OPEN；处理动作 retry/skip/terminate 必须走状态机并审计 |
+| WorkflowTimer | SCHEDULED, FIRED, CANCELLED | 到期只允许触发一次；取消后不得再唤醒运行 |
+| WorkerVersion | ACTIVE, DRAINING, RETIRED | 在途运行固定版本；DRAINING 停止接新任务，RETIRED 不再注册 |
 
 ## 8. 新增状态机的步骤
 

@@ -10,15 +10,16 @@
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
 
-## 实施状态（2026-12-04）
+## 实施状态（2026-12-05）
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
+| Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
 | v0.2 功能 | 已完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度 |
 | v0.2 环境验证 | 待执行 | 真实 PostgreSQL/Redis 双实例与故障演练 |
-| Phase 9 之后 | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
 
@@ -1752,6 +1753,123 @@ neoflow/
 
 ---
 
+## Phase 20：Execution Semantics & Run History（v0.4）
+
+目标：让 DAG 具备显式数据传递、结果持久化、可审计运行时间线与可重建状态；这是复杂 DAG 与运行重放的前置条件。
+
+任务：
+
+- NF-185：Run Input Contract。定义 Workflow 输入参数 Schema，启动运行时冻结输入快照并校验；需要先扩 Shared Contracts。
+- NF-186：Node I/O Schema。节点声明 `inputs`、`outputs`、`params`，限制数量与字节大小，禁止隐式共享内存。
+- NF-187：Parameter Mapping。使用受限 CEL 完成输入映射、输出选择与条件取值；禁止任意脚本、网络与副作用。
+- NF-188：Node Result Store。小结果存 JSON，大结果只存 Artifact 引用；按 Schema 校验并执行保留策略。
+- NF-189：Run Event History。新增 append-only `run_events`，记录运行/节点状态迁移、授权、租约、重试、结果与人工操作。
+- NF-190：Run Timeline & Rebuild。提供按运行查询时间线；基于定义快照与事件重建状态，先用于诊断与单步查看。
+- NF-191：Durable Timers。新增 `workflow_timers`，支持超时、SLA、延迟重试与人工等待；重启与主备切换后不丢失。
+- NF-192：Incident Model。失败达到阈值或不可重放时进入 Incident，支持重试、跳过、终止、转人工与审计。
+- NF-193：DLQ Replay。Outbox/死信受控重放，必须幂等、可审计、可限速，不得绕过状态机。
+- NF-194：Worker / Task Version。引入 `worker_version` 与 `task_type_version`，定义兼容矩阵、固定版本、drain 与灰度升级。
+- NF-195：Node Result Cache。仅对显式声明可缓存的节点启用，键包含定义版本、任务版本与输入摘要。
+- NF-196：Execution Semantics Acceptance。覆盖 20+ 节点数据 DAG、大结果、定时器重启、重复/迟到结果与版本升级。
+
+依赖：
+
+- 先完成 Phase 7/9/10/13 的 Lease 续租、Recovery、Checkpoint 与 Outbox 重试。
+- NF-185 ~ NF-188 先扩 Shared Contracts；NF-189 依赖 NF-185/188；NF-191 依赖 NF-189；NF-194 依赖 NF-188。
+
+验收：
+
+- 节点输入/输出可追踪、可校验，大结果不进入主表与消息体。
+- 杀死控制面或执行面后，事件时间线完整，运行状态可由快照与事件重建。
+- 定时器跨重启不丢失；重复结果、迟到结果与旧版本结果被拒绝。
+- Worker 滚动升级期间在途运行不因实现版本变化失败。
+
+## Phase 21：Triggers, Human & Compensation（v0.5）
+
+目标：补齐复杂 DAG 的触发、人工协作与清理语义，保持 YAML 为唯一编排入口。
+
+任务：
+
+- NF-197：Cron Schedules。时区/DST、暂停/恢复、错过窗口策略与计划审计。
+- NF-198：Event & Asset Triggers。事件过滤、资产/数据集触发、去重与幂等键。
+- NF-199：Backfill / Catch-up。按时间窗补跑，限制并发与影响面，保留审计。
+- NF-200：Trigger Concurrency Policy。allow/forbid/replace/queue 策略与参数覆盖。
+- NF-201：Dynamic Fan-out / Map。运行期按输入展开子任务，设置上限与失败策略。
+- NF-202：Synchronization Primitives。跨运行 Mutex/Semaphore，避免共享资源并发冲突。
+- NF-203：Exit Handler / Cleanup。成功、失败、取消与超时后的统一清理与补偿钩子。
+- NF-204：Human Task Form。表单 Schema、候选组、认领、提交与超时策略。
+- NF-205：Human Escalation & SLA。提醒、升级、转派与超时处理。
+- NF-206：External Signal / Message Correlation。按业务键唤醒等待中的运行，禁止绕过状态机。
+- NF-207：Artifact Lineage Basic。记录节点输入/输出与产物的最小血缘，参考 OpenLineage 模型。
+- NF-208：Trigger & Automation Audit。触发、backfill、人工操作与自动化的审计与指标。
+
+依赖：NF-197 ~ NF-200 依赖 Phase 20 的定时器与运行输入；NF-201 ~ NF-203 与既有 NF-037 ~ NF-043 协同；NF-204 ~ NF-206 是既有 NF-110 ~ NF-117 的增强；NF-207 依赖 NF-188。
+
+验收：100+ 节点、条件/汇聚/动态扇出、人工等待、Cron/事件/资产触发与 backfill 行为确定；72 小时稳定性通过。
+
+## Phase 22：Scheduling Fairness & Resource Model（v0.9）
+
+目标：多租户下不饥饿、不互相拖垮，并能按真实资源与隔离要求调度。
+
+任务：
+
+- NF-209：Hierarchical Queue。租户/工作流/taskType 分层队列与公平出队。
+- NF-210：WFQ / DRF。加权公平与主导资源公平，支持权重与上限。
+- NF-211：Priority Aging。优先级老化与饥饿检测，避免低优先级永久等待。
+- NF-212：Tenant / Workflow / Task Quota。配额、突发额度与超限拒绝。
+- NF-213：Reservation & Preemption。预留容量与受限抢占，保护已授权任务。
+- NF-214：Isolation Group。按租户/任务域隔离，限制故障与噪声扩散。
+- NF-215：Resource Model。CPU/内存请求与容量槽位，支持装箱与约束匹配。
+- NF-216：GPU / VRAM Capacity。GPU 型号、显存、拓扑与独占/共享策略。
+- NF-217：Admission Control & Backpressure。令牌桶、队列深度、过载降级与拒绝准入。
+- NF-218：Fairness & Capacity Tests。多租户压测、饥饿检测、资源碎片与抢占正确性。
+
+依赖：NF-209 ~ NF-214 依赖 Scheduler 现有 READY 队列；NF-215/216 依赖 Worker 能力与心跳资源报告；NF-217 依赖指标与配额。
+
+验收：多租户压测下无饥饿；GPU/VRAM 匹配正确；过载时保护已授权任务并拒绝新准入；不发生重复有效授权。
+
+## Phase 23：Identity, Policy & Observability（v0.9）
+
+目标：建立零信任身份、统一策略入口与端到端可观测，支撑生产多租户。
+
+任务：
+
+- NF-219：OIDC / JWT Authentication。服务端校验令牌，不再信任客户端租户头。
+- NF-220：mTLS / SPIFFE Workload Identity。控制面、执行面与 Agent 的工作负载身份。
+- NF-221：RBAC / ABAC。租户、角色、资源与动作级授权。
+- NF-222：Policy Engine。OPA/CEL 统一处理准入、配额、沙箱与恢复自治，决策留痕。
+- NF-223：Secret & Key Management。外部 Secret Manager/KMS，短期凭证与轮换。
+- NF-224：Audit Integrity。审计哈希链、WORM/导出与 SIEM 对接。
+- NF-225：OTel Trace Propagation。跨 Outbox、Redis、NeoTask 与 Agent 调用的上下文传播。
+- NF-226：Metrics & SLO。调度、Outbox、消费组、恢复、定时器、Incident 指标与错误预算。
+- NF-227：OpenAPI 3.1。完整描述公开 API、错误码、幂等键与分页。
+- NF-228：Multi-language SDK。Go/Python/Java SDK 与跨语言 Conformance Kit。
+- NF-229：Webhook Delivery。HMAC 签名、重试、死信与订阅管理。
+- NF-230：Security & Observability Acceptance。越权、缺失身份、策略拒绝、Trace 完整性与审计测试。
+
+验收：任一次运行可仅凭 Trace 与事件时间线定位跨服务故障；越权与策略拒绝可审计；SDK 通过一致性测试。
+
+## Phase 24：Verification, Governance & Lifecycle（v1.0 / v1.x）
+
+目标：把正确性、兼容性、性能与数据生命周期变成持续可验证的能力。
+
+任务：
+
+- NF-231：Deterministic Simulation Harness。可控时钟、网络与故障的确定性模拟。
+- NF-232：Property-based / Model-based Tests。对状态机、调度与幂等性做属性测试。
+- NF-233：Formal Models。用 TLA+/Alloy 验证 Lease、Fencing、Assignment 与恢复不变量。
+- NF-234：Chaos / Fault Matrix。实例、网络、Redis、PostgreSQL、定时器与旧实例复活。
+- NF-235：Contract Compatibility & Fuzzing。跨版本契约兼容、非法消息与模糊测试。
+- NF-236：Definition Lint & Breaking Change。语义 lint、差异检测、弃用与迁移建议。
+- NF-237：Performance & Capacity。调度延迟、Outbox、消费组、恢复与公平性基准。
+- NF-238：Data Lifecycle。分区、保留、归档、PITR、租户级删除与冷热分层。
+- NF-239：Plugin / Worker SDK。任务插件、Worker SDK 与 Conformance Kit。
+- NF-240：v1.x Design Gate。Saga/补偿、多集群/多地域、成本感知与 Agent 质量门禁的设计评审。
+
+验收：故障矩阵与长稳通过；正式模型覆盖关键不变量；契约兼容与性能基准进入 CI；数据保留与删除演练通过。
+
+---
+
 # 17. MVP 实施范围
 
 不建议第一阶段实现所有功能。
@@ -1901,6 +2019,11 @@ sequenceDiagram
 | NF-159 ~ NF-165 | Deployment & Operations | Phase 17 |
 | NF-166 ~ NF-177 | Integration & Fault Testing | Phase 18 |
 | NF-178 ~ NF-184 | Sandbox Admission & Attestation | Phase 19（跨 Phase 5/6，v0.3） |
+| NF-185 ~ NF-196 | Execution Semantics & Run History | Phase 20（v0.4） |
+| NF-197 ~ NF-208 | Triggers, Human & Compensation | Phase 21（v0.5） |
+| NF-209 ~ NF-218 | Scheduling Fairness & Resource Model | Phase 22（v0.9） |
+| NF-219 ~ NF-230 | Identity, Policy & Observability | Phase 23（v0.9） |
+| NF-231 ~ NF-240 | Verification, Governance & Lifecycle | Phase 24（v1.0 / v1.x） |
 
 任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
 
@@ -1943,6 +2066,15 @@ NeoFlow 的完成标准不是能够将任务发送给 NeoTask。
 29. 支持 Cron/事件触发、回填与 SLA 告警。
 30. 支持多租户、配额与 Worker/能力池。
 31. 支持 Redis Streams 传输与缓存，且缓存失效不影响正确性。
+32. 支持运行输入、节点输入/输出、结果持久化与大产物引用。
+33. 支持 append-only 运行事件史、时间线与状态重建。
+34. 支持持久化定时器、Incident 与死信重放。
+35. 支持 Worker/任务类型版本兼容与滚动升级。
+36. 支持公平调度、资源模型、准入与背压。
+37. 支持零信任身份、策略即代码与不可篡改审计。
+38. 支持 OpenTelemetry Trace/Metrics/SLO 与多语言 SDK。
+39. 支持数据保留、归档、PITR 与租户级删除。
+40. 支持故障矩阵、属性测试与关键不变量形式化验证。
 
 ---
 
@@ -1967,6 +2099,12 @@ NeoFlow 从零开始，应严格按照以下顺序推进：
 第八批：多实例高可用、Security、Observability。
 
 第九批：跨服务集成与故障测试。
+
+第十批：执行语义与运行历史（Phase 20），先于复杂 DAG。
+
+第十一批：触发/人工/补偿（Phase 21）与公平调度/资源模型（Phase 22）。
+
+第十二批：身份/策略/可观测（Phase 23）与验证/治理/生命周期（Phase 24）。
 
 其中，建议在第三批完成后就与 NeoTask 建立早期联调，不必等到所有模块开发完成。
 
