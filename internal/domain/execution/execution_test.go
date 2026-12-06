@@ -61,8 +61,21 @@ func TestNodeLifecycle(t *testing.T) {
 	if err := node.TransitionTo(NodeRunning, now); err != nil {
 		t.Fatalf("TransitionTo(RUNNING) error = %v", err)
 	}
+	if node.StartedAt == nil || !node.StartedAt.Equal(now) {
+		t.Fatalf("started_at = %v, want %v", node.StartedAt, now)
+	}
+	restarted := now.Add(2 * time.Minute)
+	if err := node.ResetTimeout(restarted); err != nil {
+		t.Fatalf("ResetTimeout() error = %v", err)
+	}
+	if node.StartedAt == nil || !node.StartedAt.Equal(restarted) {
+		t.Fatalf("reset started_at = %v, want %v", node.StartedAt, restarted)
+	}
 	if err := node.TransitionTo(NodeSucceeded, now); err != nil {
 		t.Fatalf("TransitionTo(SUCCEEDED) error = %v", err)
+	}
+	if err := node.ResetTimeout(now); err == nil {
+		t.Fatal("expected error resetting timeout on terminal node")
 	}
 	if !node.State.Terminal() {
 		t.Error("expected terminal node state")

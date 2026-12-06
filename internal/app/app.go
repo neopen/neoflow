@@ -215,6 +215,7 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		return nil, nil, nil, nil, err
 	}
 	executionService = executionService.WithLogger(logger)
+	executionService = executionService.WithDefaultTimeout(schedulerapp.DefaultOptions().TaskTimeout)
 	executionHandler, err := executionmsg.NewHandler(executionService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
@@ -310,6 +311,7 @@ func (a *App) Run(ctx context.Context) error {
 	if a.execution != nil {
 		go a.runAssignmentExpiry(runCtx)
 		go a.runLeaseExpiry(runCtx)
+		go a.runExecutionTimeout(runCtx)
 	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
@@ -392,6 +394,26 @@ func (a *App) runLeaseExpiry(ctx context.Context) {
 			}
 			if expired > 0 {
 				a.logger.Warn("stale leases expired", "count", expired)
+			}
+		}
+	}
+}
+
+func (a *App) runExecutionTimeout(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			timedOut, err := a.execution.ExpireTimedOutNodes(ctx, 100)
+			if err != nil {
+				a.logger.Warn("execution timeout scan failed", "error", err)
+				continue
+			}
+			if timedOut > 0 {
+				a.logger.Warn("execution timeouts expired", "count", timedOut)
 			}
 		}
 	}

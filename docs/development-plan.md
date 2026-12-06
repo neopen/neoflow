@@ -23,6 +23,7 @@
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
 | Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
+| 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录） | 未开始 | 恢复重排、Human Interaction、Reconciliation、HA、生产观测 |
@@ -1464,6 +1465,8 @@ neoflow/
 
 ## Phase 8：Execution Manager
 
+**状态**：部分实现。NF-082 ~ NF-087（状态机、进度、结果、失败、取消、超时）已交付；幂等、最终化与结果校验随执行面联调收口。
+
 目标：实现执行状态及结果管理。
 
 任务：
@@ -1784,7 +1787,7 @@ neoflow/
 
 依赖：
 
-- 先完成 Phase 7/9/10/13 的 Lease 续租、Recovery、Checkpoint 与 Outbox 重试。
+- 先完成 Phase 7/9/10/13 的 Lease 续租、自动恢复重排、Checkpoint 恢复上下文与 Outbox 重试。
 - 跨面依赖：Phase 25 的 NF-243/246/248 必须先于或并行于结果、checkpoint 与版本字段落地。
 - NF-185 ~ NF-188 先扩 Shared Contracts；NF-189 依赖 NF-185/188；NF-191 依赖 NF-189；NF-194 依赖 NF-188。
 

@@ -124,6 +124,7 @@ type NodeExecutionRepository interface {
 	Get(ctx context.Context, id string) (*execution.NodeExecution, error)
 	ListByRun(ctx context.Context, runID string) ([]*execution.NodeExecution, error)
 	ListReady(ctx context.Context, now time.Time, limit int) ([]*execution.NodeExecution, error)
+	ListTimedOut(ctx context.Context, now time.Time, defaultTimeout time.Duration, limit int) ([]*execution.NodeExecution, error)
 	Update(ctx context.Context, item *execution.NodeExecution, expectedRevision uint64) error
 }
 

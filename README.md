@@ -50,6 +50,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements. NeoTask itself has no NeoFlow consumer/reporter yet; the adapter is planned for v0.2.1.
 - **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
 - **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored, and cancel/pause/resume requests are dispatched as fenced control messages with ACK/result tracking
+- **Execution timeout backstop** — running nodes are terminated as `TIMED_OUT` after their configured or default timeout; late results are rejected, and resuming a paused run restarts the timeout clock
 - **Checkpoint ingestion** — execution-plane checkpoint references are validated against the active assignment, lease, running generation, and monotonic sequence; targeted acknowledgements are emitted through the outbox
 - **Recovery decisions** — recovery requests are recorded idempotently; terminal executions return `ABORT`, other cases safely default to `MANUAL` until replay safety is implemented, and decisions are outboxed to the reporting worker
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
@@ -60,7 +61,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 
 > **Status**
 >
-> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. v0.3 slices delivered so far include sandbox admission, outbox retry/dead-letter, active lease expiry, fenced cancel/pause/resume control, checkpoint report/acknowledgement, and recovery recording with safe decisions.
+> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. v0.3 slices delivered so far include sandbox admission, outbox retry/dead-letter, active lease expiry, execution timeout finalization, fenced cancel/pause/resume control, checkpoint report/acknowledgement, and recovery recording with safe decisions.
 >
 > **This is not an end-to-end release yet.** NeoTask 1.x has no NeoFlow consumer/reporter, and NeoTask 2.0's execution-plane integration is still deferred. The current two-instance loop is validated with a contract-compatible worker stand-in. Real NeoTask integration, contract 0.3.0, and cross-repo closure are tracked as v0.2.1 / Phase 25.
 >
@@ -128,6 +129,7 @@ timeline
     section v0.3 (In Progress)
         Reliable Execution : Sandbox admission and attestation
                            : Lease expiry and renewal
+                           : Execution timeout and finalization
                            : Control and checkpoint ACK
                            : Recovery records and safe decisions
                            : Restart recovery and safe reassignment

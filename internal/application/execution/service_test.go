@@ -555,6 +555,80 @@ func TestExpireStaleLeaseFailsRunWhenAttemptsExhausted(t *testing.T) {
 	}
 }
 
+func TestExpireTimedOutNodeFailsRun(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	node := view.Nodes[0]
+	if node.StartedAt == nil {
+		t.Fatalf("node started_at = nil")
+	}
+	started := time.Now().UTC().Add(-time.Minute)
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		current, err := store.Nodes().Get(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+		expected := current.Revision
+		current.Timeout = time.Second
+		current.StartedAt = &started
+		return store.Nodes().Update(ctx, current, expected)
+	}); err != nil {
+		t.Fatalf("timeout fixture update: %v", err)
+	}
+
+	timedOut, err := fx.service.ExpireTimedOutNodes(ctx, 10)
+	if err != nil || timedOut != 1 {
+		t.Fatalf("ExpireTimedOutNodes() = %d, %v", timedOut, err)
+	}
+	view, err = fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeTimedOut {
+		t.Fatalf("node a state = %s, want TIMED_OUT", view.Nodes[0].State)
+	}
+	if view.Run.State != execution.RunFailed {
+		t.Fatalf("run state = %s, want FAILED", view.Run.State)
+	}
+	if applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	}); err != nil || applied {
+		t.Fatalf("late result = %v, %v; want ignored", applied, err)
+	}
+	var found bool
+	for _, message := range fx.store.OutboxMessages() {
+		if message.Type != EventWorkflowFailed {
+			continue
+		}
+		var payload struct {
+			RejectionCode string `json:"rejection_code"`
+		}
+		if err := json.Unmarshal(message.Payload, &payload); err != nil {
+			t.Fatalf("decode workflow event: %v", err)
+		}
+		if payload.RejectionCode == "EXECUTION_TIMEOUT" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("expected EXECUTION_TIMEOUT workflow failure event")
+	}
+}
+
 func expireAcceptedLease(t *testing.T, fx *fixture, assignmentID string) {
 	t.Helper()
 	past := time.Now().UTC().Add(-time.Minute)
@@ -704,12 +778,32 @@ func TestPauseAndResumeRunControlClosure(t *testing.T) {
 		t.Fatalf("workflow status = %s, want PAUSED", workflowItem.Status)
 	}
 
+	oldStart := time.Now().UTC().Add(-5 * time.Minute)
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		current, err := store.Nodes().Get(ctx, view.Nodes[0].ID)
+		if err != nil {
+			return err
+		}
+		expected := current.Revision
+		current.StartedAt = &oldStart
+		return store.Nodes().Update(ctx, current, expected)
+	}); err != nil {
+		t.Fatalf("pause timeout fixture update: %v", err)
+	}
+
 	resumed, err := fx.workflow.ResumeRun(ctx, "tenant-1", fx.workflowID, fx.run.Run.ID)
 	if err != nil {
 		t.Fatalf("ResumeRun() error = %v", err)
 	}
 	if resumed.Run.State != execution.RunRunning {
 		t.Fatalf("resumed run state = %s, want RUNNING", resumed.Run.State)
+	}
+	resumedView, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if resumedView.Nodes[0].StartedAt == nil || !resumedView.Nodes[0].StartedAt.After(oldStart) {
+		t.Fatalf("resumed started_at = %v, want after %v", resumedView.Nodes[0].StartedAt, oldStart)
 	}
 	resumeControl := latestControl(t, fx, "RESUME")
 	if resumeControl.Status != controldomain.StatusPending {

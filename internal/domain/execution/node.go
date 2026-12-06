@@ -34,6 +34,7 @@ type NodeExecution struct {
 	State             NodeState
 	Attempt           int
 	FencingToken      int64
+	StartedAt         *time.Time
 	Revision          uint64
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -129,6 +130,10 @@ func (n *NodeExecution) TransitionTo(next NodeState, now time.Time) error {
 		return err
 	}
 	n.State = next
+	if next == NodeRunning {
+		started := now.UTC()
+		n.StartedAt = &started
+	}
 	n.Revision++
 	n.UpdatedAt = now.UTC()
 	return nil
@@ -177,9 +182,28 @@ func (n *NodeExecution) Cancel(now time.Time) error {
 	return n.TransitionTo(NodeCancelled, now)
 }
 
+// ResetTimeout 在恢复执行后重新开始计时；暂停期间不计入执行超时。
+func (n *NodeExecution) ResetTimeout(now time.Time) error {
+	if n.State != NodeRunning {
+		return fmt.Errorf("execution: node %s is not running in state %s", n.NodeID, n.State)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("execution: timeout reset time must not be zero")
+	}
+	started := now.UTC()
+	n.StartedAt = &started
+	n.Revision++
+	n.UpdatedAt = started
+	return nil
+}
+
 // Clone 返回聚合副本。
 func (n *NodeExecution) Clone() *NodeExecution {
 	clone := *n
 	clone.SandboxPolicy = n.SandboxPolicy.Clone()
+	if n.StartedAt != nil {
+		started := *n.StartedAt
+		clone.StartedAt = &started
+	}
 	return &clone
 }

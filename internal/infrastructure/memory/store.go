@@ -477,6 +477,37 @@ func (r nodeExecutionRepository) ListReady(_ context.Context, now time.Time, lim
 	return items, nil
 }
 
+func (r nodeExecutionRepository) ListTimedOut(_ context.Context, now time.Time, defaultTimeout time.Duration, limit int) ([]*execution.NodeExecution, error) {
+	items := make([]*execution.NodeExecution, 0)
+	for _, item := range r.state.nodes {
+		if item.State != execution.NodeRunning || item.StartedAt == nil {
+			continue
+		}
+		run, exists := r.state.runs[item.RunID]
+		if !exists || run.State != execution.RunRunning {
+			continue
+		}
+		timeout := item.Timeout
+		if timeout <= 0 {
+			timeout = defaultTimeout
+		}
+		if item.StartedAt.Add(timeout).After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].StartedAt.Equal(*items[j].StartedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].StartedAt.Before(*items[j].StartedAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r nodeExecutionRepository) Update(_ context.Context, item *execution.NodeExecution, expectedRevision uint64) error {
 	existing, exists := r.state.nodes[item.ID]
 	if !exists || existing.RunID != item.RunID {

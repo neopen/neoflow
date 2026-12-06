@@ -105,7 +105,7 @@ stateDiagram-v2
 | `READY` | `RUNNING`、`CANCELLED` |
 | `RUNNING` | `READY`（失败重试或接受超时重派）、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT` |
 
-终态：`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。`RUNNING → READY` 仅由控制面在授权过期、执行失败且仍有重试次数时触发。
+终态：`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。`RUNNING → READY` 仅由控制面在授权过期、执行失败且仍有重试次数时触发。控制面超时扫描会把超过节点或默认超时的 `RUNNING` 节点置为 `TIMED_OUT` 并终止运行；暂停恢复后重新开始计时。
 
 ## 6. Assignment 与 Lease 状态（已实现）
 

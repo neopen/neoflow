@@ -29,15 +29,17 @@ const (
 	// EventWorkflowFailed 表示运行因节点失败或拒绝而终止。
 	EventWorkflowFailed = "workflow.failed"
 
-	subjectWorkflow = "workflow"
+	subjectWorkflow         = "workflow"
+	defaultExecutionTimeout = 10 * time.Minute
 )
 
 // Service 消费执行面确认与结果，维护节点、运行与工作流状态。
 type Service struct {
-	tx     ports.Transactor
-	ids    ports.IDGenerator
-	clock  ports.Clock
-	logger *slog.Logger
+	tx             ports.Transactor
+	ids            ports.IDGenerator
+	clock          ports.Clock
+	logger         *slog.Logger
+	defaultTimeout time.Duration
 }
 
 // NewService 构造执行结果服务。
@@ -46,11 +48,20 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 		return nil, errors.New("execution service: dependencies must not be nil")
 	}
 	return &Service{
-		tx:     tx,
-		ids:    ids,
-		clock:  clock,
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		tx:             tx,
+		ids:            ids,
+		clock:          clock,
+		logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		defaultTimeout: defaultExecutionTimeout,
 	}, nil
+}
+
+// WithDefaultTimeout 覆盖未在节点上声明超时时的控制面执行超时。
+func (s *Service) WithDefaultTimeout(timeout time.Duration) *Service {
+	if timeout > 0 {
+		s.defaultTimeout = timeout
+	}
+	return s
 }
 
 // WithLogger 注入结构化日志器；未注入时丢弃日志。
@@ -292,6 +303,70 @@ func (s *Service) ExpireStaleLeases(ctx context.Context, limit int) (int, error)
 		return 0, fmt.Errorf("expire stale leases: %w", err)
 	}
 	return expired, nil
+}
+
+// ExpireTimedOutNodes 将超过节点超时的运行节点置为 TIMED_OUT，并终止所属运行。
+func (s *Service) ExpireTimedOutNodes(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now()
+	timedOut := 0
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		listed, err := store.Nodes().ListTimedOut(ctx, now, s.defaultTimeout, limit)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range listed {
+			node, err := store.Nodes().Get(ctx, candidate.ID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					continue
+				}
+				return err
+			}
+			if node.State != execution.NodeRunning || node.StartedAt == nil {
+				continue
+			}
+			run, err := store.Runs().GetByID(ctx, node.RunID)
+			if err != nil {
+				return err
+			}
+			if run.State != execution.RunRunning {
+				continue
+			}
+			item, err := store.Workflows().Get(ctx, run.TenantID, run.WorkflowID)
+			if err != nil {
+				return err
+			}
+			expectedNode := node.Revision
+			if err := node.TransitionTo(execution.NodeTimedOut, now); err != nil {
+				return err
+			}
+			if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+				return err
+			}
+			s.logger.Warn("execution timeout exceeded",
+				"run_id", run.ID,
+				"node_execution_id", node.ID,
+				"node_id", node.NodeID,
+				"started_at", node.StartedAt,
+				"timeout", node.Timeout,
+				"default_timeout", s.defaultTimeout)
+			if err := s.failRunWithReason(ctx, store, run, item, now, FailureInfo{
+				Code:   "EXECUTION_TIMEOUT",
+				Reason: "execution timeout exceeded",
+			}); err != nil {
+				return err
+			}
+			timedOut++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("expire timed out nodes: %w", err)
+	}
+	return timedOut, nil
 }
 
 // HandleProgress 记录执行进度；迟于结果或乱序的进度被忽略。

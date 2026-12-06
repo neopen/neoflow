@@ -77,6 +77,18 @@ func TestMigrateIntegration(t *testing.T) {
 			t.Fatalf("outbox_messages column %s does not exist after migration", column)
 		}
 	}
+
+	var startedAtExists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'node_executions' AND column_name = 'started_at'
+		)`).Scan(&startedAtExists); err != nil {
+		t.Fatalf("check node started_at column: %v", err)
+	}
+	if !startedAtExists {
+		t.Fatal("node_executions column started_at does not exist after migration")
+	}
 }
 
 func TestSchemaConstraintsIntegration(t *testing.T) {

@@ -648,6 +648,23 @@ func (s *Service) ResumeRun(ctx context.Context, tenantID, workflowID, runID str
 		if err != nil {
 			return err
 		}
+		nodesByID := make(map[string]*execution.NodeExecution, len(nodes))
+		for _, node := range nodes {
+			nodesByID[node.ID] = node
+		}
+		for _, record := range assignments {
+			node := nodesByID[record.NodeExecutionID]
+			if node == nil || node.State != execution.NodeRunning {
+				continue
+			}
+			expectedNodeRevision := node.Revision
+			if err := node.ResetTimeout(now); err != nil {
+				return err
+			}
+			if err := store.Nodes().Update(ctx, node, expectedNodeRevision); err != nil {
+				return err
+			}
+		}
 		if err := s.appendControlRequests(ctx, store, assignments, "RESUME", now); err != nil {
 			return err
 		}

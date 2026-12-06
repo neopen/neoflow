@@ -2,7 +2,7 @@
 
 **版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：迁移 `0001`–`0011` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度、Outbox 重试/死信、控制请求、检查点引用与恢复记录；人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
+**当前状态**：迁移 `0001`–`0012` 已落地，覆盖定义、运行、节点执行（含开始时间）、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度、Outbox 重试/死信、控制请求、检查点引用与恢复记录；人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -12,7 +12,7 @@
 
 ## 2. 已落地的表
 
-由 `migrations/0001`–`0011` 创建并演进：
+由 `migrations/0001`–`0012` 创建并演进：
 
 | 表 | 用途 | 关键约束与字段 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | `workflow_nodes` | 节点定义 | 唯一 `workflow_version_id, node_id`；含 `execution_trust`、`sandbox_policy`、`priority`、`timeout_ms`、`max_attempts`、`retry_backoff_ms` |
 | `node_dependencies` | 节点依赖边 | 复合唯一，禁止自环 |
 | `workflow_runs` | 运行实例 | PK `id`；`workflow_id` 外键；同一工作流至多一个活动运行（部分唯一索引） |
-| `node_executions` | 节点运行实例 | 唯一 `run_id, node_id`；`revision` 乐观锁；含信任/沙箱、优先级、超时/重试、`available_at` 与 `progress_*` |
+| `node_executions` | 节点运行实例 | 唯一 `run_id, node_id`；`revision` 乐观锁；含信任/沙箱、优先级、超时/重试、`started_at`、`available_at` 与 `progress_*` |
 | `assignments` | 执行授权 | 部分唯一：同一 `node_execution_id` 至多一个 PENDING/ACCEPTED 授权；含 `accept_deadline_at`、信任/沙箱 |
 | `leases` | 租约 | FK `assignment_id`（唯一）；`status, expires_at` 索引 |
 | `fencing_counters` | 授权代际 | PK `scope_id`；数据库原子自增 |
