@@ -18,7 +18,10 @@ const (
 	TopicExecutionProgressIn    = "in:execution.progress"
 	TopicExecutionResultIn      = "in:execution.result"
 	TopicExecutionControlIn     = "in:execution.control"
-	TopicWorkflowEventsOut      = "out:workflow.events"
+	TopicExecutionCheckpointIn  = "in:execution.checkpoint"
+	// TopicExecutionCheckpointAckPrefix 后接 worker_instance_id，定向回执检查点确认。
+	TopicExecutionCheckpointAckPrefix = "out:execution.checkpoint.acknowledgement."
+	TopicWorkflowEventsOut            = "out:workflow.events"
 )
 
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
@@ -37,6 +40,8 @@ const (
 	TypeExecutionFailed    = "execution.failed"
 	TypeControlAck         = "control.acknowledgement"
 	TypeControlResult      = "control.result"
+	TypeCheckpointReported = "execution.checkpoint.persisted"
+	TypeCheckpointAck      = "execution.checkpoint.acknowledged"
 )
 
 // Shared Contracts Schema 标识。
@@ -54,4 +59,6 @@ const (
 	SchemaControlRequest      = "https://contracts.helpenx.com/schemas/control/control-request.schema.json"
 	SchemaControlAck          = "https://contracts.helpenx.com/schemas/control/control-acknowledgement.schema.json"
 	SchemaControlResult       = "https://contracts.helpenx.com/schemas/control/control-result.schema.json"
+	SchemaCheckpoint          = "https://contracts.helpenx.com/schemas/recovery/checkpoint.schema.json"
+	SchemaCheckpointAck       = "https://contracts.helpenx.com/schemas/recovery/checkpoint-acknowledgement.schema.json"
 )

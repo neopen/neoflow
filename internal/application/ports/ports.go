@@ -15,6 +15,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
@@ -40,6 +41,7 @@ type Store interface {
 	Assignments() AssignmentRepository
 	FencingTokens() FencingTokenRepository
 	Controls() ControlRepository
+	Checkpoints() CheckpointRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -148,6 +150,13 @@ type ControlRepository interface {
 	Get(ctx context.Context, controlID string) (*control.Request, error)
 	ListByRun(ctx context.Context, runID string) ([]*control.Request, error)
 	Update(ctx context.Context, item *control.Request, expectedRevision uint64) error
+}
+
+// CheckpointRepository 持久化执行面检查点引用，只追加不修改。
+type CheckpointRepository interface {
+	Create(ctx context.Context, item *recovery.Checkpoint) error
+	Get(ctx context.Context, checkpointID string) (*recovery.Checkpoint, error)
+	LatestByExecution(ctx context.Context, executionID string) (*recovery.Checkpoint, error)
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

@@ -39,6 +39,8 @@
 - 节点超时与基础重试：`timeout_ms`、`max_attempts`、`retry_backoff_ms` 进入定义与执行状态；执行失败在剩余次数内退回 READY 并按退避重新调度。
 - Assignment 接受超时扫描：超过 `accept_deadline_at` 未确认的授权置为 EXPIRED，节点退回 READY 重新匹配。
 - 执行进度：消费 `in:execution.progress`，运行视图返回百分比、阶段、消息与序号。
+- 检查点上报/确认：消费 `in:execution.checkpoint`，校验授权、租约、运行代际与单调序号；`execution_checkpoints` 持久化引用，确认经 Outbox 定向回执，重复上报返回相同结论或稳定拒绝错误码。
+- 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
 
 ### Changed
 

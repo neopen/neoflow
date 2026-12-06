@@ -19,6 +19,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 )
@@ -40,6 +41,7 @@ type state struct {
 	nodes       map[string]*execution.NodeExecution
 	assignments map[string]*assignment.Assignment
 	controls    map[string]*control.Request
+	checkpoints map[string]*recovery.Checkpoint
 	fencing     map[string]int64
 	published   map[string]struct{}
 }
@@ -55,6 +57,7 @@ func NewStore() *Store {
 		nodes:       make(map[string]*execution.NodeExecution),
 		assignments: make(map[string]*assignment.Assignment),
 		controls:    make(map[string]*control.Request),
+		checkpoints: make(map[string]*recovery.Checkpoint),
 		fencing:     make(map[string]int64),
 		published:   make(map[string]struct{}),
 	}}
@@ -75,6 +78,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		nodes:       cloneNodes(s.state.nodes),
 		assignments: cloneAssignments(s.state.assignments),
 		controls:    cloneControls(s.state.controls),
+		checkpoints: cloneCheckpoints(s.state.checkpoints),
 		fencing:     cloneCounters(s.state.fencing),
 		published:   cloneInbox(s.state.published),
 	}
@@ -111,6 +115,7 @@ func (t transaction) Runs() ports.RunRepository               { return runReposi
 func (t transaction) Nodes() ports.NodeExecutionRepository    { return nodeExecutionRepository(t) }
 func (t transaction) Assignments() ports.AssignmentRepository { return assignmentRepository(t) }
 func (t transaction) Controls() ports.ControlRepository       { return controlRepository(t) }
+func (t transaction) Checkpoints() ports.CheckpointRepository { return checkpointRepository(t) }
 func (t transaction) FencingTokens() ports.FencingTokenRepository {
 	return fencingTokenRepository(t)
 }
@@ -663,6 +668,47 @@ func (r controlRepository) Update(_ context.Context, item *control.Request, expe
 	return nil
 }
 
+type checkpointRepository struct {
+	state *state
+}
+
+func (r checkpointRepository) Create(_ context.Context, item *recovery.Checkpoint) error {
+	if _, exists := r.state.checkpoints[item.ID]; exists {
+		return fmt.Errorf("%w: checkpoint %s", ports.ErrAlreadyExists, item.ID)
+	}
+	for _, existing := range r.state.checkpoints {
+		if existing.ExecutionID == item.ExecutionID && existing.Sequence == item.Sequence {
+			return fmt.Errorf("%w: checkpoint sequence %s/%d", ports.ErrAlreadyExists, item.ExecutionID, item.Sequence)
+		}
+	}
+	r.state.checkpoints[item.ID] = item.Clone()
+	return nil
+}
+
+func (r checkpointRepository) Get(_ context.Context, checkpointID string) (*recovery.Checkpoint, error) {
+	item, exists := r.state.checkpoints[checkpointID]
+	if !exists {
+		return nil, fmt.Errorf("%w: checkpoint %s", ports.ErrNotFound, checkpointID)
+	}
+	return item.Clone(), nil
+}
+
+func (r checkpointRepository) LatestByExecution(_ context.Context, executionID string) (*recovery.Checkpoint, error) {
+	var latest *recovery.Checkpoint
+	for _, item := range r.state.checkpoints {
+		if item.ExecutionID != executionID {
+			continue
+		}
+		if latest == nil || item.Sequence > latest.Sequence {
+			latest = item
+		}
+	}
+	if latest == nil {
+		return nil, fmt.Errorf("%w: checkpoint for execution %s", ports.ErrNotFound, executionID)
+	}
+	return latest.Clone(), nil
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -745,6 +791,14 @@ func cloneCounters(source map[string]int64) map[string]int64 {
 	cloned := make(map[string]int64, len(source))
 	for key, value := range source {
 		cloned[key] = value
+	}
+	return cloned
+}
+
+func cloneCheckpoints(source map[string]*recovery.Checkpoint) map[string]*recovery.Checkpoint {
+	cloned := make(map[string]*recovery.Checkpoint, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
 	}
 	return cloned
 }

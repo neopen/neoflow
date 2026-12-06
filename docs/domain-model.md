@@ -70,6 +70,7 @@
 | Lease | 授权有效期、续租计数与代际 | assignment_id |
 | FencingCounter | 授权代际，由数据库原子自增 | node_execution_id 作用域 |
 | Sandbox Policy / Support / Attestation | 信任级别、沙箱策略、能力与执行证明；属于值对象而非聚合 | task / assignment / execution result |
+| Checkpoint | 执行面持久化状态的受控引用；校验授权代际、运行代际与单调序号，不含检查点内容 | execution / assignment / node_execution |
 
 规划中：
 
@@ -82,7 +83,6 @@
 | Incident | 毒消息、不可重放失败与人工处理动作 | workflow_run / node_execution |
 | WorkerVersion | Worker 实现版本、任务类型版本与兼容矩阵 | worker_instance |
 | PolicyDecision | 策略引擎的准入/配额/恢复决策留痕 | tenant / run / node_execution |
-| CheckpointRef | 恢复上下文引用 | node_execution |
 | RecoveryRecord | 恢复决策审计 | 新旧 assignment |
 | HumanInteraction | 人工介入 | node_execution |
 | ArtifactRef | 产物引用 | node_execution |

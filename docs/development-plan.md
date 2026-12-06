@@ -10,7 +10,7 @@
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
 
-## 实施状态（2026-12-05）
+## 实施状态（2026-12-06）
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
@@ -21,9 +21,10 @@
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租未实现 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED |
+| Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint） | 未开始 | Recovery、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
 
@@ -1036,7 +1037,7 @@ Agent 发起 Human Interaction Request 后：
 | neotask_instances | NeoTask 实例 |
 | worker_capabilities | 执行能力 |
 | resource_reports | 资源报告 |
-| checkpoints | Checkpoint 引用 |
+| execution_checkpoints | Checkpoint 引用（已落地） |
 | recovery_records | 恢复记录 |
 | human_interactions | 人工介入 |
 | artifacts | Artifact 元数据或引用 |
@@ -1518,6 +1519,8 @@ neoflow/
 
 ## Phase 10：Checkpoint Manager
 
+**状态**：部分实现。NF-104 ~ NF-106（引用、注册、校验）已交付；版本、生命周期与恢复上下文待补。
+
 目标：管理 Checkpoint 引用及恢复上下文。
 
 任务：
@@ -1531,10 +1534,10 @@ neoflow/
 
 验收：
 
-- Checkpoint 引用可持久化。
-- Checkpoint 与 Execution 关联。
-- Checkpoint 可验证。
-- 不兼容 Checkpoint 不会直接恢复。
+- Checkpoint 引用可持久化（已实现）。
+- Checkpoint 与 Execution 关联（已实现）。
+- Checkpoint 可验证（已实现授权代际、租约、运行代际与单调序号）。
+- 不兼容 Checkpoint 不会直接恢复（恢复决策待 Phase 9 实现）。
 
 ## Phase 11：Human Interaction
 

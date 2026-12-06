@@ -46,13 +46,14 @@
 - **Definition API** — 创建工作流、查询当前定义视图、发布新版本、无副作用校验
 - **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停，v0.2 起由真实执行面驱动
 - **运行生命周期 API** — 启动、查询、暂停/恢复、取消与最近运行历史；同一工作流至多一个活动运行
-- **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`worker_instances`、Outbox 与 Inbox 表，由内嵌迁移管理
+- **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`worker_instances`、`control_requests`、`execution_checkpoints`、Outbox 与 Inbox 表，由内嵌迁移管理
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
 - **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
-- **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消会下发控制指令；支持执行进度、节点超时与基础重试
+- **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消/暂停/恢复会下发携带 fencing 的控制指令并跟踪 ACK/结果；支持执行进度、节点超时与基础重试
+- **检查点上报** — 校验执行面检查点引用的授权、租约、运行代际与单调序号，确认经 Outbox 定向回执；重复上报返回相同结论
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
 - **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、结构化 JSON 日志与优雅关闭
@@ -61,7 +62,7 @@
 
 > **当前状态**
 >
-> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。
+> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。v0.3 已交付切片包括沙箱准入、Outbox 重试/死信、活动 Lease 过期回收、携带 fencing 的取消/暂停/恢复控制与检查点上报/确认。
 >
 > **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.3.0 与跨仓闭环归 v0.2.1 / Phase 25。
 >
@@ -127,14 +128,14 @@ timeline
                    : 执行进度、结果与 Outbox
 
     section v0.3（进行中）
-        安全恢复 : 沙箱准入与执行证明
-                 : Lease 续租
-                 : 重启恢复
-                 : 安全重新分配
+        可靠执行 : 沙箱准入与执行证明
+                 : Lease 过期与续租
+                 : 控制与检查点确认
+                 : 重启恢复与安全重新分配
 
     section v0.5
         高级编排 : 复杂 DAG
-                 : 对账与 Checkpoint
+                 : 对账
                  : 人工介入
 
     section v0.9

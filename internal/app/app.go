@@ -20,6 +20,7 @@ import (
 	executionapp "github.com/neopen/neoflow/internal/application/execution"
 	outboxapp "github.com/neopen/neoflow/internal/application/outbox"
 	"github.com/neopen/neoflow/internal/application/ports"
+	recoveryapp "github.com/neopen/neoflow/internal/application/recovery"
 	registryapp "github.com/neopen/neoflow/internal/application/registry"
 	schedulerapp "github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
@@ -29,6 +30,7 @@ import (
 	"github.com/neopen/neoflow/internal/infrastructure/postgres"
 	"github.com/neopen/neoflow/internal/infrastructure/redisstream"
 	"github.com/neopen/neoflow/internal/messaging"
+	checkpointmsg "github.com/neopen/neoflow/internal/messaging/checkpoint"
 	controlmsg "github.com/neopen/neoflow/internal/messaging/control"
 	executionmsg "github.com/neopen/neoflow/internal/messaging/execution"
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
@@ -227,6 +229,16 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, err
 	}
+	recoveryService, err := recoveryapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, err
+	}
+	checkpointHandler, err := checkpointmsg.NewHandler(recoveryService, registry, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, err
+	}
 
 	subscriptions := []subscription{
 		{
@@ -252,6 +264,10 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicExecutionControlIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, controlHandler.Handle),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionCheckpointIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, checkpointHandler.Handle),
 		},
 	}
 	return transport, redisstream.NewChecker(client), subscriptions, executionService, nil
