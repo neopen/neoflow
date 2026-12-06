@@ -120,7 +120,7 @@ sequenceDiagram
 - **NeoTask 接入未完成**：NeoTask 1.x 只有本地 TaskPool/EventBus，没有 NeoFlow consumer/reporter；其 `task.*` 线协议不等同于 Shared Contracts。v0.2.1 需新增 TaskConsumer/EventReporter 或独立 bridge，并做 assignment/task/event 映射。
 - **Capability Advertisement 独立消息**：契约消息目录尚无对应 message type，暂不实现。
 - **Lease 续租与活动 Lease 过期扫描**：当前只签发 Lease，没有续租和运行中过期处理；v0.3 + 契约 0.3.0。
-- **取消/暂停/恢复控制通道**：取消指令已下发并跟踪 ACK/结果；暂停/恢复尚未实现。
+- **取消/暂停/恢复控制通道**：CANCEL/PAUSE/RESUME 指令已下发；ACK/结果写入 control_requests；PAUSE 结果完成后运行进入 PAUSED。
 - **Checkpoint/Recovery/Artifact**：契约与实现都未闭环；v0.3/v0.4。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
 - **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。

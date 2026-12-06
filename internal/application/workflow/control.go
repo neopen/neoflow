@@ -7,6 +7,7 @@ package workflowapp
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/neopen/neoflow/internal/domain/assignment"
@@ -37,7 +38,7 @@ type controlRequestDocument struct {
 	Parameters      map[string]any `json:"parameters,omitempty"`
 }
 
-func (s *Service) newCancelRequest(record *assignment.Assignment, now time.Time) (string, json.RawMessage, error) {
+func (s *Service) newControlRequest(record *assignment.Assignment, command string, now time.Time) (string, json.RawMessage, error) {
 	controlID, err := s.ids.New()
 	if err != nil {
 		return "", nil, fmt.Errorf("generate control id: %w", err)
@@ -45,7 +46,7 @@ func (s *Service) newCancelRequest(record *assignment.Assignment, now time.Time)
 	document := controlRequestDocument{
 		ControlID:       controlID,
 		ContractVersion: s.contractVersion,
-		CommandType:     "CANCEL",
+		CommandType:     command,
 		Target: controlTarget{
 			SubjectType:      "EXECUTION",
 			SubjectID:        record.ExecutionID,
@@ -59,9 +60,9 @@ func (s *Service) newCancelRequest(record *assignment.Assignment, now time.Time)
 		},
 		AssignmentID:   record.ID,
 		FencingToken:   record.FencingToken,
-		Reason:         "workflow run cancelled",
+		Reason:         "workflow run " + strings.ToLower(command),
 		RequestedAt:    now.UTC(),
-		IdempotencyKey: fmt.Sprintf("cancel:%s:%s", record.RunID, record.ID),
+		IdempotencyKey: fmt.Sprintf("%s:%s:%s", strings.ToLower(command), record.RunID, record.ID),
 	}
 	payload, err := json.Marshal(document)
 	if err != nil {

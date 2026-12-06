@@ -103,6 +103,21 @@ func (r *Run) Cancel(now time.Time) error {
 	return nil
 }
 
+// Pause 将运行推进到 PAUSING；非法状态返回状态机错误。
+func (r *Run) Pause(now time.Time) error {
+	return r.TransitionTo(RunPausing, now)
+}
+
+// MarkPaused 在控制面确认执行面已暂停后推进 PAUSING -> PAUSED。
+func (r *Run) MarkPaused(now time.Time) error {
+	return r.TransitionTo(RunPaused, now)
+}
+
+// Resume 将 PAUSED 运行恢复为 RUNNING。
+func (r *Run) Resume(now time.Time) error {
+	return r.TransitionTo(RunRunning, now)
+}
+
 // Finish 将运行推进到成功或失败终态。
 func (r *Run) Finish(state RunState, now time.Time) error {
 	if state != RunSucceeded && state != RunFailed && state != RunTimedOut {

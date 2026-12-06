@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	controlapp "github.com/neopen/neoflow/internal/application/control"
 	"github.com/neopen/neoflow/internal/application/ports"
 	schedulerapp "github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
@@ -646,6 +647,97 @@ func TestCancelRunDispatchesControlRequest(t *testing.T) {
 	if controlRecord.Status != controldomain.StatusPending || controlRecord.AssignmentID != taskA.ID {
 		t.Fatalf("control record = %+v", controlRecord)
 	}
+}
+
+func TestPauseAndResumeRunControlClosure(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+
+	paused, err := fx.workflow.PauseRun(ctx, "tenant-1", fx.workflowID, fx.run.Run.ID)
+	if err != nil {
+		t.Fatalf("PauseRun() error = %v", err)
+	}
+	if paused.Run.State != execution.RunPausing {
+		t.Fatalf("paused run state = %s, want PAUSING", paused.Run.State)
+	}
+	pauseControl := latestControl(t, fx, "PAUSE")
+	if pauseControl.Status != controldomain.StatusPending {
+		t.Fatalf("pause control = %+v", pauseControl)
+	}
+
+	controlService, err := controlapp.NewService(fx.store, clock.System{})
+	if err != nil {
+		t.Fatalf("control NewService() error = %v", err)
+	}
+	if applied, err := controlService.HandleAcknowledgement(ctx, controlapp.AcknowledgementInput{
+		ControlID: pauseControl.ID, SubjectID: taskA.ExecutionID, Status: "ACCEPTED",
+	}); err != nil || !applied {
+		t.Fatalf("pause ack = %v, %v", applied, err)
+	}
+	if applied, err := controlService.HandleResult(ctx, controlapp.ResultInput{
+		ControlID: pauseControl.ID, SubjectID: taskA.ExecutionID, Status: "COMPLETED",
+	}); err != nil || !applied {
+		t.Fatalf("pause result = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Run.State != execution.RunPaused {
+		t.Fatalf("run state = %s, want PAUSED", view.Run.State)
+	}
+	workflowItem, err := fx.workflow.Get(ctx, "tenant-1", fx.workflowID)
+	if err != nil {
+		t.Fatalf("workflow Get() error = %v", err)
+	}
+	if workflowItem.Status != workflow.StatusPaused {
+		t.Fatalf("workflow status = %s, want PAUSED", workflowItem.Status)
+	}
+
+	resumed, err := fx.workflow.ResumeRun(ctx, "tenant-1", fx.workflowID, fx.run.Run.ID)
+	if err != nil {
+		t.Fatalf("ResumeRun() error = %v", err)
+	}
+	if resumed.Run.State != execution.RunRunning {
+		t.Fatalf("resumed run state = %s, want RUNNING", resumed.Run.State)
+	}
+	resumeControl := latestControl(t, fx, "RESUME")
+	if resumeControl.Status != controldomain.StatusPending {
+		t.Fatalf("resume control = %+v", resumeControl)
+	}
+}
+
+func latestControl(t *testing.T, fx *fixture, command string) *controldomain.Request {
+	t.Helper()
+	var selected *controldomain.Request
+	if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, store ports.Store) error {
+		items, err := store.Controls().ListByRun(ctx, fx.run.Run.ID)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.CommandType == command {
+				selected = item
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("list controls: %v", err)
+	}
+	if selected == nil {
+		t.Fatalf("control %s not found", command)
+	}
+	return selected
 }
 
 func TestFailedExecutionRetriesUntilMaxAttempts(t *testing.T) {

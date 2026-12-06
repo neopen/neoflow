@@ -28,6 +28,8 @@ type RunService interface {
 	GetRun(ctx context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error)
 	ListRuns(ctx context.Context, tenantID, workflowID string, limit int) ([]*execution.Run, error)
 	CancelRun(ctx context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error)
+	PauseRun(ctx context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error)
+	ResumeRun(ctx context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error)
 }
 
 type runHandler struct {
@@ -81,6 +83,8 @@ func registerRunRoutes(mux *http.ServeMux, deps Deps) {
 	mux.HandleFunc("GET /v1/workflows/{workflow_id}/runs", handler.list)
 	mux.HandleFunc("GET /v1/workflows/{workflow_id}/runs/{run_id}", handler.get)
 	mux.HandleFunc("POST /v1/workflows/{workflow_id}/runs/{run_id}/cancel", handler.cancel)
+	mux.HandleFunc("POST /v1/workflows/{workflow_id}/runs/{run_id}/pause", handler.pause)
+	mux.HandleFunc("POST /v1/workflows/{workflow_id}/runs/{run_id}/resume", handler.resume)
 }
 
 func (h runHandler) start(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +156,45 @@ func (h runHandler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newRunView(view))
+}
+
+func (h runHandler) pause(w http.ResponseWriter, r *http.Request) {
+	tenant, workflowID, runID, ok := h.controlScope(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.PauseRun(r.Context(), tenant, workflowID, runID)
+	if err != nil {
+		writeWorkflowError(w, r, h.logger, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newRunView(view))
+}
+
+func (h runHandler) resume(w http.ResponseWriter, r *http.Request) {
+	tenant, workflowID, runID, ok := h.controlScope(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.ResumeRun(r.Context(), tenant, workflowID, runID)
+	if err != nil {
+		writeWorkflowError(w, r, h.logger, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newRunView(view))
+}
+
+func (h runHandler) controlScope(w http.ResponseWriter, r *http.Request) (string, string, string, bool) {
+	tenant, workflowID, ok := h.requireScope(w, r)
+	if !ok {
+		return "", "", "", false
+	}
+	runID := strings.TrimSpace(r.PathValue("run_id"))
+	if runID == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", "run_id must not be empty")
+		return "", "", "", false
+	}
+	return tenant, workflowID, runID, true
 }
 
 func (h runHandler) requireScope(w http.ResponseWriter, r *http.Request) (string, string, bool) {

@@ -136,6 +136,8 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `GET` | `/v1/workflows/{workflow_id}/runs` | 查询最近运行，`limit` 默认 20、上限 100 | `200` + `{"runs":[...]}` |
 | `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | 查询运行与节点执行状态 | `200` + 运行视图 |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 | `200` + 运行视图 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | 请求暂停；有活动授权时进入 PAUSING，确认后 PAUSED | `200` + 运行视图 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | 恢复 PAUSED 运行并下发 RESUME | `200` + 运行视图 |
 
 运行视图字段：
 
@@ -168,7 +170,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 运行状态：`RUNNING`、`PAUSING`、`PAUSED`、`CANCELLING`、`CANCELLED`、`SUCCEEDED`、`FAILED`、`TIMED_OUT`。节点状态：`PENDING`、`READY`、`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。同一工作流同时至多一个活动运行；状态不允许的操作返回 `409`，code `invalid_state`。
 
-暂停与恢复尚未暴露，将在调度与执行面接入后补充。取消会为活动授权写入 `execution.cancel` 控制消息（携带 assignment 与 FencingToken）；执行面 ACK/结果处理尚未闭环。
+取消/暂停/恢复会为活动授权写入控制消息（携带 assignment 与 FencingToken）；PAUSE 需执行面 ACK/结果完成后运行才进入 PAUSED。取消的 ACK/结果记录在 control_requests。
 
 当前启动运行不接受业务输入，派发到执行面的 `task_input` 为空；节点输入/输出、结果查询与运行事件时间线属于 v0.4「执行语义与运行历史」范围。
 

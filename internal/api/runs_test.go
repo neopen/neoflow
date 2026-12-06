@@ -28,11 +28,17 @@ type stubRunService struct {
 	listErr         error
 	cancelView      workflowapp.RunView
 	cancelErr       error
+	pauseView       workflowapp.RunView
+	pauseErr        error
+	resumeView      workflowapp.RunView
+	resumeErr       error
 	lastTenant      string
 	lastWorkflowID  string
 	lastRunID       string
 	lastListLimit   int
 	cancelCallCount int
+	pauseCallCount  int
+	resumeCallCount int
 }
 
 func (s *stubRunService) StartRun(_ context.Context, tenantID, workflowID string) (workflowapp.RunView, error) {
@@ -61,6 +67,22 @@ func (s *stubRunService) CancelRun(_ context.Context, tenantID, workflowID, runI
 	s.lastRunID = runID
 	s.cancelCallCount++
 	return s.cancelView, s.cancelErr
+}
+
+func (s *stubRunService) PauseRun(_ context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error) {
+	s.lastTenant = tenantID
+	s.lastWorkflowID = workflowID
+	s.lastRunID = runID
+	s.pauseCallCount++
+	return s.pauseView, s.pauseErr
+}
+
+func (s *stubRunService) ResumeRun(_ context.Context, tenantID, workflowID, runID string) (workflowapp.RunView, error) {
+	s.lastTenant = tenantID
+	s.lastWorkflowID = workflowID
+	s.lastRunID = runID
+	s.resumeCallCount++
+	return s.resumeView, s.resumeErr
 }
 
 func sampleRunView(state execution.RunState, nodeState execution.NodeState) workflowapp.RunView {
@@ -132,6 +154,8 @@ func TestRunEndpointsRequireTenant(t *testing.T) {
 		{http.MethodPost, "/v1/workflows/wf-1/runs"},
 		{http.MethodGet, "/v1/workflows/wf-1/runs/run-1"},
 		{http.MethodPost, "/v1/workflows/wf-1/runs/run-1/cancel"},
+		{http.MethodPost, "/v1/workflows/wf-1/runs/run-1/pause"},
+		{http.MethodPost, "/v1/workflows/wf-1/runs/run-1/resume"},
 		{http.MethodGet, "/v1/workflows/wf-1/runs"},
 	} {
 		recorder := doRequest(t, handler, request.method, request.path, "", false)
@@ -167,6 +191,29 @@ func TestGetAndCancelRunEndpoints(t *testing.T) {
 	}
 	if service.cancelCallCount != 1 {
 		t.Errorf("cancel calls = %d, want 1", service.cancelCallCount)
+	}
+}
+
+func TestPauseAndResumeRunEndpoints(t *testing.T) {
+	service := &stubRunService{
+		pauseView:  sampleRunView(execution.RunPausing, execution.NodeRunning),
+		resumeView: sampleRunView(execution.RunRunning, execution.NodeRunning),
+	}
+	handler := newRunRouter(service, headerTenant)
+
+	recorder := doRequest(t, handler, http.MethodPost, "/v1/workflows/wf-1/runs/run-1/pause", "", true)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("pause status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if service.pauseCallCount != 1 {
+		t.Errorf("pause calls = %d, want 1", service.pauseCallCount)
+	}
+	recorder = doRequest(t, handler, http.MethodPost, "/v1/workflows/wf-1/runs/run-1/resume", "", true)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("resume status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if service.resumeCallCount != 1 {
+		t.Errorf("resume calls = %d, want 1", service.resumeCallCount)
 	}
 }
 

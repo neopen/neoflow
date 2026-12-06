@@ -45,7 +45,7 @@
 - **定义即代码** — `neoflow.io/v1alpha1` YAML，严格加载、规范化存储与结构化校验错误
 - **Definition API** — 创建工作流、查询当前定义视图、发布新版本、无副作用校验
 - **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停，v0.2 起由真实执行面驱动
-- **运行生命周期 API** — 启动、查询、取消与最近运行历史；同一工作流至多一个活动运行
+- **运行生命周期 API** — 启动、查询、暂停/恢复、取消与最近运行历史；同一工作流至多一个活动运行
 - **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`worker_instances`、Outbox 与 Inbox 表，由内嵌迁移管理
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
@@ -244,6 +244,8 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `GET` | `/v1/workflows/{workflow_id}/runs` | 查询最近运行，`limit` 默认 20、上限 100 |
 | `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | 查询运行与节点执行状态、进度 |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | 请求暂停；执行面确认后进入 PAUSED |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | 恢复 PAUSED 运行并下发 RESUME |
 
 错误响应结构固定：
 

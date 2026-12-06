@@ -15,6 +15,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/definition"
+	"github.com/neopen/neoflow/internal/domain/assignment"
 	controldomain "github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
@@ -415,6 +416,61 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, workflowID string, lim
 	return runs, nil
 }
 
+func (s *Service) appendControlRequests(
+	ctx context.Context,
+	store ports.Store,
+	assignments []*assignment.Assignment,
+	command string,
+	now time.Time,
+) error {
+	messageType := ""
+	switch command {
+	case "CANCEL":
+		messageType = protocol.TypeExecutionCancel
+	case "PAUSE":
+		messageType = protocol.TypeExecutionPause
+	case "RESUME":
+		messageType = protocol.TypeExecutionResume
+	default:
+		return fmt.Errorf("unsupported control command %q", command)
+	}
+	for _, record := range assignments {
+		controlID, payload, err := s.newControlRequest(record, command, now)
+		if err != nil {
+			return err
+		}
+		controlRecord, err := controldomain.New(controldomain.NewParams{
+			ID:           controlID,
+			TenantID:     record.TenantID,
+			WorkflowID:   record.WorkflowID,
+			RunID:        record.RunID,
+			AssignmentID: record.ID,
+			ExecutionID:  record.ExecutionID,
+			CommandType:  command,
+			FencingToken: record.FencingToken,
+			RequestedAt:  now,
+		})
+		if err != nil {
+			return err
+		}
+		if err := store.Controls().Create(ctx, controlRecord); err != nil {
+			return err
+		}
+		if err := store.Outbox().Append(ctx, ports.OutboxMessage{
+			ID:          controlID,
+			Type:        messageType,
+			Topic:       protocol.TopicExecutionControlPrefix + record.WorkerInstanceID,
+			SubjectType: "assignment",
+			SubjectID:   record.ID,
+			OccurredAt:  now,
+			Payload:     payload,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CancelRun 幂等取消运行及其未终结节点，并同步工作流状态。
 func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID string) (RunView, error) {
 	now := s.clock.Now()
@@ -450,38 +506,9 @@ func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID str
 			if err := store.Assignments().Update(ctx, record, expectedAssignmentRevision); err != nil {
 				return err
 			}
-			controlID, payload, err := s.newCancelRequest(record, now)
-			if err != nil {
-				return err
-			}
-			controlRecord, err := controldomain.New(controldomain.NewParams{
-				ID:           controlID,
-				TenantID:     record.TenantID,
-				WorkflowID:   record.WorkflowID,
-				RunID:        record.RunID,
-				AssignmentID: record.ID,
-				ExecutionID:  record.ExecutionID,
-				CommandType:  "CANCEL",
-				FencingToken: record.FencingToken,
-				RequestedAt:  now,
-			})
-			if err != nil {
-				return err
-			}
-			if err := store.Controls().Create(ctx, controlRecord); err != nil {
-				return err
-			}
-			if err := store.Outbox().Append(ctx, ports.OutboxMessage{
-				ID:          controlID,
-				Type:        protocol.TypeExecutionCancel,
-				Topic:       protocol.TopicExecutionControlPrefix + record.WorkerInstanceID,
-				SubjectType: "assignment",
-				SubjectID:   record.ID,
-				OccurredAt:  now,
-				Payload:     payload,
-			}); err != nil {
-				return err
-			}
+		}
+		if err := s.appendControlRequests(ctx, store, assignments, "CANCEL", now); err != nil {
+			return err
 		}
 		for _, node := range nodes {
 			if node.State.Terminal() {
@@ -530,6 +557,121 @@ func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID str
 	})
 	if err != nil {
 		return RunView{}, fmt.Errorf("cancel workflow run: %w", err)
+	}
+	return view, nil
+}
+
+// PauseRun 请求暂停运行；有活动授权时等待执行面结果，无活动授权时直接进入 PAUSED。
+func (s *Service) PauseRun(ctx context.Context, tenantID, workflowID, runID string) (RunView, error) {
+	now := s.clock.Now()
+	var view RunView
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		run, err := store.Runs().Get(ctx, tenantID, workflowID, runID)
+		if err != nil {
+			return err
+		}
+		nodes, err := store.Nodes().ListByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if run.State == execution.RunPaused || run.State == execution.RunPausing {
+			view = RunView{Run: run, Nodes: nodes}
+			return nil
+		}
+		expectedRunRevision := run.Revision
+		if err := run.Pause(now); err != nil {
+			return err
+		}
+		assignments, err := store.Assignments().ListActiveByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if len(assignments) == 0 {
+			if err := run.MarkPaused(now); err != nil {
+				return err
+			}
+		} else if err := s.appendControlRequests(ctx, store, assignments, "PAUSE", now); err != nil {
+			return err
+		}
+		if err := store.Runs().Update(ctx, run, expectedRunRevision); err != nil {
+			return err
+		}
+
+		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
+		if err != nil {
+			return err
+		}
+		if item.Status == workflow.StatusRunning {
+			expectedWorkflowRevision := item.Revision
+			if err := item.TransitionTo(workflow.StatusPausing, now); err != nil {
+				return err
+			}
+			if len(assignments) == 0 {
+				if err := item.TransitionTo(workflow.StatusPaused, now); err != nil {
+					return err
+				}
+			}
+			if err := store.Workflows().Update(ctx, item, expectedWorkflowRevision); err != nil {
+				return err
+			}
+		}
+		view = RunView{Run: run, Nodes: nodes}
+		return nil
+	}); err != nil {
+		return RunView{}, fmt.Errorf("pause workflow run: %w", err)
+	}
+	return view, nil
+}
+
+// ResumeRun 将 PAUSED 运行恢复为 RUNNING，并向活动授权下发 RESUME。
+func (s *Service) ResumeRun(ctx context.Context, tenantID, workflowID, runID string) (RunView, error) {
+	now := s.clock.Now()
+	var view RunView
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		run, err := store.Runs().Get(ctx, tenantID, workflowID, runID)
+		if err != nil {
+			return err
+		}
+		nodes, err := store.Nodes().ListByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if run.State == execution.RunRunning {
+			view = RunView{Run: run, Nodes: nodes}
+			return nil
+		}
+		expectedRunRevision := run.Revision
+		if err := run.Resume(now); err != nil {
+			return err
+		}
+		assignments, err := store.Assignments().ListActiveByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if err := s.appendControlRequests(ctx, store, assignments, "RESUME", now); err != nil {
+			return err
+		}
+		if err := store.Runs().Update(ctx, run, expectedRunRevision); err != nil {
+			return err
+		}
+
+		item, err := store.Workflows().Get(ctx, tenantID, workflowID)
+		if err != nil {
+			return err
+		}
+		if item.Status == workflow.StatusPaused {
+			expectedWorkflowRevision := item.Revision
+			if err := item.TransitionTo(workflow.StatusRunning, now); err != nil {
+				return err
+			}
+			if err := store.Workflows().Update(ctx, item, expectedWorkflowRevision); err != nil {
+				return err
+			}
+		}
+		view = RunView{Run: run, Nodes: nodes}
+		return nil
+	}); err != nil {
+		return RunView{}, fmt.Errorf("resume workflow run: %w", err)
 	}
 	return view, nil
 }

@@ -28,6 +28,8 @@ const (
 	TypeHeartbeatAck       = "heartbeat.acknowledgement"
 	TypeExecutionAssign    = "execution.assign"
 	TypeExecutionCancel    = "execution.cancel"
+	TypeExecutionPause     = "execution.pause"
+	TypeExecutionResume    = "execution.resume"
 	TypeAssignmentAccepted = "execution.assignment.accepted"
 	TypeAssignmentRejected = "execution.assignment.rejected"
 	TypeExecutionProgress  = "execution.progress"

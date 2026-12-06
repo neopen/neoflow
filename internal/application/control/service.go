@@ -13,6 +13,8 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/control"
+	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/workflow"
 )
 
 // AcknowledgementInput 是已校验的控制确认。
@@ -119,10 +121,61 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 		if err := store.Controls().Update(ctx, record, expected); err != nil {
 			return err
 		}
+		if err := s.advancePauseIfComplete(ctx, store, record); err != nil {
+			return err
+		}
 		applied = true
 		return nil
 	}); err != nil {
 		return false, fmt.Errorf("handle control result: %w", err)
 	}
 	return applied, nil
+}
+
+func (s *Service) advancePauseIfComplete(ctx context.Context, store ports.Store, record *control.Request) error {
+	if record.CommandType != "PAUSE" {
+		return nil
+	}
+	if record.Status != control.StatusCompleted && record.Status != control.StatusNotApplicable {
+		return nil
+	}
+	controls, err := store.Controls().ListByRun(ctx, record.RunID)
+	if err != nil {
+		return err
+	}
+	for _, item := range controls {
+		if item.CommandType != "PAUSE" {
+			continue
+		}
+		if item.Status != control.StatusCompleted && item.Status != control.StatusNotApplicable {
+			return nil
+		}
+	}
+	run, err := store.Runs().Get(ctx, record.TenantID, record.WorkflowID, record.RunID)
+	if err != nil {
+		return err
+	}
+	if run.State != execution.RunPausing {
+		return nil
+	}
+	now := s.clock.Now()
+	expectedRun := run.Revision
+	if err := run.MarkPaused(now); err != nil {
+		return err
+	}
+	if err := store.Runs().Update(ctx, run, expectedRun); err != nil {
+		return err
+	}
+	item, err := store.Workflows().Get(ctx, record.TenantID, record.WorkflowID)
+	if err != nil {
+		return err
+	}
+	if item.Status != workflow.StatusPausing {
+		return nil
+	}
+	expectedWorkflow := item.Revision
+	if err := item.TransitionTo(workflow.StatusPaused, now); err != nil {
+		return err
+	}
+	return store.Workflows().Update(ctx, item, expectedWorkflow)
 }

@@ -241,6 +241,8 @@ Tenant identity comes exclusively from the gateway-injected `X-NeoFlow-Tenant-ID
 | `GET` | `/v1/workflows/{workflow_id}/runs` | List recent runs (`limit` defaults to 20, max 100) |
 | `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}` | Get a run with node execution states and progress |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | Cancel a run; repeated cancels are idempotent |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | Request pause; PAUSED after execution-plane confirmation |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | Resume a PAUSED run and dispatch RESUME |
 
 Errors use a fixed shape:
 
