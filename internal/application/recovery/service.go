@@ -31,6 +31,7 @@ const (
 	codeCheckpointConflict     = "CHECKPOINT_CONFLICT"
 	codeCheckpointStale        = "CHECKPOINT_STALE"
 	subjectCheckpoint          = "checkpoint"
+	subjectRecovery            = "recovery"
 	errorCategoryAuthorization = "AUTHORIZATION"
 	errorCategoryValidation    = "VALIDATION"
 	errorCategoryPermanent     = "PERMANENT"
@@ -196,6 +197,191 @@ type acknowledgementClassification struct {
 	Category  string `json:"error_category"`
 	Severity  string `json:"severity"`
 	Retryable bool   `json:"retryable"`
+}
+
+// RecoveryRequestInput 是已通过 Schema 校验的恢复请求。
+type RecoveryRequestInput struct {
+	RequestID        string
+	ExecutionID      string
+	TaskID           string
+	NodeExecutionID  string
+	AssignmentID     string
+	WorkerInstanceID string
+	Reason           string
+	Message          string
+	CheckpointID     string
+	ObservedAt       *time.Time
+	RequestedAt      time.Time
+}
+
+// RecoveryResult 是恢复请求的处理结论。
+type RecoveryResult struct {
+	Applied    bool
+	Decision   recovery.Decision
+	Status     recovery.RecordStatus
+	RecoveryID string
+	DecisionID string
+}
+
+// HandleRecoveryRequest 记录恢复请求并按安全默认值作出决策。
+// 在 ReplaySafety 落地前，非终态执行一律转人工；已终态执行直接中止恢复。
+func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryRequestInput) (RecoveryResult, error) {
+	if input.RequestID == "" || input.ExecutionID == "" || input.NodeExecutionID == "" {
+		return RecoveryResult{}, fmt.Errorf("%w: request_id, execution_id and node_execution_id must not be empty", ports.ErrInvalidMessage)
+	}
+	now := s.clock.Now().UTC()
+	var result RecoveryResult
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		existing, err := store.Recoveries().GetByRequestID(ctx, input.RequestID)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return err
+		}
+		if existing != nil {
+			result = RecoveryResult{
+				Decision: existing.Decision, Status: existing.Status,
+				RecoveryID: existing.ID, DecisionID: existing.DecisionID,
+			}
+			return s.appendRecoveryDecision(ctx, store, existing, now)
+		}
+
+		record, err := s.findAssignment(ctx, store, input)
+		if err != nil {
+			return err
+		}
+		node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+		if err != nil {
+			return err
+		}
+		run, err := store.Runs().GetByID(ctx, record.RunID)
+		if err != nil {
+			return err
+		}
+
+		decision := recovery.DecisionManual
+		status := recovery.RecordInProgress
+		if run.State.Terminal() || node.State.Terminal() {
+			decision = recovery.DecisionAbort
+			status = recovery.RecordAborted
+		}
+
+		checkpointID := input.CheckpointID
+		if checkpointID == "" {
+			checkpoint, err := store.Checkpoints().LatestByExecution(ctx, record.ExecutionID)
+			if err != nil && !errors.Is(err, ports.ErrNotFound) {
+				return err
+			}
+			if checkpoint != nil {
+				checkpointID = checkpoint.ID
+			}
+		}
+
+		decidedAt := now
+		var completedAt *time.Time
+		if status == recovery.RecordAborted {
+			completedAt = &now
+		}
+		recoveryID, err := s.ids.New()
+		if err != nil {
+			return fmt.Errorf("generate recovery id: %w", err)
+		}
+		decisionID, err := s.ids.New()
+		if err != nil {
+			return fmt.Errorf("generate recovery decision id: %w", err)
+		}
+		item, err := recovery.NewRecord(recovery.NewRecordParams{
+			ID: recoveryID, RequestID: input.RequestID, DecisionID: decisionID,
+			TenantID: record.TenantID, WorkflowID: record.WorkflowID, RunID: record.RunID,
+			ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
+			AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
+			Reason: input.Reason, Message: input.Message, CheckpointID: checkpointID,
+			Decision: decision, Status: status, PreviousFencingToken: record.FencingToken,
+			CreatedAt: now, DecidedAt: &decidedAt, CompletedAt: completedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("build recovery record: %w", err)
+		}
+		if err := store.Recoveries().Create(ctx, item); err != nil {
+			return err
+		}
+		if err := s.appendRecoveryDecision(ctx, store, item, now); err != nil {
+			return err
+		}
+		result = RecoveryResult{
+			Applied: true, Decision: item.Decision, Status: item.Status,
+			RecoveryID: item.ID, DecisionID: item.DecisionID,
+		}
+		return nil
+	})
+	if err != nil {
+		return RecoveryResult{}, fmt.Errorf("handle recovery request: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) findAssignment(ctx context.Context, store ports.Store, input RecoveryRequestInput) (*assignment.Assignment, error) {
+	var (
+		record *assignment.Assignment
+		err    error
+	)
+	if input.AssignmentID != "" {
+		record, err = store.Assignments().Get(ctx, input.AssignmentID)
+	} else {
+		record, err = store.Assignments().GetByExecutionID(ctx, input.ExecutionID)
+	}
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil, fmt.Errorf("%w: recovery request %s references unknown assignment", ports.ErrInvalidMessage, input.RequestID)
+		}
+		return nil, err
+	}
+	if record.ExecutionID != input.ExecutionID || record.NodeExecutionID != input.NodeExecutionID {
+		return nil, fmt.Errorf("%w: recovery request %s does not match assignment", ports.ErrInvalidMessage, input.RequestID)
+	}
+	if input.WorkerInstanceID != "" && record.WorkerInstanceID != input.WorkerInstanceID {
+		return nil, fmt.Errorf("%w: recovery request %s worker does not match assignment", ports.ErrInvalidMessage, input.RequestID)
+	}
+	if input.TaskID != "" && record.TaskID != input.TaskID {
+		return nil, fmt.Errorf("%w: recovery request %s task does not match assignment", ports.ErrInvalidMessage, input.RequestID)
+	}
+	return record, nil
+}
+
+type recoveryDecisionDocument struct {
+	DecisionID      string    `json:"decision_id"`
+	RequestID       string    `json:"request_id"`
+	ExecutionID     string    `json:"execution_id"`
+	TaskID          string    `json:"task_id,omitempty"`
+	NodeExecutionID string    `json:"node_execution_id"`
+	Decision        string    `json:"decision"`
+	Reason          string    `json:"reason,omitempty"`
+	CheckpointID    string    `json:"checkpoint_id,omitempty"`
+	DecidedAt       time.Time `json:"decided_at"`
+}
+
+func (s *Service) appendRecoveryDecision(ctx context.Context, store ports.Store, item *recovery.Record, now time.Time) error {
+	document := recoveryDecisionDocument{
+		DecisionID: item.DecisionID, RequestID: item.RequestID, ExecutionID: item.ExecutionID,
+		NodeExecutionID: item.NodeExecutionID,
+		Decision:        string(item.Decision), Reason: item.Message, CheckpointID: item.CheckpointID,
+		DecidedAt: now,
+	}
+	payload, err := json.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("encode recovery decision: %w", err)
+	}
+	messageID, err := s.ids.New()
+	if err != nil {
+		return fmt.Errorf("generate recovery decision message id: %w", err)
+	}
+	return store.Outbox().Append(ctx, ports.OutboxMessage{
+		ID:          messageID,
+		Type:        protocol.TypeRecoveryDecided,
+		Topic:       protocol.TopicExecutionRecoveryDecisionPrefix + item.WorkerInstanceID,
+		SubjectType: subjectRecovery,
+		SubjectID:   item.ID,
+		OccurredAt:  now,
+		Payload:     payload,
+	})
 }
 
 func (s *Service) appendAcknowledgement(

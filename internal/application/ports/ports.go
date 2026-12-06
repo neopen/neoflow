@@ -42,6 +42,7 @@ type Store interface {
 	FencingTokens() FencingTokenRepository
 	Controls() ControlRepository
 	Checkpoints() CheckpointRepository
+	Recoveries() RecoveryRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -157,6 +158,12 @@ type CheckpointRepository interface {
 	Create(ctx context.Context, item *recovery.Checkpoint) error
 	Get(ctx context.Context, checkpointID string) (*recovery.Checkpoint, error)
 	LatestByExecution(ctx context.Context, executionID string) (*recovery.Checkpoint, error)
+}
+
+// RecoveryRepository 持久化恢复决策审计记录，按 request_id 幂等。
+type RecoveryRepository interface {
+	Create(ctx context.Context, item *recovery.Record) error
+	GetByRequestID(ctx context.Context, requestID string) (*recovery.Record, error)
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

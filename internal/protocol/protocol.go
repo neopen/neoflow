@@ -19,9 +19,12 @@ const (
 	TopicExecutionResultIn      = "in:execution.result"
 	TopicExecutionControlIn     = "in:execution.control"
 	TopicExecutionCheckpointIn  = "in:execution.checkpoint"
+	TopicExecutionRecoveryIn    = "in:execution.recovery"
 	// TopicExecutionCheckpointAckPrefix 后接 worker_instance_id，定向回执检查点确认。
 	TopicExecutionCheckpointAckPrefix = "out:execution.checkpoint.acknowledgement."
-	TopicWorkflowEventsOut            = "out:workflow.events"
+	// TopicExecutionRecoveryDecisionPrefix 后接 worker_instance_id，定向投递恢复决策。
+	TopicExecutionRecoveryDecisionPrefix = "out:execution.recovery.decision."
+	TopicWorkflowEventsOut               = "out:workflow.events"
 )
 
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
@@ -42,6 +45,9 @@ const (
 	TypeControlResult      = "control.result"
 	TypeCheckpointReported = "execution.checkpoint.persisted"
 	TypeCheckpointAck      = "execution.checkpoint.acknowledged"
+	TypeRecoveryRequested  = "execution.recovery.requested"
+	TypeRecoveryDecided    = "execution.recovery.decided"
+	TypeRecoveryAborted    = "execution.recovery.aborted"
 )
 
 // Shared Contracts Schema 标识。
@@ -61,4 +67,6 @@ const (
 	SchemaControlResult       = "https://contracts.helpenx.com/schemas/control/control-result.schema.json"
 	SchemaCheckpoint          = "https://contracts.helpenx.com/schemas/recovery/checkpoint.schema.json"
 	SchemaCheckpointAck       = "https://contracts.helpenx.com/schemas/recovery/checkpoint-acknowledgement.schema.json"
+	SchemaRecoveryRequest     = "https://contracts.helpenx.com/schemas/recovery/recovery-request.schema.json"
+	SchemaRecoveryDecision    = "https://contracts.helpenx.com/schemas/recovery/recovery-decision.schema.json"
 )

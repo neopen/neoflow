@@ -321,3 +321,130 @@ func TestHandleCheckpointUnknownAssignmentIsPermanent(t *testing.T) {
 		t.Fatalf("acks = %+v", acks)
 	}
 }
+
+func recoveryInput(fx *recoveryFixture, requestID string) RecoveryRequestInput {
+	return RecoveryRequestInput{
+		RequestID: requestID, ExecutionID: fx.executionID, NodeExecutionID: "node-exec-1",
+		AssignmentID: fx.assignmentID, WorkerInstanceID: "worker-instance-1",
+		Reason: "LEASE_EXPIRED", Message: "worker lease expired", RequestedAt: time.Now().UTC(),
+	}
+}
+
+func loadRecovery(t *testing.T, store *memory.Store, requestID string) *recovery.Record {
+	t.Helper()
+	var item *recovery.Record
+	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		loaded, err := tx.Recoveries().GetByRequestID(ctx, requestID)
+		item = loaded
+		return err
+	}); err != nil {
+		t.Fatalf("load recovery: %v", err)
+	}
+	return item
+}
+
+func outboxDecisions(t *testing.T, store *memory.Store) []map[string]any {
+	t.Helper()
+	messages := store.OutboxMessages()
+	decisions := make([]map[string]any, 0, len(messages))
+	for _, message := range messages {
+		if message.Type != protocol.TypeRecoveryDecided {
+			continue
+		}
+		if message.Topic != protocol.TopicExecutionRecoveryDecisionPrefix+"worker-instance-1" {
+			t.Fatalf("decision topic = %q", message.Topic)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(message.Payload, &document); err != nil {
+			t.Fatalf("decode decision: %v", err)
+		}
+		if registry := contractRegistry(t); registry != nil {
+			if err := registry.Validate(protocol.SchemaRecoveryDecision, document); err != nil {
+				t.Fatalf("decision violates %s: %v", protocol.SchemaRecoveryDecision, err)
+			}
+		}
+		decisions = append(decisions, document)
+	}
+	return decisions
+}
+
+func TestHandleRecoveryRequestRecordsManualDecision(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+
+	result, err := fx.service.HandleRecoveryRequest(ctx, recoveryInput(fx, "request-1"))
+	if err != nil {
+		t.Fatalf("HandleRecoveryRequest() error = %v", err)
+	}
+	if !result.Applied || result.Decision != recovery.DecisionManual || result.Status != recovery.RecordInProgress {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "request-1")
+	if saved.Decision != recovery.DecisionManual || saved.Status != recovery.RecordInProgress ||
+		saved.PreviousFencingToken != fx.fencingToken || saved.DecisionID != result.DecisionID {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+
+	decisions := outboxDecisions(t, fx.store)
+	if len(decisions) != 1 || decisions[0]["decision"] != string(recovery.DecisionManual) ||
+		decisions[0]["request_id"] != "request-1" {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+
+	duplicate, err := fx.service.HandleRecoveryRequest(ctx, recoveryInput(fx, "request-1"))
+	if err != nil || duplicate.Applied || duplicate.DecisionID != result.DecisionID {
+		t.Fatalf("duplicate = %+v, %v", duplicate, err)
+	}
+	decisions = outboxDecisions(t, fx.store)
+	if len(decisions) != 2 || decisions[1]["decision_id"] != decisions[0]["decision_id"] {
+		t.Fatalf("decisions after duplicate = %+v", decisions)
+	}
+}
+
+func TestHandleRecoveryRequestAbortsTerminalExecution(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		run, err := tx.Runs().Get(context.Background(), "tenant-1", "workflow-1", "run-1")
+		if err != nil {
+			return err
+		}
+		expected := run.Revision
+		if err := run.Finish(execution.RunFailed, now); err != nil {
+			return err
+		}
+		return tx.Runs().Update(ctx, run, expected)
+	}); err != nil {
+		t.Fatalf("finish run error = %v", err)
+	}
+
+	result, err := fx.service.HandleRecoveryRequest(ctx, recoveryInput(fx, "request-abort"))
+	if err != nil {
+		t.Fatalf("HandleRecoveryRequest() error = %v", err)
+	}
+	if result.Decision != recovery.DecisionAbort || result.Status != recovery.RecordAborted {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "request-abort")
+	if saved.CompletedAt == nil {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+	decisions := outboxDecisions(t, fx.store)
+	if len(decisions) != 1 || decisions[0]["decision"] != string(recovery.DecisionAbort) {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+}
+
+func TestHandleRecoveryRequestRejectsMismatchedAssignment(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	input := recoveryInput(fx, "request-mismatch")
+	input.WorkerInstanceID = "other-worker"
+	_, err := fx.service.HandleRecoveryRequest(context.Background(), input)
+	if !errors.Is(err, ports.ErrInvalidMessage) {
+		t.Fatalf("error = %v, want ErrInvalidMessage", err)
+	}
+	if decisions := outboxDecisions(t, fx.store); len(decisions) != 0 {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+}

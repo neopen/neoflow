@@ -42,6 +42,7 @@ type state struct {
 	assignments map[string]*assignment.Assignment
 	controls    map[string]*control.Request
 	checkpoints map[string]*recovery.Checkpoint
+	recoveries  map[string]*recovery.Record
 	fencing     map[string]int64
 	published   map[string]struct{}
 }
@@ -58,6 +59,7 @@ func NewStore() *Store {
 		assignments: make(map[string]*assignment.Assignment),
 		controls:    make(map[string]*control.Request),
 		checkpoints: make(map[string]*recovery.Checkpoint),
+		recoveries:  make(map[string]*recovery.Record),
 		fencing:     make(map[string]int64),
 		published:   make(map[string]struct{}),
 	}}
@@ -79,6 +81,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		assignments: cloneAssignments(s.state.assignments),
 		controls:    cloneControls(s.state.controls),
 		checkpoints: cloneCheckpoints(s.state.checkpoints),
+		recoveries:  cloneRecoveries(s.state.recoveries),
 		fencing:     cloneCounters(s.state.fencing),
 		published:   cloneInbox(s.state.published),
 	}
@@ -116,6 +119,7 @@ func (t transaction) Nodes() ports.NodeExecutionRepository    { return nodeExecu
 func (t transaction) Assignments() ports.AssignmentRepository { return assignmentRepository(t) }
 func (t transaction) Controls() ports.ControlRepository       { return controlRepository(t) }
 func (t transaction) Checkpoints() ports.CheckpointRepository { return checkpointRepository(t) }
+func (t transaction) Recoveries() ports.RecoveryRepository    { return recoveryRepository(t) }
 func (t transaction) FencingTokens() ports.FencingTokenRepository {
 	return fencingTokenRepository(t)
 }
@@ -709,6 +713,32 @@ func (r checkpointRepository) LatestByExecution(_ context.Context, executionID s
 	return latest.Clone(), nil
 }
 
+type recoveryRepository struct {
+	state *state
+}
+
+func (r recoveryRepository) Create(_ context.Context, item *recovery.Record) error {
+	if _, exists := r.state.recoveries[item.ID]; exists {
+		return fmt.Errorf("%w: recovery record %s", ports.ErrAlreadyExists, item.ID)
+	}
+	for _, existing := range r.state.recoveries {
+		if existing.RequestID == item.RequestID {
+			return fmt.Errorf("%w: recovery request %s", ports.ErrAlreadyExists, item.RequestID)
+		}
+	}
+	r.state.recoveries[item.ID] = item.Clone()
+	return nil
+}
+
+func (r recoveryRepository) GetByRequestID(_ context.Context, requestID string) (*recovery.Record, error) {
+	for _, item := range r.state.recoveries {
+		if item.RequestID == requestID {
+			return item.Clone(), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: recovery request %s", ports.ErrNotFound, requestID)
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -797,6 +827,14 @@ func cloneCounters(source map[string]int64) map[string]int64 {
 
 func cloneCheckpoints(source map[string]*recovery.Checkpoint) map[string]*recovery.Checkpoint {
 	cloned := make(map[string]*recovery.Checkpoint, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneRecoveries(source map[string]*recovery.Record) map[string]*recovery.Record {
+	cloned := make(map[string]*recovery.Record, len(source))
 	for key, item := range source {
 		cloned[key] = item.Clone()
 	}

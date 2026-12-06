@@ -46,6 +46,8 @@ type Transport interface {
 | `in:execution.control` | `neoflow:development:in:execution.control` | Worker → NeoFlow | 控制确认 (control.acknowledgement) 与最终结果 (control.result) |
 | `in:execution.checkpoint` | `neoflow:development:in:execution.checkpoint` | Worker → NeoFlow | 检查点引用上报 (execution.checkpoint.persisted) |
 | `out:execution.checkpoint.acknowledgement.<worker_instance_id>` | `neoflow:development:out:execution.checkpoint.acknowledgement.w-1` | NeoFlow → Worker | 检查点确认 (execution.checkpoint.acknowledged)，接受或带稳定错误拒绝 |
+| `in:execution.recovery` | `neoflow:development:in:execution.recovery` | Worker → NeoFlow | 恢复请求 (execution.recovery.requested) |
+| `out:execution.recovery.decision.<worker_instance_id>` | `neoflow:development:out:execution.recovery.decision.w-1` | NeoFlow → Worker | 恢复决策 (execution.recovery.decided / execution.recovery.aborted) |
 | `out:workflow.events` | `neoflow:development:out:workflow.events` | NeoFlow 内部 | 工作流状态事件 |
 | `dlq` | `neoflow:development:dlq` | NeoFlow 内部 | 重投耗尽或永久非法消息 |
 
@@ -121,9 +123,10 @@ sequenceDiagram
 
 - **NeoTask 接入未完成**：NeoTask 1.x 只有本地 TaskPool/EventBus，没有 NeoFlow consumer/reporter；其 `task.*` 线协议不等同于 Shared Contracts。v0.2.1 需新增 TaskConsumer/EventReporter 或独立 bridge，并做 assignment/task/event 映射。
 - **Capability Advertisement 独立消息**：契约消息目录尚无对应 message type，暂不实现。
-- **Lease 续租与活动 Lease 过期扫描**：活动 Lease 过期扫描已交付；续租未实现，归 v0.3 剩余项。
+- **Lease 续租与活动 Lease 过期扫描**：活动 Lease 过期扫描已交付；续租请求在契约消息目录中缺少独立消息类型，按契约规则未实现，待契约补齐后再接入。
 - **取消/暂停/恢复控制通道**：CANCEL/PAUSE/RESUME 指令已下发；ACK/结果写入 control_requests；PAUSE 结果完成后运行进入 PAUSED。
-- **Checkpoint 上报/确认**：`in:execution.checkpoint` 消费检查点引用，校验授权代际、租约、运行代际与单调序号；确认经 Outbox 定向回执，重复上报返回相同结论。稳定拒绝码：`EXECUTION_MISMATCH`、`FENCING_TOKEN_MISMATCH`、`ASSIGNMENT_NOT_ACTIVE`、`LEASE_EXPIRED`、`EXECUTION_NOT_RUNNING`、`CHECKPOINT_CONFLICT`、`CHECKPOINT_STALE`。Recovery 决策与 Artifact 公告仍未闭环。
+- **Checkpoint 上报/确认**：`in:execution.checkpoint` 消费检查点引用，校验授权代际、租约、运行代际与单调序号；确认经 Outbox 定向回执，重复上报返回相同结论。稳定拒绝码：`EXECUTION_MISMATCH`、`FENCING_TOKEN_MISMATCH`、`ASSIGNMENT_NOT_ACTIVE`、`LEASE_EXPIRED`、`EXECUTION_NOT_RUNNING`、`CHECKPOINT_CONFLICT`、`CHECKPOINT_STALE`。
+- **Recovery 请求/决策**：`in:execution.recovery` 记录恢复请求与审计记录；终态执行返回 `ABORT`，其余在 ReplaySafety 落地前安全转 `MANUAL`，决策经 Outbox 定向下发。自动 `RETRY`/`REQUEUE` 与恢复上下文加载待补。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
 - **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。
 - **Redis 缓存层**：心跳/能力快照目前以进程内 TTL 缓存为主，尚未接入 Redis 缓存。

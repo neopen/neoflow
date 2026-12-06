@@ -22,9 +22,10 @@
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租未实现 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
+| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint） | 未开始 | Recovery、Human Interaction、Reconciliation、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录） | 未开始 | 恢复重排、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
 
@@ -1038,7 +1039,7 @@ Agent 发起 Human Interaction Request 后：
 | worker_capabilities | 执行能力 |
 | resource_reports | 资源报告 |
 | execution_checkpoints | Checkpoint 引用（已落地） |
-| recovery_records | 恢复记录 |
+| recovery_records | 恢复决策审计（已落地） |
 | human_interactions | 人工介入 |
 | artifacts | Artifact 元数据或引用 |
 | domain_events | 领域事件 |
@@ -1488,6 +1489,8 @@ neoflow/
 
 ## Phase 9：Recovery Manager
 
+**状态**：部分实现。NF-091（Recovery Record）与 NF-098（安全默认决策）已交付；故障检测、对账、ReplaySafety 与自动重排待补。
+
 目标：实现执行故障检测、状态对账和恢复决策。
 
 任务：
@@ -1537,7 +1540,7 @@ neoflow/
 - Checkpoint 引用可持久化（已实现）。
 - Checkpoint 与 Execution 关联（已实现）。
 - Checkpoint 可验证（已实现授权代际、租约、运行代际与单调序号）。
-- 不兼容 Checkpoint 不会直接恢复（恢复决策待 Phase 9 实现）。
+- 不兼容 Checkpoint 不会直接恢复（当前安全默认转 MANUAL/ABORT）。
 
 ## Phase 11：Human Interaction
 

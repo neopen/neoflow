@@ -2,7 +2,7 @@
 
 **版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：迁移 `0001`–`0010` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度、Outbox 重试/死信、控制请求与检查点引用；Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
+**当前状态**：迁移 `0001`–`0011` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度、Outbox 重试/死信、控制请求、检查点引用与恢复记录；人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -12,7 +12,7 @@
 
 ## 2. 已落地的表
 
-由 `migrations/0001`–`0010` 创建并演进：
+由 `migrations/0001`–`0011` 创建并演进：
 
 | 表 | 用途 | 关键约束与字段 |
 |---|---|---|
@@ -29,6 +29,7 @@
 | `outbox_messages` | 事务性 Outbox | `published_at IS NULL` 部分索引；`attempts`、`next_attempt_at`、`last_error`、`dead_lettered_at` 支持重试与死信 |
 | `control_requests` | 控制命令跟踪 | `control_id` 主键；`run_id,status` 与 `assignment_id` 索引；记录 ACK/结果与 revision |
 | `execution_checkpoints` | 检查点引用 | `checkpoint_id` 主键；唯一 `execution_id, sequence`；关联授权、节点执行与运行；只追加不修改 |
+| `recovery_records` | 恢复决策审计 | `recovery_id` 主键；唯一 `request_id`、`decision_id`；记录原因、决策、状态、旧/新代际与时间 |
 | `inbox_messages` | 消息去重 | 唯一 `message_id` |
 
 后续迁移计划补充：
@@ -43,7 +44,6 @@
 | `workflow_timers` | 持久化定时器：超时、SLA、延迟重试与人工等待 |
 | `incidents` | Incident：毒消息、不可重放、待人工处理的失败 |
 | `worker_versions` | Worker/任务类型实现版本与兼容矩阵 |
-| `recovery_records` | 恢复决策审计 |
 | `human_interactions` | 人工介入 |
 | `artifacts` | 产物引用，只存引用与元数据 |
 | `domain_events` | 领域事件记录，仅追加；用于跨服务集成，不是运行时间线 |

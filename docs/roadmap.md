@@ -9,7 +9,7 @@
 ## 0. 结论摘要
 
 - 版本主线：`0.1 工程底座 + 基础 DAG → 0.2 控制面 MVP → 0.2.1 NeoTask 执行面接入 → 0.3 可靠执行 → 0.4 执行语义与运行历史 → 0.5 Alpha → 0.9 Beta → 1.0 GA → 1.x 规模化 → 2.0 可视化`。
-- 当前实现状态：v0.1 已交付；v0.2 控制面功能完成，但 **NeoTask 1.x 尚无 assignment/lease 适配器，真实执行面闭环未完成**；当前双实例闭环只能由契约兼容 Worker 替身验证。v0.3 的沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与 Checkpoint 上报/确认已提前交付；Lease 续租与 Recovery 仍未完成。
+- 当前实现状态：v0.1 已交付；v0.2 控制面功能完成，但 **NeoTask 1.x 尚无 assignment/lease 适配器，真实执行面闭环未完成**；当前双实例闭环只能由契约兼容 Worker 替身验证。v0.3 的沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收、Checkpoint 上报/确认与 Recovery 记录/人工安全决策已提前交付；Lease 续租与自动恢复重排仍未完成。
 - **跨面闭环是当前最大风险**：NeoTask 2.0「NeoFlow 执行面接入」仍处于后移状态；NeoFlow 的 v0.2 不能称为端到端完成。必须新增 v0.2.1 执行面接入，并把契约增量与跨仓集成测试作为版本退出条件。
 - **v0.4 是本次增补的关键版本**：补齐输入/输出、结果持久化、运行事件史、持久化定时器、Incident 与 Worker/任务版本兼容。没有这层，复杂 DAG、重放与生产诊断都缺乏数据基础。
 - 1.0 前必须通过四条硬门槛：崩溃一致性、执行语义完整性、运行可诊断性与跨面一致性（见第 10.1 节）。
@@ -104,7 +104,8 @@ flowchart LR
 | 活动 Lease 过期回收 | v0.3 | 已交付 | 有重试额度退回 READY，额度耗尽终止运行；旧结果被拒绝 |
 | 取消/暂停/恢复控制闭环 | v0.3 | 已交付 | CANCEL/PAUSE/RESUME 下发、ACK/result 跟踪；PAUSE 完成确认后进入 PAUSED |
 | Checkpoint 上报/确认 | v0.3 | 已交付 | 校验代际、租约、运行代际与单调序号；ACK 经 Outbox 定向回执；恢复上下文加载待补 |
-| Lease 续租与 Recovery | v0.3 | 未完成 | 按 Phase 7/9/13 推进 |
+| Recovery 请求/记录/安全决策 | v0.3 | 已交付 | 终态执行自动 ABORT，其余在 ReplaySafety 前转 MANUAL；自动 RETRY/REQUEUE 待补 |
+| Lease 续租 | v0.3 | 阻塞 | 契约消息目录缺少续期请求类型，需先补契约 |
 | Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；指标/重放工具待补 |
 | 公平调度、资源模型、配额与背压 | v0.9 | 未完成 | 当前仅静态优先级与活跃授权计数 |
 | 身份、策略、OpenTelemetry 与 OpenAPI/SDK | v0.9 | 未完成 | 目前只信任网关注入的租户头 |
@@ -115,7 +116,7 @@ flowchart LR
 - 不能再把“PostgreSQL 迁移、YAML/DAG、注册、调度、Assignment、Redis Transport”列为未完成。
 - v0.2 控制面功能已落地：优先级/容量匹配、Assignment 接受超时、节点超时/基础重试与进度回传。
 - **v0.2 不能称为端到端闭环**：NeoTask 1.x 没有 NeoFlow consumer/reporter，真实执行面接入与两实例验证移至 v0.2.1；当前只能用契约兼容 Worker 替身验证。
-- v0.3 已提前交付沙箱、Outbox 重试、控制通道、活动租约回收与 Checkpoint 上报/确认，但可靠执行主体仍未完成，且依赖 v0.2.1 与契约 0.3.0。
+- v0.3 已提前交付沙箱、Outbox 重试、控制通道、活动租约回收、Checkpoint 上报/确认与 Recovery 记录/安全决策，但可靠执行主体仍未完成，且依赖 v0.2.1 与契约 0.3.0。
 - 当前定义没有节点输入/输出，派发 `task_input` 为空，结果只回写状态；在 v0.4 补齐前，复杂 DAG、运行重放与生产诊断都不具备数据基础。
 - 契约 0.3.0 已覆盖 control fencing、checkpoint/recovery、artifact 引用与 worker/task 版本；运行输入/输出、Incident 与统一错误码仍留待后续版本，不得私扩通道。
 
@@ -212,7 +213,7 @@ flowchart LR
 
 ### 3.3 v0.3 可靠执行
 
-**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收、控制通道与 Checkpoint 上报/确认已提前交付；Lease 续租与 Recovery 未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
+**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收、控制通道、Checkpoint 上报/确认与 Recovery 记录/安全决策已提前交付；Lease 续租与自动恢复重排未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
 
 **定位**：从“能跑通”进入“故障后可安全收敛”，并完成执行面控制通道。
 
@@ -223,7 +224,7 @@ flowchart LR
 - Execution 完整状态机、取消、超时、最终化、结果校验。
 - 取消/暂停/恢复控制通道：CANCEL/PAUSE/RESUME 下发与 ACK/结果跟踪已交付；暂停需执行面结果完成后进入 PAUSED。
 - 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配。
-- Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果。
+- Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果（已交付记录与 MANUAL/ABORT 决策；自动 RETRY/REQUEUE 待补）。
 - Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（已交付引用上报/确认，恢复上下文加载待补）。
 - Outbox 重试、退避、死信（已交付；投递指标与重放工具待补）。
 - 实例健康状态与滞回；不健康实例停止接单；恢复通信后对账。
@@ -261,7 +262,7 @@ flowchart LR
 
 依赖与契约：
 
-- 先完成 v0.3 的 Lease 续租、Recovery、Checkpoint 恢复上下文与 Outbox 重试，否则事件史与定时器无法保证一致性。
+- 先完成 v0.3 的 Lease 续租、自动恢复重排、Checkpoint 恢复上下文与 Outbox 重试，否则事件史与定时器无法保证一致性。
 - 运行输入、结果、事件、Incident 与 Worker 版本字段必须先扩 Shared Contracts，再实现端点与表结构；不得在 NeoFlow 私扩跨服务字段。
 - 真实输入/输出与结果回传依赖 v0.2.1/v0.3 的 NeoTask bridge（Phase 25 NF-243/246/248）；控制面不能凭空生成执行结果。
 

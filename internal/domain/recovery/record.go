@@ -1,0 +1,187 @@
+// Copyright (c) 2025 - 2026 neopen (余一叶知秋尽)
+// Licensed under the Apache License, Version 2.0.
+// See LICENSE File For Details.
+
+package recovery
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// RecordStatus 是恢复过程的审计状态，取值与 Shared Contracts 一致。
+type RecordStatus string
+
+// 恢复记录状态。
+const (
+	RecordPlanned    RecordStatus = "PLANNED"
+	RecordInProgress RecordStatus = "IN_PROGRESS"
+	RecordCompleted  RecordStatus = "COMPLETED"
+	RecordFailed     RecordStatus = "FAILED"
+	RecordAborted    RecordStatus = "ABORTED"
+)
+
+// Decision 是控制面对恢复请求的最终决策。
+type Decision string
+
+// 恢复决策；RETRY/REQUEUE 必须携带新授权代际。
+const (
+	DecisionRetry   Decision = "RETRY"
+	DecisionRequeue Decision = "REQUEUE"
+	DecisionFail    Decision = "FAIL"
+	DecisionManual  Decision = "MANUAL"
+	DecisionAbort   Decision = "ABORT"
+)
+
+// Record 是一次恢复决策及其授权代际变化的审计记录。
+type Record struct {
+	ID                   string
+	RequestID            string
+	DecisionID           string
+	TenantID             string
+	WorkflowID           string
+	RunID                string
+	ExecutionID          string
+	NodeExecutionID      string
+	AssignmentID         string
+	WorkerInstanceID     string
+	Reason               string
+	Message              string
+	CheckpointID         string
+	Decision             Decision
+	Status               RecordStatus
+	PreviousFencingToken int64
+	NewAssignmentID      string
+	NewFencingToken      int64
+	CreatedAt            time.Time
+	DecidedAt            *time.Time
+	CompletedAt          *time.Time
+	Revision             uint64
+}
+
+// NewRecordParams 是创建恢复记录的输入。
+type NewRecordParams struct {
+	ID                   string
+	RequestID            string
+	DecisionID           string
+	TenantID             string
+	WorkflowID           string
+	RunID                string
+	ExecutionID          string
+	NodeExecutionID      string
+	AssignmentID         string
+	WorkerInstanceID     string
+	Reason               string
+	Message              string
+	CheckpointID         string
+	Decision             Decision
+	Status               RecordStatus
+	PreviousFencingToken int64
+	NewAssignmentID      string
+	NewFencingToken      int64
+	CreatedAt            time.Time
+	DecidedAt            *time.Time
+	CompletedAt          *time.Time
+}
+
+// NewRecord 校验恢复决策的必填关联与完成条件。
+func NewRecord(params NewRecordParams) (*Record, error) {
+	required := map[string]string{
+		"recovery id":       params.ID,
+		"request id":        params.RequestID,
+		"decision id":       params.DecisionID,
+		"tenant id":         params.TenantID,
+		"workflow id":       params.WorkflowID,
+		"run id":            params.RunID,
+		"execution id":      params.ExecutionID,
+		"node execution id": params.NodeExecutionID,
+		"assignment id":     params.AssignmentID,
+		"reason":            params.Reason,
+	}
+	for name, value := range required {
+		if strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("recovery: %s must not be empty", name)
+		}
+	}
+	if params.PreviousFencingToken <= 0 {
+		return nil, fmt.Errorf("recovery: previous fencing token must be positive")
+	}
+	if params.CreatedAt.IsZero() {
+		return nil, fmt.Errorf("recovery: created time must not be zero")
+	}
+	if !validStatus(params.Status) {
+		return nil, fmt.Errorf("recovery: invalid record status %q", params.Status)
+	}
+	if !validDecision(params.Decision) {
+		return nil, fmt.Errorf("recovery: invalid decision %q", params.Decision)
+	}
+	if params.Status == RecordCompleted {
+		if strings.TrimSpace(params.NewAssignmentID) == "" || params.NewFencingToken <= 0 || params.CompletedAt == nil {
+			return nil, fmt.Errorf("recovery: completed record requires new assignment, fencing token and completion time")
+		}
+	}
+	if params.NewFencingToken < 0 {
+		return nil, fmt.Errorf("recovery: new fencing token must not be negative")
+	}
+
+	item := &Record{
+		ID:                   strings.TrimSpace(params.ID),
+		RequestID:            strings.TrimSpace(params.RequestID),
+		DecisionID:           strings.TrimSpace(params.DecisionID),
+		TenantID:             strings.TrimSpace(params.TenantID),
+		WorkflowID:           strings.TrimSpace(params.WorkflowID),
+		RunID:                strings.TrimSpace(params.RunID),
+		ExecutionID:          strings.TrimSpace(params.ExecutionID),
+		NodeExecutionID:      strings.TrimSpace(params.NodeExecutionID),
+		AssignmentID:         strings.TrimSpace(params.AssignmentID),
+		WorkerInstanceID:     strings.TrimSpace(params.WorkerInstanceID),
+		Reason:               strings.TrimSpace(params.Reason),
+		Message:              strings.TrimSpace(params.Message),
+		CheckpointID:         strings.TrimSpace(params.CheckpointID),
+		Decision:             params.Decision,
+		Status:               params.Status,
+		PreviousFencingToken: params.PreviousFencingToken,
+		NewAssignmentID:      strings.TrimSpace(params.NewAssignmentID),
+		NewFencingToken:      params.NewFencingToken,
+		CreatedAt:            params.CreatedAt.UTC(),
+		Revision:             1,
+	}
+	item.DecidedAt = utcPtr(params.DecidedAt)
+	item.CompletedAt = utcPtr(params.CompletedAt)
+	return item, nil
+}
+
+// Clone 返回审计记录副本。
+func (r *Record) Clone() *Record {
+	clone := *r
+	clone.DecidedAt = utcPtr(r.DecidedAt)
+	clone.CompletedAt = utcPtr(r.CompletedAt)
+	return &clone
+}
+
+func validStatus(status RecordStatus) bool {
+	switch status {
+	case RecordPlanned, RecordInProgress, RecordCompleted, RecordFailed, RecordAborted:
+		return true
+	default:
+		return false
+	}
+}
+
+func validDecision(decision Decision) bool {
+	switch decision {
+	case DecisionRetry, DecisionRequeue, DecisionFail, DecisionManual, DecisionAbort:
+		return true
+	default:
+		return false
+	}
+}
+
+func utcPtr(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	utc := value.UTC()
+	return &utc
+}
