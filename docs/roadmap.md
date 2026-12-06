@@ -2,7 +2,7 @@
 
 **状态**：规划稿，待确认  
 **文档版本**：1.2（2026-12-05 增补 v0.2.1 跨面闭环与契约门禁）
-**契约基线**：HelpenX Shared Contracts 0.2.0  
+**契约基线**：HelpenX Shared Contracts 0.3.0  
 **执行接口**：HEPX-SC-INT-002  
 **关联文档**：[development-plan.md](development-plan.md)、[architecture.md](architecture.md)、[database.md](database.md)、[deployment.md](deployment.md)
 
@@ -41,7 +41,7 @@ flowchart LR
 | v0.1 | 可运行、可迁移、可校验的工程底座；基础 DAG 推进可用（测试执行器） | 已交付 |
 | v0.2 | 单控制面、DAG 对接执行面、Redis 传输/缓存的控制面 MVP | 控制面完成；真实 NeoTask 接入未完成 |
 | v0.2.1 | NeoTask 执行面接入：真实 consumer/reporter、两实例闭环、跨仓集成测试 | 规划中（阻塞 v0.3） |
-| v0.3 | 具备 Lease/Fencing、重启恢复、安全重分配与不可信执行准入能力 | 进行中（沙箱已交付；依赖 v0.2.1 与契约 0.3.0） |
+| v0.3 | 具备 Lease/Fencing、重启恢复、安全重分配与不可信执行准入能力 | 进行中（沙箱已交付；契约 0.3.0 已发布；依赖 v0.2.1） |
 | v0.4 | 执行语义与运行历史：输入/输出、结果持久化、事件史、定时器、Incident、Worker 版本 | 规划中 |
 | v0.5 | 复杂 DAG、触发器、人工介入、Artifact 引用、Agent 影子模式 | 规划中 |
 | v0.9 | 多实例 HA、节点健康监控、公平调度、身份与策略、OpenTelemetry、Agent 辅助恢复 | 规划中 |
@@ -99,7 +99,7 @@ flowchart LR
 | 运行事件史与重放基础 | v0.4 | 未开始 | 无 append-only 运行时间线，无法做重放与单步诊断 |
 | 持久化定时器、Incident 与 DLQ 重放 | v0.4 | 未开始 | 长等待、毒消息与人工接管缺少持久模型 |
 | Worker/任务类型版本兼容 | v0.4 | 未开始 | 无 worker_version/task_type_version 兼容矩阵 |
-| 契约 0.3.0 增量（checkpoint/recovery/control fencing） | v0.3 | 未开始 | 当前 0.2.0 缺承载消息或字段 |
+| 契约 0.3.0 发布（checkpoint/recovery/control fencing） | v0.3 | 已发布 | 2026-12-06；NeoFlow 接入进行中 |
 | 沙箱准入、执行证明与审计 | v0.3 | 已提前交付 | 无匹配实例时不降级派发；NeoTask 侧证明仍缺 |
 | Lease 续租、Recovery、Checkpoint | v0.3 | 未完成 | 按 Phase 7/9/10/13 推进 |
 | Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；指标/重放工具待补 |
@@ -114,7 +114,7 @@ flowchart LR
 - **v0.2 不能称为端到端闭环**：NeoTask 1.x 没有 NeoFlow consumer/reporter，真实执行面接入与两实例验证移至 v0.2.1；当前只能用契约兼容 Worker 替身验证。
 - v0.3 已提前交付沙箱切片，但可靠执行主体仍未完成，且依赖 v0.2.1 与契约 0.3.0。
 - 当前定义没有节点输入/输出，派发 `task_input` 为空，结果只回写状态；在 v0.4 补齐前，复杂 DAG、运行重放与生产诊断都不具备数据基础。
-- 契约 0.2.0 已覆盖大部分字段，但 checkpoint、recovery、control fencing、artifact 引用、错误码和运行输入/输出仍有缺口；不能在没有契约增量的情况下私扩 NeoTask 通道。
+- 契约 0.3.0 已覆盖 control fencing、checkpoint/recovery、artifact 引用与 worker/task 版本；运行输入/输出、Incident 与统一错误码仍留待后续版本，不得私扩通道。
 
 ## 3. 版本范围与退出条件
 
@@ -193,7 +193,7 @@ flowchart LR
 
 依赖与契约：
 
-- 需要 Shared Contracts 0.3.0 的最小控制字段（`assignment_id`、`fencing_token`、`apply_deadline`）与错误码；复用 0.2.0 的 assignment/task/result 主体。
+- 需要 Shared Contracts 0.3.0 的最小控制字段（`assignment_id`、`fencing_token`、`apply_deadline`）与错误码；复用 0.3.0 的 assignment/task/result 主体。
 - NeoTask 2.0 当前后移；若不启动 NeoTask 2.0，则必须实现独立 bridge，不得把 NeoTask 1.x 本地线协议直接暴露给 NeoFlow。
 
 退出条件：
@@ -209,7 +209,7 @@ flowchart LR
 
 ### 3.3 v0.3 可靠执行
 
-**状态**：进行中。沙箱准入、执行证明与 Outbox 重试/死信已提前交付；Lease 续租、Recovery 与 Checkpoint 未完成。依赖 v0.2.1 的真实 NeoTask 接入与 Shared Contracts 0.3.0。
+**状态**：进行中。沙箱准入、执行证明与 Outbox 重试/死信已提前交付；Lease 续租、Recovery 与 Checkpoint 未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
 
 **定位**：从“能跑通”进入“故障后可安全收敛”，并完成执行面控制通道。
 
@@ -561,7 +561,7 @@ RPC 即使实现，也不替代事件流：
 
 ### 4.4 契约边界
 
-- 消息类型、字段、状态枚举以 Shared Contracts 0.2.0 为准。
+- 消息类型、字段、状态枚举以 Shared Contracts 0.3.0 为准。
 - Redis 键名、Stream 名称、消费组名称属于部署与集成配置，不写入领域模型，不作为跨服务 Schema。
 - 契约缺失时暂停实现，提交变更建议，等待新版本；不得私自扩字段。
 
@@ -867,7 +867,7 @@ flowchart TD
 
 ## 9. 契约与兼容性
 
-- 契约基线固定为 Shared Contracts 0.2.0；升级需单独评估与测试。
+- 契约基线固定为 Shared Contracts 0.3.0；升级需单独评估与测试。
 - 不复制 Schema、不私扩字段、不绑定 Go/Python/Java 类型。
 - 消息版本升级采用兼容字段与消费者灰度；破坏性变更走新契约版本。
 - YAML Definition 是 NeoFlow 内部编排格式，不是跨服务契约。

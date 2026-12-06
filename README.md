@@ -158,14 +158,14 @@ timeline
 - **Go 1.26+** (see `go.mod`)
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
-- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.2.0`, checked out as a sibling directory
+- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.3.0`, checked out as a sibling directory
 
 ### Build and run
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.2.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.3.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
@@ -253,7 +253,7 @@ Errors use a fixed shape:
 }
 ```
 
-See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.2.0`).
+See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.3.0`).
 
 ---
 

@@ -9,7 +9,7 @@
 - 与 NeoFlow 同级克隆契约仓库：
 
 ```bash
-git clone --branch v0.2.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.3.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 ```
 
 契约测试通过 `NEOFLOW_CONTRACTS_DIR` 或默认相对路径查找 Schema，不在本仓库复制契约文件。

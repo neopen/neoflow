@@ -83,7 +83,7 @@
 
 ### Workflow Definition API
 
-请求与响应结构以 Shared Contracts `workflow` 领域（0.2.0）为准。定义文档以 YAML 文本传递，内部结构由 NeoFlow 定义文档规范约束。
+请求与响应结构以 Shared Contracts `workflow` 领域（0.3.0）为准。定义文档以 YAML 文本传递，内部结构由 NeoFlow 定义文档规范约束。
 
 | 方法 | 路径 | 用途 | 请求 Schema | 成功响应 |
 |---|---|---|---|---|

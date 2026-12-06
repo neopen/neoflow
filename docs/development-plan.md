@@ -5,7 +5,7 @@
 > **项目定位：** Distributed Workflow Control Plane  
 > **主要语言：** Go  
 > **架构模式：** Control Plane + Distributed Execution Plane  
-> **契约基线：** HelpenX Shared Contracts 0.2.0  
+> **契约基线：** HelpenX Shared Contracts 0.3.0  
 > **执行接口：** `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`（HEPX-SC-INT-002）
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](roadmap.md)
@@ -17,7 +17,7 @@
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
-| Phase 25（NF-241 ~ NF-252） | 未开始 | NeoTask bridge、跨面契约/CI 与版本兼容；v0.2.1 阻塞项 |
+| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
@@ -1909,6 +1909,11 @@ neoflow/
 - 所有跨面消息通过 Shared Contracts Schema；NeoTask 本地线协议不出现在控制面。
 - 固定三仓版本的跨仓 CI 通过；不得用 mock、空实现或契约兼容 Worker 替代真实验收。
 
+实现状态（2026-12-06）：
+
+- Shared Contracts 0.3.0 已发布：control fencing、checkpoint/recovery、artifact 公告与 worker/task 版本 Schema 已就绪。
+- NeoTask bridge、跨仓 CI 与版本兼容矩阵仍未开始；v0.2.1 仍阻塞 v0.3。
+
 ---
 
 # 17. MVP 实施范围
@@ -1982,7 +1987,7 @@ neoflow/
 
 ### Contract
 
-- Shared Contracts 0.2.0。
+- Shared Contracts 0.3.0。
 - Schema Validation。
 - Contract Fixtures。
 

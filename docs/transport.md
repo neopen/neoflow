@@ -2,7 +2,7 @@
 
 **版本**：v1.1  
 **状态**：NeoFlow 侧 Redis Streams 适配器已实现；NeoTask 1.x 尚无 NeoFlow consumer/reporter，当前跨面闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入归 v0.2.1 Phase 25。
-**契约基线**：HelpenX Shared Contracts 0.2.0  
+**契约基线**：HelpenX Shared Contracts 0.3.0  
 **执行接口**：HEPX-SC-INT-002
 
 ## 1. 边界
