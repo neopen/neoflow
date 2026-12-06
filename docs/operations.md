@@ -66,6 +66,7 @@ docker logs neoflow 2>&1 | jq 'select(.duration_ms > 1000)'
 | 消费积压 | Stream 长度增长、Pending 条目增多 | 扩容消费者或提高 `delivery_batch`；先确认下游数据库无慢查询 |
 | 调度循环失败 | 日志 `scheduler dispatch failed` | 检查数据库连接与 READY 节点/Worker 数据；循环每秒重试 |
 | 接受超时扫描失败 | 日志 `assignment expiry scan failed` | 检查数据库连接；恢复后自动继续扫描 |
+| Outbox 投递失败 | 日志 `publish outbox message`；消息进入退避或 `dead_lettered_at` | 检查 Redis 与目标 Topic；修复后按 `next_attempt_at` 自动重试，死信需人工重放 |
 | 节点长期不就绪 | 节点 `PENDING`/`READY` 不推进 | 查看能力匹配、Worker 心跳与容量、`available_at` 是否已到 |
 | 执行证明校验失败 | 运行进入 `FAILED`，`rejection_code` 为 `SANDBOX_ATTESTATION_INVALID` | 检查 Worker 沙箱配置与策略摘要，禁止降级重试 |
 | 消息反复失败进入死信 | `dlq` Stream 出现记录，含 `failure_reason` | 查看原因后修复 Handler 或数据，再人工重投 |
@@ -88,7 +89,7 @@ redis-cli XPENDING neoflow:production:in:runtime.heartbeat neoflow
 redis-cli XRANGE neoflow:production:dlq - + COUNT 20
 ```
 
-控制面后台循环均以 1 秒间隔运行：调度派发、Assignment 接受超时扫描、Outbox 投递。循环失败只记录告警并下一轮重试，不退出进程。
+控制面后台循环均以 1 秒间隔运行：调度派发、Assignment 接受超时扫描、Outbox 投递。循环失败只记录告警并下一轮重试，不退出进程。Outbox 单条失败按指数退避，超过上限进入死信，不阻断同批其他消息。
 
 Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不要从 Redis 数据推导执行授权或任务状态。
 
@@ -119,7 +120,7 @@ Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不�
 
 ## 8. 当前可观测性缺口
 
-- 无 Prometheus 指标：无法直接观察请求量、就绪失败次数、Outbox 积压。
+- 无 Prometheus 指标：无法直接观察请求量、就绪失败次数、Outbox 积压、重试次数与死信数量。
 - 无分布式追踪：跨 NeoFlow / NeoTask 的链路无法关联。
 - 无审计日志：状态变更审计依赖未来的 `audit_logs`。
 

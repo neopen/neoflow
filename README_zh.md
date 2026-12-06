@@ -47,7 +47,7 @@
 - **DAG 引擎** — 依赖解析、节点就绪判定、并行波次、完成传播与失败即停，v0.2 起由真实执行面驱动
 - **运行生命周期 API** — 启动、查询、取消与最近运行历史；同一工作流至多一个活动运行
 - **持久化** — `workflows`、`workflow_versions`、`workflow_nodes`、`node_dependencies`、`workflow_runs`、`node_executions`、`assignments`、`leases`、`fencing_counters`、`worker_instances`、Outbox 与 Inbox 表，由内嵌迁移管理
-- **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交
+- **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
 - **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入

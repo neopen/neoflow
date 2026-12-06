@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
@@ -22,15 +23,27 @@ type publishedEnvelope struct {
 	envelope ports.Envelope
 }
 
+type stubClock struct {
+	now time.Time
+}
+
+func (c *stubClock) Now() time.Time { return c.now }
+
+func (c *stubClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
 type stubTransport struct {
-	mu        sync.Mutex
-	published []publishedEnvelope
-	failOnce  bool
+	mu         sync.Mutex
+	published  []publishedEnvelope
+	failOnce   bool
+	failAlways bool
 }
 
 func (s *stubTransport) Publish(_ context.Context, topic string, envelope ports.Envelope) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failAlways {
+		return errors.New("transport unavailable")
+	}
 	if s.failOnce {
 		s.failOnce = false
 		return errors.New("transport unavailable")
@@ -117,18 +130,61 @@ func TestPublishRetriesAfterTransportFailure(t *testing.T) {
 	}
 
 	transport := &stubTransport{failOnce: true}
-	publisher, err := NewPublisher(store, transport, clock.System{}, 10)
+	fakeClock := &stubClock{now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	publisher, err := NewPublisher(store, transport, fakeClock, 10)
 	if err != nil {
 		t.Fatalf("NewPublisher() error = %v", err)
 	}
 	if _, err := publisher.PublishOnce(context.Background()); err == nil {
 		t.Fatal("expected first publish to fail")
 	}
+	fakeClock.Advance(2 * time.Second)
 	published, err := publisher.PublishOnce(context.Background())
 	if err != nil {
 		t.Fatalf("retry PublishOnce() error = %v", err)
 	}
 	if published != 1 || len(transport.published) != 1 {
 		t.Fatalf("published = %d, transport = %d", published, len(transport.published))
+	}
+}
+
+func TestPublishDeadLettersAfterMaxAttempts(t *testing.T) {
+	store := memory.NewStore()
+	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		return tx.Outbox().Append(ctx, ports.OutboxMessage{
+			ID: "message-1", Type: protocol.TypeExecutionAssign,
+			Topic:       protocol.TopicExecutionAssignPrefix + "worker-instance-1",
+			SubjectType: "assignment", SubjectID: "assignment-1",
+			Payload: json.RawMessage(`{"assignment":{},"task":{}}`),
+		})
+	}); err != nil {
+		t.Fatalf("append outbox: %v", err)
+	}
+
+	fakeClock := &stubClock{now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	publisher, err := NewPublisher(store, &stubTransport{failAlways: true}, fakeClock, 10)
+	if err != nil {
+		t.Fatalf("NewPublisher() error = %v", err)
+	}
+	publisher.WithRetry(2, time.Second)
+
+	if _, err := publisher.PublishOnce(context.Background()); err == nil {
+		t.Fatal("expected first publish to fail")
+	}
+	fakeClock.Advance(2 * time.Second)
+	if _, err := publisher.PublishOnce(context.Background()); err == nil {
+		t.Fatal("expected second publish to fail and dead-letter")
+	}
+
+	messages := store.OutboxMessages()
+	if len(messages) != 1 {
+		t.Fatalf("outbox messages = %d, want 1", len(messages))
+	}
+	if messages[0].Attempts != 2 || messages[0].DeadLetteredAt == nil {
+		t.Fatalf("outbox message = %+v, want attempts=2 and dead-lettered", messages[0])
+	}
+	published, err := publisher.PublishOnce(context.Background())
+	if err != nil || published != 0 {
+		t.Fatalf("dead-lettered publish = %d, %v; want 0, nil", published, err)
 	}
 }

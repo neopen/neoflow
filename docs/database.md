@@ -2,7 +2,7 @@
 
 **版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：迁移 `0001`–`0007` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级与进度；Checkpoint、Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
+**当前状态**：迁移 `0001`–`0008` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度与 Outbox 重试/死信；Checkpoint、Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -12,7 +12,7 @@
 
 ## 2. 已落地的表
 
-由 `migrations/0001`–`0007` 创建并演进：
+由 `migrations/0001`–`0008` 创建并演进：
 
 | 表 | 用途 | 关键约束与字段 |
 |---|---|---|
@@ -26,7 +26,7 @@
 | `leases` | 租约 | FK `assignment_id`（唯一）；`status, expires_at` 索引 |
 | `fencing_counters` | 授权代际 | PK `scope_id`；数据库原子自增 |
 | `worker_instances` | 实例注册与心跳 | PK `worker_instance_id`；`registration_id` 唯一；含 `sandbox_support`、活跃/排队执行数 |
-| `outbox_messages` | 事务性 Outbox | `published_at IS NULL` 部分索引 |
+| `outbox_messages` | 事务性 Outbox | `published_at IS NULL` 部分索引；`attempts`、`next_attempt_at`、`last_error`、`dead_lettered_at` 支持重试与死信 |
 | `inbox_messages` | 消息去重 | 唯一 `message_id` |
 
 后续迁移计划补充：
@@ -72,6 +72,8 @@ type OutboxMessage struct {
 - 与业务更新处于同一事务；事务提交前不得投递。
 - 投递器按 `SELECT ... FOR UPDATE SKIP LOCKED` 批量抢占，发送成功后写 `published_at`。
 - 至少一次投递；消费端必须幂等。
+- 单条投递失败按指数退避重试；超过上限进入死信，`next_attempt_at` 控制下次可投递时间。
+- 死信不阻断同批其他消息；重放必须显式操作并保留审计。
 - 多实例部署时依赖行锁抢占，不得使用进程内队列作为唯一来源。
 - 保留清理策略，避免无限增长；清理必须在审计保留期之后。
 

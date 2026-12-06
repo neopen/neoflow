@@ -66,20 +66,26 @@ type DefinitionRepository interface {
 
 // OutboxMessage 是待投递的可靠事件，与业务状态同事务写入。
 type OutboxMessage struct {
-	ID          string
-	Type        string
-	Topic       string
-	SubjectType string
-	SubjectID   string
-	OccurredAt  time.Time
-	Payload     json.RawMessage
+	ID             string
+	Type           string
+	Topic          string
+	SubjectType    string
+	SubjectID      string
+	OccurredAt     time.Time
+	Payload        json.RawMessage
+	Attempts       int
+	NextAttemptAt  *time.Time
+	LastError      string
+	DeadLetteredAt *time.Time
 }
 
 // OutboxRepository 追加待投递事件，写入必须与业务更新同事务。
 type OutboxRepository interface {
 	Append(ctx context.Context, message OutboxMessage) error
-	ListUnpublished(ctx context.Context, limit int) ([]OutboxMessage, error)
+	ListDue(ctx context.Context, now time.Time, limit int) ([]OutboxMessage, error)
 	MarkPublished(ctx context.Context, id string, publishedAt time.Time) error
+	MarkRetry(ctx context.Context, id string, attempts int, nextAttemptAt time.Time, lastError string) error
+	MarkDeadLettered(ctx context.Context, id string, attempts int, lastError string, at time.Time) error
 }
 
 // WorkerRepository 持久化 NeoTask 运行时实例，按实例标识隔离查询。

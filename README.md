@@ -44,7 +44,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Definition API** — create, query the current definition view, publish new versions, and validate without side effects
 - **DAG engine** — dependency resolution, node readiness, parallel waves, completion propagation, and failure short-circuiting, driven by the real execution plane since v0.2
 - **Durable persistence** — `workflows`, `workflow_versions`, `workflow_nodes`, `node_dependencies`, outbox, and inbox tables managed by embedded migrations
-- **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction
+- **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction, with retry, exponential backoff, and dead-letter handling
 - **Optimistic concurrency** — revision-based updates reject conflicting writers
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
 - **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements. NeoTask itself has no NeoFlow consumer/reporter yet; the adapter is planned for v0.2.1.

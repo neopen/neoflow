@@ -18,9 +18,10 @@
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
 | Phase 25（NF-241 ~ NF-252） | 未开始 | NeoTask bridge、跨面契约/CI 与版本兼容；v0.2.1 阻塞项 |
+| Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
 

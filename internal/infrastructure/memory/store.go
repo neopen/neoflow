@@ -175,10 +175,16 @@ func (r outboxRepository) Append(_ context.Context, message ports.OutboxMessage)
 	return nil
 }
 
-func (r outboxRepository) ListUnpublished(_ context.Context, limit int) ([]ports.OutboxMessage, error) {
+func (r outboxRepository) ListDue(_ context.Context, now time.Time, limit int) ([]ports.OutboxMessage, error) {
 	items := make([]ports.OutboxMessage, 0, limit)
 	for _, message := range r.state.outbox {
 		if _, published := r.state.published[message.ID]; published {
+			continue
+		}
+		if message.DeadLetteredAt != nil {
+			continue
+		}
+		if message.NextAttemptAt != nil && message.NextAttemptAt.After(now) {
 			continue
 		}
 		message.Payload = append(json.RawMessage(nil), message.Payload...)
@@ -192,6 +198,34 @@ func (r outboxRepository) ListUnpublished(_ context.Context, limit int) ([]ports
 
 func (r outboxRepository) MarkPublished(_ context.Context, id string, _ time.Time) error {
 	r.state.published[id] = struct{}{}
+	return nil
+}
+
+func (r outboxRepository) MarkRetry(_ context.Context, id string, attempts int, nextAttemptAt time.Time, lastError string) error {
+	for i := range r.state.outbox {
+		if r.state.outbox[i].ID != id {
+			continue
+		}
+		next := nextAttemptAt.UTC()
+		r.state.outbox[i].Attempts = attempts
+		r.state.outbox[i].NextAttemptAt = &next
+		r.state.outbox[i].LastError = lastError
+		return nil
+	}
+	return nil
+}
+
+func (r outboxRepository) MarkDeadLettered(_ context.Context, id string, attempts int, lastError string, at time.Time) error {
+	for i := range r.state.outbox {
+		if r.state.outbox[i].ID != id {
+			continue
+		}
+		dead := at.UTC()
+		r.state.outbox[i].Attempts = attempts
+		r.state.outbox[i].LastError = lastError
+		r.state.outbox[i].DeadLetteredAt = &dead
+		return nil
+	}
 	return nil
 }
 

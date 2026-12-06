@@ -59,6 +59,21 @@ func TestMigrateIntegration(t *testing.T) {
 			t.Fatalf("table %s does not exist after migration", table)
 		}
 	}
+
+	for _, column := range []string{"attempts", "next_attempt_at", "last_error", "dead_lettered_at"} {
+		var exists bool
+		err := pool.QueryRow(ctx,
+			`SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = 'outbox_messages' AND column_name = $1
+			)`, column).Scan(&exists)
+		if err != nil {
+			t.Fatalf("check outbox column %s: %v", column, err)
+		}
+		if !exists {
+			t.Fatalf("outbox_messages column %s does not exist after migration", column)
+		}
+	}
 }
 
 func TestSchemaConstraintsIntegration(t *testing.T) {
