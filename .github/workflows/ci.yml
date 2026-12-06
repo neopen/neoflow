@@ -88,7 +88,7 @@ jobs:
           NEOFLOW_CONTRACTS_PROFILE: neoflow
           NEOFLOW_TEST_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
           NEOFLOW_TEST_REDIS_URL: redis://localhost:6379/0
-        run: go test -race -count=1 ./...
+        run: go test -race -p 1 -count=1 ./...
 
       - name: Build
         working-directory: neoflow
