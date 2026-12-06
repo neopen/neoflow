@@ -39,6 +39,7 @@ type Transport interface {
 | `in:runtime.heartbeat` | `neoflow:development:in:runtime.heartbeat` | NeoTask → NeoFlow | 心跳与注销 |
 | `out:heartbeat.acknowledgement` | `neoflow:development:out:heartbeat.acknowledgement` | NeoFlow → NeoTask | 心跳确认 |
 | `out:execution.assign.<worker_instance_id>` | `neoflow:development:out:execution.assign.w-1` | NeoFlow → Worker | 定向执行授权派发 |
+| `out:execution.control.<worker_instance_id>` | `neoflow:development:out:execution.control.w-1` | NeoFlow → Worker | 取消等控制指令，携带 assignment_id + fencing_token |
 | `in:execution.assignment` | `neoflow:development:in:execution.assignment` | Worker → NeoFlow | 授权接受/拒绝 |
 | `in:execution.progress` | `neoflow:development:in:execution.progress` | Worker → NeoFlow | 执行进度、阶段与消息 |
 | `in:execution.result` | `neoflow:development:in:execution.result` | Worker → NeoFlow | 执行成功/失败结果与沙箱证明 |
@@ -118,7 +119,7 @@ sequenceDiagram
 - **NeoTask 接入未完成**：NeoTask 1.x 只有本地 TaskPool/EventBus，没有 NeoFlow consumer/reporter；其 `task.*` 线协议不等同于 Shared Contracts。v0.2.1 需新增 TaskConsumer/EventReporter 或独立 bridge，并做 assignment/task/event 映射。
 - **Capability Advertisement 独立消息**：契约消息目录尚无对应 message type，暂不实现。
 - **Lease 续租与活动 Lease 过期扫描**：当前只签发 Lease，没有续租和运行中过期处理；v0.3 + 契约 0.3.0。
-- **取消/暂停/恢复控制通道**：当前取消只落库，未下发执行面；v0.3 需要 `assignment_id` + `fencing_token`。
+- **取消/暂停/恢复控制通道**：取消指令已下发（`execution.cancel`）；暂停/恢复、控制 ACK/结果处理尚未实现。
 - **Checkpoint/Recovery/Artifact**：契约与实现都未闭环；v0.3/v0.4。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
 - **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。

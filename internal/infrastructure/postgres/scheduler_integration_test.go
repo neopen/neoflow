@@ -16,6 +16,7 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 	schedulerapp "github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
+	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -165,6 +166,32 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 	}
 	if document["assignment"] == nil || document["task"] == nil {
 		t.Errorf("unexpected dispatch payload: %+v", document)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE assignments SET status = 'ACCEPTED' WHERE id = $1`, assignmentID); err != nil {
+		t.Fatalf("accept assignment: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE leases SET expires_at = $2 WHERE assignment_id = $1`,
+		assignmentID, time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatalf("expire lease: %v", err)
+	}
+	var expiredAssignments []*assignment.Assignment
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Assignments().ListAcceptedLeaseExpired(ctx, time.Now().UTC(), 10)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.ID == assignmentID {
+				expiredAssignments = append(expiredAssignments, item)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ListAcceptedLeaseExpired() error = %v", err)
+	}
+	if len(expiredAssignments) != 1 || expiredAssignments[0].Lease.Status != assignment.LeaseActive {
+		t.Fatalf("expired assignments = %+v", expiredAssignments)
 	}
 
 	assigned, err = scheduler.DispatchOnce(ctx)

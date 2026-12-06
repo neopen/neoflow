@@ -92,6 +92,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			pool.Close()
 			return nil, fmt.Errorf("create workflow service: %w", err)
 		}
+		workflows = workflows.WithContractVersion(registry.ContractVersion())
 		logger.Info("database connected", "max_conns", cfg.Database.MaxConns)
 
 		if cfg.Transport.Redis.URL != "" {
@@ -266,6 +267,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	if a.execution != nil {
 		go a.runAssignmentExpiry(runCtx)
+		go a.runLeaseExpiry(runCtx)
 	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
@@ -328,6 +330,26 @@ func (a *App) runAssignmentExpiry(ctx context.Context) {
 			}
 			if expired > 0 {
 				a.logger.Warn("assignments expired before acknowledgement", "count", expired)
+			}
+		}
+	}
+}
+
+func (a *App) runLeaseExpiry(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			expired, err := a.execution.ExpireStaleLeases(ctx, 100)
+			if err != nil {
+				a.logger.Warn("lease expiry scan failed", "error", err)
+				continue
+			}
+			if expired > 0 {
+				a.logger.Warn("stale leases expired", "count", expired)
 			}
 		}
 	}

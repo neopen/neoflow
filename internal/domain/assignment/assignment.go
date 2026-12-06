@@ -221,6 +221,17 @@ func (a *Assignment) Expire(now time.Time) error {
 	return nil
 }
 
+// ExpireLease 在租约到期后把已接受授权置为 EXPIRED。
+func (a *Assignment) ExpireLease(now time.Time) error {
+	if a.Status != StatusAccepted {
+		return fmt.Errorf("assignment %s: cannot expire lease in status %s", a.ID, a.Status)
+	}
+	a.Status = StatusExpired
+	a.Lease.Status = LeaseExpired
+	a.touch(now)
+	return nil
+}
+
 func (a *Assignment) transition(next Status, now time.Time) error {
 	if a.Status != StatusPending {
 		return fmt.Errorf("assignment %s: cannot transition from %s to %s", a.ID, a.Status, next)

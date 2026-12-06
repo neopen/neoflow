@@ -197,6 +197,47 @@ func (r *assignmentRepository) ListPendingExpired(ctx context.Context, now time.
 	return items, nil
 }
 
+func (r *assignmentRepository) ListAcceptedLeaseExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT a.id, a.tenant_id, a.workflow_id, a.run_id, a.node_execution_id, a.node_id, a.task_id, a.execution_id,
+		        a.agent_id, a.agent_version, a.worker_id, a.worker_instance_id, a.neotask_instance_id,
+		        a.execution_trust, a.sandbox_policy, a.status, a.attempt, a.fencing_token, a.dispatched_at,
+		        a.accept_deadline_at, a.revision, a.created_at, a.updated_at
+		 FROM assignments a
+		 JOIN leases l ON l.assignment_id = a.id
+		 WHERE a.status = 'ACCEPTED' AND l.status = 'ACTIVE' AND l.expires_at <= $1
+		 ORDER BY l.expires_at, a.id
+		 LIMIT $2`,
+		now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list expired accepted leases: %w", err)
+	}
+
+	var items []*assignment.Assignment
+	for rows.Next() {
+		item, err := scanAssignment(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("list expired accepted leases: %w", err)
+	}
+	rows.Close()
+
+	for _, item := range items {
+		lease, err := r.getLease(ctx, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		item.Lease = lease
+	}
+	return items, nil
+}
+
 func (r *assignmentRepository) CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error) {
 	var count int
 	if err := r.query.QueryRow(ctx,

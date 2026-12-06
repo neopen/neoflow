@@ -130,6 +130,7 @@ type AssignmentRepository interface {
 	GetByExecutionID(ctx context.Context, executionID string) (*assignment.Assignment, error)
 	ListActiveByRun(ctx context.Context, runID string) ([]*assignment.Assignment, error)
 	ListPendingExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error)
+	ListAcceptedLeaseExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error)
 	CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error)
 	Update(ctx context.Context, item *assignment.Assignment, expectedRevision uint64) error
 }

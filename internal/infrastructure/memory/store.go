@@ -556,6 +556,29 @@ func (r assignmentRepository) ListPendingExpired(_ context.Context, now time.Tim
 	return items, nil
 }
 
+func (r assignmentRepository) ListAcceptedLeaseExpired(_ context.Context, now time.Time, limit int) ([]*assignment.Assignment, error) {
+	items := make([]*assignment.Assignment, 0)
+	for _, item := range r.state.assignments {
+		if item.Status != assignment.StatusAccepted || item.Lease.Status != assignment.LeaseActive {
+			continue
+		}
+		if item.Lease.ExpiresAt.IsZero() || item.Lease.ExpiresAt.After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Lease.ExpiresAt.Equal(items[j].Lease.ExpiresAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].Lease.ExpiresAt.Before(items[j].Lease.ExpiresAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r assignmentRepository) CountActiveByWorker(_ context.Context, workerInstanceID string) (int, error) {
 	count := 0
 	for _, item := range r.state.assignments {

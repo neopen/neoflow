@@ -18,6 +18,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/workflow"
+	"github.com/neopen/neoflow/internal/protocol"
 )
 
 var (
@@ -35,14 +36,16 @@ const (
 	// EventWorkflowCancelled 表示工作流已取消。
 	EventWorkflowCancelled = "workflow.cancelled"
 
-	subjectWorkflow = "workflow"
+	subjectWorkflow        = "workflow"
+	defaultContractVersion = "0.3.0"
 )
 
 // Service 编排 Workflow 用例，依赖以端口注入，便于替换存储与测试。
 type Service struct {
-	tx    ports.Transactor
-	ids   ports.IDGenerator
-	clock ports.Clock
+	tx              ports.Transactor
+	ids             ports.IDGenerator
+	clock           ports.Clock
+	contractVersion string
 }
 
 // NewService 构造用例服务，所有依赖必须非空。
@@ -50,7 +53,15 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 	if tx == nil || ids == nil || clock == nil {
 		return nil, fmt.Errorf("workflow service: dependencies must not be nil")
 	}
-	return &Service{tx: tx, ids: ids, clock: clock}, nil
+	return &Service{tx: tx, ids: ids, clock: clock, contractVersion: defaultContractVersion}, nil
+}
+
+// WithContractVersion 注入当前契约版本；空值保留默认。
+func (s *Service) WithContractVersion(version string) *Service {
+	if version != "" {
+		s.contractVersion = version
+	}
+	return s
 }
 
 // CreateInput 是创建工作流的输入参数。
@@ -436,6 +447,21 @@ func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID str
 				return err
 			}
 			if err := store.Assignments().Update(ctx, record, expectedAssignmentRevision); err != nil {
+				return err
+			}
+			controlID, payload, err := s.newCancelRequest(record, now)
+			if err != nil {
+				return err
+			}
+			if err := store.Outbox().Append(ctx, ports.OutboxMessage{
+				ID:          controlID,
+				Type:        protocol.TypeExecutionCancel,
+				Topic:       protocol.TopicExecutionControlPrefix + record.WorkerInstanceID,
+				SubjectType: "assignment",
+				SubjectID:   record.ID,
+				OccurredAt:  now,
+				Payload:     payload,
+			}); err != nil {
 				return err
 			}
 		}

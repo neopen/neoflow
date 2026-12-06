@@ -52,7 +52,7 @@
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
 - **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
-- **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；支持执行进度、节点超时与基础重试
+- **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消会下发控制指令；支持执行进度、节点超时与基础重试
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
 - **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、结构化 JSON 日志与优雅关闭

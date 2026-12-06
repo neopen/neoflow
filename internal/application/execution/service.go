@@ -209,6 +209,91 @@ func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int,
 	return expired, nil
 }
 
+// ExpireStaleLeases 撤销租约已过期的 ACCEPTED 授权；节点仍有重试额度时安全退回 READY，否则终止运行。
+func (s *Service) ExpireStaleLeases(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now()
+	expired := 0
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		listed, err := store.Assignments().ListAcceptedLeaseExpired(ctx, now, limit)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range listed {
+			record, err := store.Assignments().Get(ctx, candidate.ID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					continue
+				}
+				return err
+			}
+			if record.Status != assignment.StatusAccepted ||
+				record.Lease.Status != assignment.LeaseActive ||
+				record.Lease.ExpiresAt.After(now) {
+				continue
+			}
+			expectedAssignment := record.Revision
+			if err := record.ExpireLease(now); err != nil {
+				return err
+			}
+			if err := store.Assignments().Update(ctx, record, expectedAssignment); err != nil {
+				return err
+			}
+
+			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+			if err != nil {
+				return err
+			}
+			if node.State != execution.NodeRunning || node.FencingToken != record.FencingToken {
+				s.logger.Warn("lease expired; node is not the current running generation",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID,
+					"node_state", node.State,
+					"fencing_token", record.FencingToken)
+				expired++
+				continue
+			}
+
+			if node.Attempt < node.MaxAttempts {
+				expectedNode := node.Revision
+				if err := node.ScheduleRetry(now, 0); err != nil {
+					return err
+				}
+				if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+					return err
+				}
+				s.logger.Warn("lease expired; node requeued",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID,
+					"attempt", node.Attempt,
+					"max_attempts", node.MaxAttempts)
+				expired++
+				continue
+			}
+
+			s.logger.Warn("lease expired; node exhausted attempts",
+				"assignment_id", record.ID,
+				"node_execution_id", record.NodeExecutionID,
+				"attempt", node.Attempt,
+				"max_attempts", node.MaxAttempts)
+			if err := s.failRun(ctx, store, record, now, FailureInfo{
+				Code:   "LEASE_EXPIRED",
+				Reason: "execution lease expired",
+			}); err != nil {
+				return err
+			}
+			expired++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("expire stale leases: %w", err)
+	}
+	return expired, nil
+}
+
 // HandleProgress 记录执行进度；迟于结果或乱序的进度被忽略。
 func (s *Service) HandleProgress(ctx context.Context, input ProgressInput) (bool, error) {
 	var applied bool

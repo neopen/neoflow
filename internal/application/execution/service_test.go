@@ -21,6 +21,7 @@ import (
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
 	"github.com/neopen/neoflow/internal/platform/idgen"
+	"github.com/neopen/neoflow/internal/protocol"
 )
 
 const executionDocument = `apiVersion: neoflow.io/v1alpha1
@@ -49,6 +50,7 @@ type fixture struct {
 	run        workflowapp.RunView
 	service    *Service
 	scheduler  *schedulerapp.Service
+	workflow   *workflowapp.Service
 }
 
 func newExecutionFixture(t *testing.T) *fixture {
@@ -105,7 +107,7 @@ func newExecutionFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatalf("scheduler NewService() error = %v", err)
 	}
-	return &fixture{store: store, workflowID: created.ID, run: run, service: service, scheduler: scheduler}
+	return &fixture{store: store, workflowID: created.ID, run: run, service: service, scheduler: scheduler, workflow: wfService}
 }
 
 func (f *fixture) activeAssignment(t *testing.T, nodeID string) *assignment.Assignment {
@@ -453,6 +455,183 @@ func TestExpirePendingAssignmentRequiresNewDispatch(t *testing.T) {
 	retryAssignment := fx.activeAssignment(t, "a")
 	if retryAssignment.ID == taskA.ID || retryAssignment.FencingToken <= taskA.FencingToken {
 		t.Fatalf("retry assignment = %+v, previous = %+v", retryAssignment, taskA)
+	}
+}
+
+func TestExpireStaleLeaseRequeuesRetryableNode(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		nodes, err := store.Nodes().ListByRun(ctx, fx.run.Run.ID)
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes {
+			if node.NodeID != "a" {
+				continue
+			}
+			expected := node.Revision
+			node.MaxAttempts = 2
+			return store.Nodes().Update(ctx, node, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("set max attempts: %v", err)
+	}
+
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	expireAcceptedLease(t, fx, taskA.ID)
+
+	expired, err := fx.service.ExpireStaleLeases(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpireStaleLeases() = %d, %v", expired, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Run.State != execution.RunRunning || view.Nodes[0].State != execution.NodeReady {
+		t.Fatalf("run/node = %s/%s, want RUNNING/READY", view.Run.State, view.Nodes[0].State)
+	}
+	if applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	}); err != nil || applied {
+		t.Fatalf("stale lease result = %v, %v; want ignored", applied, err)
+	}
+	if assigned, err := fx.scheduler.DispatchOnce(ctx); err != nil || assigned != 1 {
+		t.Fatalf("redispatch = %d, %v", assigned, err)
+	}
+	retryAssignment := fx.activeAssignment(t, "a")
+	if retryAssignment.ID == taskA.ID || retryAssignment.FencingToken <= taskA.FencingToken {
+		t.Fatalf("retry assignment = %+v, previous = %+v", retryAssignment, taskA)
+	}
+}
+
+func TestExpireStaleLeaseFailsRunWhenAttemptsExhausted(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	expireAcceptedLease(t, fx, taskA.ID)
+
+	expired, err := fx.service.ExpireStaleLeases(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpireStaleLeases() = %d, %v", expired, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Run.State != execution.RunFailed {
+		t.Fatalf("run state = %s, want FAILED", view.Run.State)
+	}
+	if view.Nodes[0].State != execution.NodeFailed {
+		t.Fatalf("node a state = %s, want FAILED", view.Nodes[0].State)
+	}
+	if applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	}); err != nil || applied {
+		t.Fatalf("stale lease result = %v, %v; want ignored", applied, err)
+	}
+}
+
+func expireAcceptedLease(t *testing.T, fx *fixture, assignmentID string) {
+	t.Helper()
+	past := time.Now().UTC().Add(-time.Minute)
+	if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, store ports.Store) error {
+		record, err := store.Assignments().Get(ctx, assignmentID)
+		if err != nil {
+			return err
+		}
+		expected := record.Revision
+		record.Lease.ExpiresAt = past
+		return store.Assignments().Update(ctx, record, expected)
+	}); err != nil {
+		t.Fatalf("expire lease fixture update: %v", err)
+	}
+}
+
+func TestCancelRunDispatchesControlRequest(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	if _, err := fx.workflow.CancelRun(ctx, "tenant-1", fx.workflowID, fx.run.Run.ID); err != nil {
+		t.Fatalf("CancelRun() error = %v", err)
+	}
+
+	var control *ports.OutboxMessage
+	for _, message := range fx.store.OutboxMessages() {
+		if message.Type == protocol.TypeExecutionCancel {
+			selected := message
+			control = &selected
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("cancel control message was not written to outbox")
+	}
+	if control.Topic != protocol.TopicExecutionControlPrefix+taskA.WorkerInstanceID {
+		t.Fatalf("control topic = %q", control.Topic)
+	}
+	var payload struct {
+		ControlID       string `json:"control_id"`
+		ContractVersion string `json:"contract_version"`
+		CommandType     string `json:"command_type"`
+		AssignmentID    string `json:"assignment_id"`
+		FencingToken    int64  `json:"fencing_token"`
+		Target          struct {
+			SubjectType string `json:"subject_type"`
+			SubjectID   string `json:"subject_id"`
+			ExecutionID string `json:"execution_id"`
+		} `json:"target"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := json.Unmarshal(control.Payload, &payload); err != nil {
+		t.Fatalf("decode control request: %v", err)
+	}
+	if payload.ControlID == "" || payload.ControlID != control.ID {
+		t.Fatalf("control id = %q, message id = %q", payload.ControlID, control.ID)
+	}
+	if payload.ContractVersion != "0.3.0" || payload.CommandType != "CANCEL" {
+		t.Fatalf("control payload = %+v", payload)
+	}
+	if payload.AssignmentID != taskA.ID || payload.FencingToken != taskA.FencingToken {
+		t.Fatalf("control assignment = %q token %d, want %q/%d",
+			payload.AssignmentID, payload.FencingToken, taskA.ID, taskA.FencingToken)
+	}
+	if payload.Target.SubjectType != "EXECUTION" || payload.Target.SubjectID != taskA.ExecutionID ||
+		payload.Target.ExecutionID != taskA.ExecutionID {
+		t.Fatalf("control target = %+v", payload.Target)
+	}
+	if payload.IdempotencyKey == "" {
+		t.Fatal("control idempotency key must not be empty")
 	}
 }
 

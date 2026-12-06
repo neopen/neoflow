@@ -49,7 +49,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
 - **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements. NeoTask itself has no NeoFlow consumer/reporter yet; the adapter is planned for v0.2.1.
 - **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
-- **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored
+- **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored, and cancel requests are dispatched as control messages
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
 - **Inbox deduplication** — at-least-once delivery becomes effectively-once processing per message ID
 - **Operational readiness** — `/healthz`, `/readyz` (contracts, database, Redis), `/version`, structured JSON logs, and graceful shutdown

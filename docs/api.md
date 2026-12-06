@@ -168,7 +168,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 运行状态：`RUNNING`、`PAUSING`、`PAUSED`、`CANCELLING`、`CANCELLED`、`SUCCEEDED`、`FAILED`、`TIMED_OUT`。节点状态：`PENDING`、`READY`、`RUNNING`、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMED_OUT`。同一工作流同时至多一个活动运行；状态不允许的操作返回 `409`，code `invalid_state`。
 
-暂停与恢复尚未暴露，将在调度与执行面接入后补充。
+暂停与恢复尚未暴露，将在调度与执行面接入后补充。取消会为活动授权写入 `execution.cancel` 控制消息（携带 assignment 与 FencingToken）；执行面 ACK/结果处理尚未闭环。
 
 当前启动运行不接受业务输入，派发到执行面的 `task_input` 为空；节点输入/输出、结果查询与运行事件时间线属于 v0.4「执行语义与运行历史」范围。
 

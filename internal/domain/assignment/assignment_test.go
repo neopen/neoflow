@@ -62,6 +62,23 @@ func TestAssignmentExpire(t *testing.T) {
 	}
 }
 
+func TestAssignmentExpireLease(t *testing.T) {
+	record := newAssignment(t)
+	now := time.Now().UTC()
+	if err := record.Accept(now); err != nil {
+		t.Fatalf("Accept() error = %v", err)
+	}
+	if err := record.ExpireLease(now); err != nil {
+		t.Fatalf("ExpireLease() error = %v", err)
+	}
+	if record.Status != StatusExpired || record.Lease.Status != LeaseExpired {
+		t.Fatalf("unexpected expired lease assignment: %+v", record)
+	}
+	if err := record.ExpireLease(now); err == nil {
+		t.Fatal("expected error expiring lease twice")
+	}
+}
+
 func TestAssignmentRejectsUntrustedWithoutSandbox(t *testing.T) {
 	now := time.Now().UTC()
 	_, err := New(NewParams{
