@@ -3,6 +3,27 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0](https://github.com/neopen/neoflow/compare/v0.2.0...v0.3.0) (2026-12-06)
+
+
+### ✨ Features (新功能)
+
+* **execution:** 完成 v0.2 执行面收尾与沙箱准入 ([b3a9f93](https://github.com/neopen/neoflow/commit/b3a9f939c758cdaabf6e7e45be801f4011044e24))
+* **outbox:** 增加重试退避与死信 ([8d352d7](https://github.com/neopen/neoflow/commit/8d352d70e83f5f626219bbbd8d828cc80f55ac7d))
+
+
+### 📝 Documentation (文档更新)
+
+* **contracts:** 同步当前契约基线到 0.2.0 ([9deb524](https://github.com/neopen/neoflow/commit/9deb524f40e812d77701936ac4fd6f516504ea4f))
+* **integration:** 明确 NeoTask 跨面闭环缺口与 v0.2.1 门禁 ([9114b81](https://github.com/neopen/neoflow/commit/9114b81817e0f4661f80143405b105f41fbed20b))
+* **roadmap:** 增补 v0.4 执行语义与生产门槛 ([3d20e27](https://github.com/neopen/neoflow/commit/3d20e274dd7c8a2bf4907987ef305efa8e1db2dd))
+* 同步 v0.2 状态、运行 API 与沙箱文档 ([2609f93](https://github.com/neopen/neoflow/commit/2609f934f7390506971b4ac6f9a63ec912db2ba5))
+
+
+### 🔧 Other Changes (其他变更)
+
+* **contracts:** 切换到 Shared Contracts 0.3.0 ([6794f06](https://github.com/neopen/neoflow/commit/6794f062ca3614492976d3a39b1fc9fb5dc1479d))
+
 ## [0.2.0](https://github.com/neopen/neoflow/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
