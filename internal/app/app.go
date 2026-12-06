@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/neopen/neoflow/internal/api"
+	controlapp "github.com/neopen/neoflow/internal/application/control"
 	executionapp "github.com/neopen/neoflow/internal/application/execution"
 	outboxapp "github.com/neopen/neoflow/internal/application/outbox"
 	"github.com/neopen/neoflow/internal/application/ports"
@@ -28,6 +29,7 @@ import (
 	"github.com/neopen/neoflow/internal/infrastructure/postgres"
 	"github.com/neopen/neoflow/internal/infrastructure/redisstream"
 	"github.com/neopen/neoflow/internal/messaging"
+	controlmsg "github.com/neopen/neoflow/internal/messaging/control"
 	executionmsg "github.com/neopen/neoflow/internal/messaging/execution"
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -215,6 +217,16 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, err
 	}
+	controlService, err := controlapp.NewService(tx, clock.System{})
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, err
+	}
+	controlHandler, err := controlmsg.NewHandler(controlService, registry, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, err
+	}
 
 	subscriptions := []subscription{
 		{
@@ -236,6 +248,10 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicExecutionResultIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, executionHandler.HandleResult),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionControlIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, controlHandler.Handle),
 		},
 	}
 	return transport, redisstream.NewChecker(client), subscriptions, executionService, nil

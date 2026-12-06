@@ -102,7 +102,7 @@ flowchart LR
 | 契约 0.3.0 发布（checkpoint/recovery/control fencing） | v0.3 | 已发布 | 2026-12-06；NeoFlow 接入进行中 |
 | 沙箱准入、执行证明与审计 | v0.3 | 已提前交付 | 无匹配实例时不降级派发；NeoTask 侧证明仍缺 |
 | 活动 Lease 过期回收 | v0.3 | 已交付 | 有重试额度退回 READY，额度耗尽终止运行；旧结果被拒绝 |
-| 取消指令下发 | v0.3 | 已交付 | 取消运行时为活动授权写入 control-request Outbox；暂停/恢复与 ACK 待做 |
+| 取消指令与 ACK/结果跟踪 | v0.3 | 已交付 | CancelRun 下发 control-request；control_requests 跟踪 ACK/result；暂停/恢复待做 |
 | Lease 续租、Recovery、Checkpoint | v0.3 | 未完成 | 按 Phase 7/9/10/13 推进 |
 | Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；指标/重放工具待补 |
 | 公平调度、资源模型、配额与背压 | v0.9 | 未完成 | 当前仅静态优先级与活跃授权计数 |
@@ -220,7 +220,7 @@ flowchart LR
 - Lease 续租、过期、撤销、并发保护；活动 Lease 过期扫描已交付，过期后结果不得再被接受。
 - FencingToken 数据库原子自增与并发代际校验。
 - Execution 完整状态机、取消、超时、最终化、结果校验。
-- 取消/暂停/恢复控制通道：取消指令携带 `assignment_id` 与 `fencing_token` 下发（已交付）；暂停/恢复与控制 ACK 待做。
+- 取消/暂停/恢复控制通道：取消指令与 ACK/结果跟踪已交付；暂停/恢复待做。
 - 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配。
 - Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果。
 - Checkpoint 引用注册与校验；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态。

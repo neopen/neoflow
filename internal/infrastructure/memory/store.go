@@ -16,6 +16,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/assignment"
+	"github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
@@ -38,6 +39,7 @@ type state struct {
 	runs        map[string]*execution.Run
 	nodes       map[string]*execution.NodeExecution
 	assignments map[string]*assignment.Assignment
+	controls    map[string]*control.Request
 	fencing     map[string]int64
 	published   map[string]struct{}
 }
@@ -52,6 +54,7 @@ func NewStore() *Store {
 		runs:        make(map[string]*execution.Run),
 		nodes:       make(map[string]*execution.NodeExecution),
 		assignments: make(map[string]*assignment.Assignment),
+		controls:    make(map[string]*control.Request),
 		fencing:     make(map[string]int64),
 		published:   make(map[string]struct{}),
 	}}
@@ -71,6 +74,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		runs:        cloneRuns(s.state.runs),
 		nodes:       cloneNodes(s.state.nodes),
 		assignments: cloneAssignments(s.state.assignments),
+		controls:    cloneControls(s.state.controls),
 		fencing:     cloneCounters(s.state.fencing),
 		published:   cloneInbox(s.state.published),
 	}
@@ -106,6 +110,7 @@ func (t transaction) Inbox() ports.InboxRepository            { return inboxRepo
 func (t transaction) Runs() ports.RunRepository               { return runRepository(t) }
 func (t transaction) Nodes() ports.NodeExecutionRepository    { return nodeExecutionRepository(t) }
 func (t transaction) Assignments() ports.AssignmentRepository { return assignmentRepository(t) }
+func (t transaction) Controls() ports.ControlRepository       { return controlRepository(t) }
 func (t transaction) FencingTokens() ports.FencingTokenRepository {
 	return fencingTokenRepository(t)
 }
@@ -610,6 +615,54 @@ func (r fencingTokenRepository) Next(_ context.Context, scopeID string) (int64, 
 	return r.state.fencing[scopeID], nil
 }
 
+type controlRepository struct {
+	state *state
+}
+
+func (r controlRepository) Create(_ context.Context, item *control.Request) error {
+	if _, exists := r.state.controls[item.ID]; exists {
+		return fmt.Errorf("%w: control %s", ports.ErrAlreadyExists, item.ID)
+	}
+	r.state.controls[item.ID] = item.Clone()
+	return nil
+}
+
+func (r controlRepository) Get(_ context.Context, controlID string) (*control.Request, error) {
+	item, exists := r.state.controls[controlID]
+	if !exists {
+		return nil, fmt.Errorf("%w: control %s", ports.ErrNotFound, controlID)
+	}
+	return item.Clone(), nil
+}
+
+func (r controlRepository) ListByRun(_ context.Context, runID string) ([]*control.Request, error) {
+	items := make([]*control.Request, 0, 8)
+	for _, item := range r.state.controls {
+		if item.RunID == runID {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].RequestedAt.Equal(items[j].RequestedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].RequestedAt.Before(items[j].RequestedAt)
+	})
+	return items, nil
+}
+
+func (r controlRepository) Update(_ context.Context, item *control.Request, expectedRevision uint64) error {
+	existing, exists := r.state.controls[item.ID]
+	if !exists {
+		return fmt.Errorf("%w: control %s", ports.ErrNotFound, item.ID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: expected revision %d, current %d", ports.ErrRevisionConflict, expectedRevision, existing.Revision)
+	}
+	r.state.controls[item.ID] = item.Clone()
+	return nil
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -674,6 +727,14 @@ func cloneNodes(source map[string]*execution.NodeExecution) map[string]*executio
 
 func cloneAssignments(source map[string]*assignment.Assignment) map[string]*assignment.Assignment {
 	cloned := make(map[string]*assignment.Assignment, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneControls(source map[string]*control.Request) map[string]*control.Request {
+	cloned := make(map[string]*control.Request, len(source))
 	for key, item := range source {
 		cloned[key] = item.Clone()
 	}

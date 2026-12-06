@@ -20,7 +20,7 @@
 | Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租未实现 |
-| 取消指令下发（Phase 25 控制通道部分） | 已实现 | 活动授权写入 execution.cancel Outbox；暂停/恢复与 ACK 未实现 |
+| 取消指令下发与 ACK/结果跟踪（Phase 25 控制通道部分） | 已实现 | control_requests 持久化；暂停/恢复未实现 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox） | 未开始 | Recovery、Checkpoint、Human Interaction、Reconciliation、HA、生产观测 |

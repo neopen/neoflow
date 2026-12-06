@@ -17,6 +17,7 @@ const (
 	TopicExecutionAssignmentIn  = "in:execution.assignment"
 	TopicExecutionProgressIn    = "in:execution.progress"
 	TopicExecutionResultIn      = "in:execution.result"
+	TopicExecutionControlIn     = "in:execution.control"
 	TopicWorkflowEventsOut      = "out:workflow.events"
 )
 
@@ -32,6 +33,8 @@ const (
 	TypeExecutionProgress  = "execution.progress"
 	TypeExecutionSucceeded = "execution.succeeded"
 	TypeExecutionFailed    = "execution.failed"
+	TypeControlAck         = "control.acknowledgement"
+	TypeControlResult      = "control.result"
 )
 
 // Shared Contracts Schema 标识。
@@ -47,4 +50,6 @@ const (
 	SchemaExecutionProgress   = "https://contracts.helpenx.com/schemas/execution/execution-progress.schema.json"
 	SchemaExecutionResult     = "https://contracts.helpenx.com/schemas/execution/execution-result.schema.json"
 	SchemaControlRequest      = "https://contracts.helpenx.com/schemas/control/control-request.schema.json"
+	SchemaControlAck          = "https://contracts.helpenx.com/schemas/control/control-acknowledgement.schema.json"
+	SchemaControlResult       = "https://contracts.helpenx.com/schemas/control/control-result.schema.json"
 )

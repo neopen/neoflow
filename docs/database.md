@@ -2,7 +2,7 @@
 
 **版本**：v1.1
 **数据库**：PostgreSQL  
-**当前状态**：迁移 `0001`–`0008` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度与 Outbox 重试/死信；Checkpoint、Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
+**当前状态**：迁移 `0001`–`0009` 已落地，覆盖定义、运行、节点执行、授权/租约、Worker 注册、Outbox/Inbox、沙箱字段、优先级、进度、Outbox 重试/死信与控制请求；Checkpoint、Recovery、人工介入、审计以及 v0.4 的运行输入/结果、事件史、定时器、Incident 与策略决策等表仍待后续迁移补充。
 
 ## 1. 权威存储原则
 
@@ -12,7 +12,7 @@
 
 ## 2. 已落地的表
 
-由 `migrations/0001`–`0008` 创建并演进：
+由 `migrations/0001`–`0009` 创建并演进：
 
 | 表 | 用途 | 关键约束与字段 |
 |---|---|---|
@@ -27,6 +27,7 @@
 | `fencing_counters` | 授权代际 | PK `scope_id`；数据库原子自增 |
 | `worker_instances` | 实例注册与心跳 | PK `worker_instance_id`；`registration_id` 唯一；含 `sandbox_support`、活跃/排队执行数 |
 | `outbox_messages` | 事务性 Outbox | `published_at IS NULL` 部分索引；`attempts`、`next_attempt_at`、`last_error`、`dead_lettered_at` 支持重试与死信 |
+| `control_requests` | 控制命令跟踪 | `control_id` 主键；`run_id,status` 与 `assignment_id` 索引；记录 ACK/结果与 revision |
 | `inbox_messages` | 消息去重 | 唯一 `message_id` |
 
 后续迁移计划补充：

@@ -66,6 +66,7 @@ func (s *store) Inbox() ports.InboxRepository            { return &inboxReposito
 func (s *store) Runs() ports.RunRepository               { return &runRepository{query: s.tx} }
 func (s *store) Nodes() ports.NodeExecutionRepository    { return &nodeExecutionRepository{query: s.tx} }
 func (s *store) Assignments() ports.AssignmentRepository { return &assignmentRepository{query: s.tx} }
+func (s *store) Controls() ports.ControlRepository       { return &controlRepository{query: s.tx} }
 func (s *store) FencingTokens() ports.FencingTokenRepository {
 	return &fencingTokenRepository{query: s.tx}
 }

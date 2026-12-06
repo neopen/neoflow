@@ -15,6 +15,7 @@ import (
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/definition"
+	controldomain "github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/workflow"
@@ -451,6 +452,23 @@ func (s *Service) CancelRun(ctx context.Context, tenantID, workflowID, runID str
 			}
 			controlID, payload, err := s.newCancelRequest(record, now)
 			if err != nil {
+				return err
+			}
+			controlRecord, err := controldomain.New(controldomain.NewParams{
+				ID:           controlID,
+				TenantID:     record.TenantID,
+				WorkflowID:   record.WorkflowID,
+				RunID:        record.RunID,
+				AssignmentID: record.ID,
+				ExecutionID:  record.ExecutionID,
+				CommandType:  "CANCEL",
+				FencingToken: record.FencingToken,
+				RequestedAt:  now,
+			})
+			if err != nil {
+				return err
+			}
+			if err := store.Controls().Create(ctx, controlRecord); err != nil {
 				return err
 			}
 			if err := store.Outbox().Append(ctx, ports.OutboxMessage{

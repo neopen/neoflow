@@ -14,6 +14,7 @@ import (
 	schedulerapp "github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/domain/assignment"
+	controldomain "github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
@@ -632,6 +633,18 @@ func TestCancelRunDispatchesControlRequest(t *testing.T) {
 	}
 	if payload.IdempotencyKey == "" {
 		t.Fatal("control idempotency key must not be empty")
+	}
+
+	var controlRecord *controldomain.Request
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		item, err := tx.Controls().Get(ctx, payload.ControlID)
+		controlRecord = item
+		return err
+	}); err != nil {
+		t.Fatalf("load control record: %v", err)
+	}
+	if controlRecord.Status != controldomain.StatusPending || controlRecord.AssignmentID != taskA.ID {
+		t.Fatalf("control record = %+v", controlRecord)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/neopen/neoflow/internal/domain/assignment"
+	"github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/registry"
@@ -38,6 +39,7 @@ type Store interface {
 	Nodes() NodeExecutionRepository
 	Assignments() AssignmentRepository
 	FencingTokens() FencingTokenRepository
+	Controls() ControlRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -138,6 +140,14 @@ type AssignmentRepository interface {
 // FencingTokenRepository 以数据库原子自增发放节点执行代际。
 type FencingTokenRepository interface {
 	Next(ctx context.Context, scopeID string) (int64, error)
+}
+
+// ControlRepository 持久化控制命令的 ACK/结果状态。
+type ControlRepository interface {
+	Create(ctx context.Context, item *control.Request) error
+	Get(ctx context.Context, controlID string) (*control.Request, error)
+	ListByRun(ctx context.Context, runID string) ([]*control.Request, error)
+	Update(ctx context.Context, item *control.Request, expectedRevision uint64) error
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。
