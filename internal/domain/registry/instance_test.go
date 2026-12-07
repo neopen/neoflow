@@ -125,6 +125,20 @@ func TestApplyHeartbeatRejectsMismatchedSubject(t *testing.T) {
 	}
 }
 
+func TestMarkUnavailableAfterHeartbeatExpiry(t *testing.T) {
+	instance := newInstance(t)
+	if err := instance.MarkUnavailable(instance.ExpiresAt.Add(-time.Second)); err == nil {
+		t.Fatal("MarkUnavailable() error = nil before expiry")
+	}
+	revision := instance.Revision
+	if err := instance.MarkUnavailable(instance.ExpiresAt.Add(time.Second)); err != nil {
+		t.Fatalf("MarkUnavailable() error = %v", err)
+	}
+	if instance.Status != StatusUnavailable || instance.Revision != revision+1 {
+		t.Fatalf("instance = %+v", instance)
+	}
+}
+
 func TestApplyHeartbeatRejectsExpiredRegistration(t *testing.T) {
 	instance := newInstance(t)
 	now := instance.ExpiresAt.Add(time.Second)

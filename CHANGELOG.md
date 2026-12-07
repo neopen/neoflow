@@ -43,6 +43,7 @@
 - 恢复请求/决策：消费 `in:execution.recovery`，`recovery_records` 幂等记录请求与审计；已终态执行返回 `ABORT`，其余在 ReplaySafety 落地前安全转 `MANUAL`，`execution.recovery.decided` 经 Outbox 定向下发。
 - 执行超时最终化：`node_executions.started_at` 记录开始时间；RUNNING 节点超过节点超时或默认超时后进入 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新计时。
 - 控制失败收口：control-request 携带 `apply_deadline_at`；PAUSE/RESUME 被拒绝、结果 FAILED 或超过生效截止时 fail-closed 终止运行并过期同运行的未终结控制请求。
+- 实例心跳过期：Worker 心跳过期后标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复。
 - 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
 
 ### Changed

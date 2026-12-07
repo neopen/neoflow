@@ -210,6 +210,23 @@ func (w *WorkerInstance) ApplyHeartbeat(
 	return true, nil
 }
 
+// MarkUnavailable 在注册过期后把实例标记为不可用，停止新派发；重新注册或心跳可恢复。
+func (w *WorkerInstance) MarkUnavailable(now time.Time) error {
+	if now.IsZero() {
+		return fmt.Errorf("registry: unavailable time must not be zero")
+	}
+	if w.Status == StatusStopped || w.Status == StatusUnavailable {
+		return nil
+	}
+	if w.ExpiresAt.IsZero() || w.ExpiresAt.After(now) {
+		return fmt.Errorf("registry: worker %s registration has not expired", w.WorkerInstanceID)
+	}
+	w.Status = StatusUnavailable
+	w.Revision++
+	w.UpdatedAt = now.UTC()
+	return nil
+}
+
 // Valid 判断状态是否属于契约枚举。
 func (s Status) Valid() bool {
 	switch s {

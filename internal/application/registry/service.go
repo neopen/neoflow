@@ -152,3 +152,45 @@ func (s *Service) Heartbeat(ctx context.Context, input HeartbeatInput) (bool, er
 	}
 	return applied, nil
 }
+
+// ExpireStaleWorkers 把心跳过期的实例标记为 UNAVAILABLE，停止新派发。
+func (s *Service) ExpireStaleWorkers(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now()
+	expired := 0
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		listed, err := store.Workers().ListExpiredActive(ctx, now, limit)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range listed {
+			instance, err := store.Workers().Get(ctx, candidate.WorkerInstanceID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					continue
+				}
+				return err
+			}
+			if instance.ExpiresAt.IsZero() || instance.ExpiresAt.After(now) {
+				continue
+			}
+			if instance.Status == registry.StatusStopped || instance.Status == registry.StatusUnavailable {
+				continue
+			}
+			expected := instance.Revision
+			if err := instance.MarkUnavailable(now); err != nil {
+				return err
+			}
+			if err := store.Workers().Update(ctx, instance, expected); err != nil {
+				return err
+			}
+			expired++
+		}
+		return nil
+	}); err != nil {
+		return 0, fmt.Errorf("expire stale workers: %w", err)
+	}
+	return expired, nil
+}

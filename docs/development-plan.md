@@ -24,6 +24,7 @@
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
 | Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
+| 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；重新注册/心跳恢复；完整对账待补 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录） | 未开始 | 恢复重排、Human Interaction、Reconciliation、HA、生产观测 |
@@ -1364,6 +1365,8 @@ neoflow/
 - 重启后 DAG 状态可以恢复。
 
 ## Phase 4：NeoTask Registry
+
+**状态**：部分实现。NF-044 ~ NF-047 已交付；NF-048 ~ NF-051 部分；实例超时标记已交付，完整对账待补。
 
 目标：实现执行实例注册和监控。
 

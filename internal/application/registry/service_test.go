@@ -149,3 +149,52 @@ func TestHeartbeatRejectsUnknownWorker(t *testing.T) {
 		t.Fatalf("Heartbeat() error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestExpireStaleWorkerMarksUnavailableAndRejoinRecovers(t *testing.T) {
+	service, fake, store := newRegistryService(t)
+	ctx := context.Background()
+	instance, _, err := service.Register(ctx, registrationInput("hash-001"))
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if _, err := service.Heartbeat(ctx, HeartbeatInput{
+		HeartbeatID: "heartbeat-001", SubjectID: instance.WorkerInstanceID,
+		WorkerInstanceID: instance.WorkerInstanceID, Sequence: 1,
+		Status: registry.StatusReady, SentAt: fake.Now(),
+	}); err != nil {
+		t.Fatalf("Heartbeat() error = %v", err)
+	}
+
+	fake.Set(instance.ExpiresAt.Add(time.Second))
+	expired, err := service.ExpireStaleWorkers(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpireStaleWorkers() = %d, %v", expired, err)
+	}
+	var marked *registry.WorkerInstance
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		item, err := tx.Workers().Get(ctx, instance.WorkerInstanceID)
+		marked = item
+		return err
+	}); err != nil {
+		t.Fatalf("load worker: %v", err)
+	}
+	if marked.Status != registry.StatusUnavailable {
+		t.Fatalf("worker status = %s, want UNAVAILABLE", marked.Status)
+	}
+
+	rejoin := registrationInput("hash-002")
+	rejoin.RegistrationID = "registration-002"
+	rejoin.RegisteredAt = fake.Now()
+	rejoin.ExpiresAt = fake.Now().Add(10 * time.Minute)
+	if _, created, err := service.Register(ctx, rejoin); err != nil || created {
+		t.Fatalf("re-register = created %v, error %v", created, err)
+	}
+	applied, err := service.Heartbeat(ctx, HeartbeatInput{
+		HeartbeatID: "heartbeat-002", SubjectID: instance.WorkerInstanceID,
+		WorkerInstanceID: instance.WorkerInstanceID, Sequence: 1,
+		Status: registry.StatusReady, SentAt: fake.Now(),
+	})
+	if err != nil || !applied {
+		t.Fatalf("rejoin heartbeat = %v, %v", applied, err)
+	}
+}

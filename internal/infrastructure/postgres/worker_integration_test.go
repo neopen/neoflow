@@ -100,6 +100,25 @@ func TestWorkerRepositoryIntegration(t *testing.T) {
 		t.Fatalf("updated = %+v", updated)
 	}
 
+	var expired []*registry.WorkerInstance
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Workers().ListExpiredActive(ctx, now.Add(11*time.Minute), 100)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.WorkerInstanceID == workerInstanceID {
+				expired = append(expired, item)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ListExpiredActive() error = %v", err)
+	}
+	if len(expired) != 1 {
+		t.Fatalf("ListExpiredActive() = %+v", expired)
+	}
+
 	err = transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 		return store.Workers().Update(ctx, loaded, expectedRevision)
 	})

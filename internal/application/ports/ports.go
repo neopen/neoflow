@@ -100,6 +100,7 @@ type WorkerRepository interface {
 	GetByRegistration(ctx context.Context, registrationID string) (*registry.WorkerInstance, error)
 	Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error
 	ListActive(ctx context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error)
+	ListExpiredActive(ctx context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error)
 }
 
 // InboxRepository 记录已成功处理的消息，用于至少一次投递下的幂等去重。

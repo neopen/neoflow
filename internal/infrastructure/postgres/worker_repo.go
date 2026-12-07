@@ -106,6 +106,38 @@ func (r *workerRepository) ListActive(ctx context.Context, now time.Time, limit 
 	return items, nil
 }
 
+func (r *workerRepository) ListExpiredActive(ctx context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT worker_instance_id, neotask_instance_id, worker_id, runtime_version,
+			registration_id, registration_hash, status, sequence,
+			active_execution_count, queued_execution_count, advertisements, sandbox_support,
+			registered_at, last_heartbeat_at, expires_at, revision, created_at, updated_at
+		 FROM worker_instances
+		 WHERE status IN ('STARTING', 'READY', 'BUSY', 'DRAINING')
+		   AND expires_at IS NOT NULL
+		   AND expires_at <= $1
+		 ORDER BY expires_at, worker_instance_id
+		 LIMIT $2`,
+		now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list expired active workers: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*registry.WorkerInstance
+	for rows.Next() {
+		item, err := scanWorker(rows, "expired worker")
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list expired active workers: %w", err)
+	}
+	return items, nil
+}
+
 func (r *workerRepository) Update(ctx context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
 	sequence, err := persistedInt64(item.Sequence, "sequence")
 	if err != nil {

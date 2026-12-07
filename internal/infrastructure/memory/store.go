@@ -297,6 +297,30 @@ func (r workerRepository) ListActive(_ context.Context, now time.Time, limit int
 	return items, nil
 }
 
+func (r workerRepository) ListExpiredActive(_ context.Context, now time.Time, limit int) ([]*registry.WorkerInstance, error) {
+	items := make([]*registry.WorkerInstance, 0)
+	for _, item := range r.state.workers {
+		if item.Status != registry.StatusStarting && item.Status != registry.StatusReady &&
+			item.Status != registry.StatusBusy && item.Status != registry.StatusDraining {
+			continue
+		}
+		if item.ExpiresAt.IsZero() || item.ExpiresAt.After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ExpiresAt.Equal(items[j].ExpiresAt) {
+			return items[i].WorkerInstanceID < items[j].WorkerInstanceID
+		}
+		return items[i].ExpiresAt.Before(items[j].ExpiresAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r workerRepository) Update(_ context.Context, item *registry.WorkerInstance, expectedRevision uint64) error {
 	existing, exists := r.state.workers[item.WorkerInstanceID]
 	if !exists {
