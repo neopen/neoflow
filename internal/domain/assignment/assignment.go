@@ -232,6 +232,26 @@ func (a *Assignment) ExpireLease(now time.Time) error {
 	return nil
 }
 
+// RenewLease 延长仍有效的租约并递增续期计数。
+func (a *Assignment) RenewLease(expiresAt, now time.Time) error {
+	if a.Status != StatusAccepted {
+		return fmt.Errorf("assignment %s: cannot renew lease in status %s", a.ID, a.Status)
+	}
+	if a.Lease.Status != LeaseActive {
+		return fmt.Errorf("assignment %s: cannot renew lease in status %s", a.ID, a.Lease.Status)
+	}
+	if expiresAt.IsZero() || now.IsZero() {
+		return fmt.Errorf("assignment %s: renewal times must not be zero", a.ID)
+	}
+	if !expiresAt.After(a.Lease.ExpiresAt) {
+		return fmt.Errorf("assignment %s: renewed expiry must extend the lease", a.ID)
+	}
+	a.Lease.ExpiresAt = expiresAt.UTC()
+	a.Lease.RenewCount++
+	a.touch(now)
+	return nil
+}
+
 func (a *Assignment) transition(next Status, now time.Time) error {
 	if a.Status != StatusPending {
 		return fmt.Errorf("assignment %s: cannot transition from %s to %s", a.ID, a.Status, next)

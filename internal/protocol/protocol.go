@@ -13,18 +13,21 @@ const (
 	// TopicExecutionAssignPrefix 后接 worker_instance_id，定向投递执行授权。
 	TopicExecutionAssignPrefix = "out:execution.assign."
 	// TopicExecutionControlPrefix 后接 worker_instance_id，定向投递控制命令。
-	TopicExecutionControlPrefix = "out:execution.control."
-	TopicExecutionAssignmentIn  = "in:execution.assignment"
-	TopicExecutionProgressIn    = "in:execution.progress"
-	TopicExecutionResultIn      = "in:execution.result"
-	TopicExecutionControlIn     = "in:execution.control"
-	TopicExecutionCheckpointIn  = "in:execution.checkpoint"
-	TopicExecutionRecoveryIn    = "in:execution.recovery"
+	TopicExecutionControlPrefix  = "out:execution.control."
+	TopicExecutionAssignmentIn   = "in:execution.assignment"
+	TopicExecutionProgressIn     = "in:execution.progress"
+	TopicExecutionResultIn       = "in:execution.result"
+	TopicExecutionControlIn      = "in:execution.control"
+	TopicExecutionCheckpointIn   = "in:execution.checkpoint"
+	TopicExecutionRecoveryIn     = "in:execution.recovery"
+	TopicExecutionLeaseRenewalIn = "in:execution.lease.renewal"
 	// TopicExecutionCheckpointAckPrefix 后接 worker_instance_id，定向回执检查点确认。
 	TopicExecutionCheckpointAckPrefix = "out:execution.checkpoint.acknowledgement."
 	// TopicExecutionRecoveryDecisionPrefix 后接 worker_instance_id，定向投递恢复决策。
 	TopicExecutionRecoveryDecisionPrefix = "out:execution.recovery.decision."
-	TopicWorkflowEventsOut               = "out:workflow.events"
+	// TopicExecutionLeaseRenewPrefix 后接 worker_instance_id，定向投递续期后的 Lease。
+	TopicExecutionLeaseRenewPrefix = "out:execution.lease.renew."
+	TopicWorkflowEventsOut         = "out:workflow.events"
 )
 
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
@@ -48,6 +51,8 @@ const (
 	TypeRecoveryRequested  = "execution.recovery.requested"
 	TypeRecoveryDecided    = "execution.recovery.decided"
 	TypeRecoveryAborted    = "execution.recovery.aborted"
+	TypeLeaseRenewal       = "execution.lease.renewal"
+	TypeLeaseRenewed       = "execution.lease.renew"
 )
 
 // Shared Contracts Schema 标识。
@@ -69,4 +74,6 @@ const (
 	SchemaCheckpointAck       = "https://contracts.helpenx.com/schemas/recovery/checkpoint-acknowledgement.schema.json"
 	SchemaRecoveryRequest     = "https://contracts.helpenx.com/schemas/recovery/recovery-request.schema.json"
 	SchemaRecoveryDecision    = "https://contracts.helpenx.com/schemas/recovery/recovery-decision.schema.json"
+	SchemaLeaseRenewal        = "https://contracts.helpenx.com/schemas/assignment/lease-renewal.schema.json"
+	SchemaError               = "https://contracts.helpenx.com/schemas/error/error.schema.json"
 )

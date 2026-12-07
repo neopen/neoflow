@@ -7,6 +7,9 @@ package executionapp
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 	schedulerapp "github.com/neopen/neoflow/internal/application/scheduler"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
+	"github.com/neopen/neoflow/internal/contracts"
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	controldomain "github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/execution"
@@ -809,6 +813,176 @@ func TestPauseAndResumeRunControlClosure(t *testing.T) {
 	if resumeControl.Status != controldomain.StatusPending {
 		t.Fatalf("resume control = %+v", resumeControl)
 	}
+}
+
+func TestLeaseRenewalExtendsAndReplays(t *testing.T) {
+	fx := newExecutionFixture(t)
+	fx.service = fx.service.WithRenewalTTL(10 * time.Minute)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+
+	now := time.Now().UTC()
+	input := RenewalInput{
+		RenewalID: "renewal-1", LeaseID: taskA.Lease.ID, AssignmentID: taskA.ID,
+		FencingToken: taskA.FencingToken, WorkerInstanceID: taskA.WorkerInstanceID,
+		NeoTaskInstanceID: taskA.NeoTaskInstanceID, RequestedAt: now,
+		RequestedExpiresAt: now.Add(6 * time.Minute),
+	}
+	result, err := fx.service.HandleLeaseRenewal(ctx, input)
+	if err != nil {
+		t.Fatalf("HandleLeaseRenewal() error = %v", err)
+	}
+	if !result.Applied || result.Status != assignment.RenewalAccepted {
+		t.Fatalf("result = %+v", result)
+	}
+	renewedAssignment := loadAssignment(t, fx.store, taskA.ID)
+	if renewedAssignment.Lease.RenewCount != 1 || !renewedAssignment.Lease.ExpiresAt.After(taskA.Lease.ExpiresAt) {
+		t.Fatalf("renewed assignment lease = %+v", renewedAssignment.Lease)
+	}
+
+	responses := outboxLeaseRenewals(t, fx.store)
+	if len(responses) != 1 || responses[0]["lease_id"] != taskA.Lease.ID {
+		t.Fatalf("responses = %+v", responses)
+	}
+
+	duplicate, err := fx.service.HandleLeaseRenewal(ctx, input)
+	if err != nil || duplicate.Applied || duplicate.Status != assignment.RenewalAccepted {
+		t.Fatalf("duplicate = %+v, %v", duplicate, err)
+	}
+	if count := loadAssignment(t, fx.store, taskA.ID).Lease.RenewCount; count != 1 {
+		t.Fatalf("renew count after duplicate = %d", count)
+	}
+	if responses := outboxLeaseRenewals(t, fx.store); len(responses) != 2 {
+		t.Fatalf("responses after duplicate = %+v", responses)
+	}
+}
+
+func TestLeaseRenewalRejectsStaleAndExpiredLease(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	now := time.Now().UTC()
+
+	stale := RenewalInput{
+		RenewalID: "renewal-stale", LeaseID: taskA.Lease.ID, AssignmentID: taskA.ID,
+		FencingToken: taskA.FencingToken + 1, WorkerInstanceID: taskA.WorkerInstanceID,
+		RequestedAt: now, RequestedExpiresAt: now.Add(6 * time.Minute),
+	}
+	result, err := fx.service.HandleLeaseRenewal(ctx, stale)
+	if err != nil || result.Status != assignment.RenewalRejected {
+		t.Fatalf("stale result = %+v, %v", result, err)
+	}
+	var errorDocument map[string]any
+	if err := json.Unmarshal(result.Response, &errorDocument); err != nil {
+		t.Fatalf("decode stale response: %v", err)
+	}
+	if errorDocument["error_code"] != "FENCING_TOKEN_MISMATCH" {
+		t.Fatalf("stale error = %+v", errorDocument)
+	}
+
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		record, err := store.Assignments().Get(ctx, taskA.ID)
+		if err != nil {
+			return err
+		}
+		expected := record.Revision
+		record.Lease.ExpiresAt = now.Add(-time.Second)
+		return store.Assignments().Update(ctx, record, expected)
+	}); err != nil {
+		t.Fatalf("expire lease: %v", err)
+	}
+	expired := RenewalInput{
+		RenewalID: "renewal-expired", LeaseID: taskA.Lease.ID, AssignmentID: taskA.ID,
+		FencingToken: taskA.FencingToken, WorkerInstanceID: taskA.WorkerInstanceID,
+		RequestedAt: now, RequestedExpiresAt: now.Add(6 * time.Minute),
+	}
+	result, err = fx.service.HandleLeaseRenewal(ctx, expired)
+	if err != nil || result.Status != assignment.RenewalRejected {
+		t.Fatalf("expired result = %+v, %v", result, err)
+	}
+	if err := json.Unmarshal(result.Response, &errorDocument); err != nil {
+		t.Fatalf("decode expired response: %v", err)
+	}
+	if errorDocument["error_code"] != "LEASE_EXPIRED" {
+		t.Fatalf("expired error = %+v", errorDocument)
+	}
+}
+
+func loadAssignment(t *testing.T, store *memory.Store, assignmentID string) *assignment.Assignment {
+	t.Helper()
+	var record *assignment.Assignment
+	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		item, err := tx.Assignments().Get(ctx, assignmentID)
+		record = item
+		return err
+	}); err != nil {
+		t.Fatalf("load assignment: %v", err)
+	}
+	return record
+}
+
+func outboxLeaseRenewals(t *testing.T, store *memory.Store) []map[string]any {
+	t.Helper()
+	registry := executionContractRegistry(t)
+	responses := make([]map[string]any, 0)
+	for _, message := range store.OutboxMessages() {
+		if message.Type != protocol.TypeLeaseRenewed {
+			continue
+		}
+		if !strings.HasPrefix(message.Topic, protocol.TopicExecutionLeaseRenewPrefix) {
+			t.Fatalf("renewal topic = %q", message.Topic)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(message.Payload, &document); err != nil {
+			t.Fatalf("decode renewal response: %v", err)
+		}
+		if registry != nil {
+			schemaID := protocol.SchemaLease
+			if _, rejected := document["error_code"]; rejected {
+				schemaID = protocol.SchemaError
+			}
+			if err := registry.Validate(schemaID, document); err != nil {
+				t.Fatalf("renewal response violates %s: %v", schemaID, err)
+			}
+		}
+		responses = append(responses, document)
+	}
+	return responses
+}
+
+func executionContractRegistry(t *testing.T) *contracts.Registry {
+	t.Helper()
+	dir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
+	if dir == "" {
+		dir = filepath.Join("..", "..", "..", "..", "helpenx-community-contracts", "schemas")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Logf("community contracts not available at %s: %v", dir, err)
+		return nil
+	}
+	registry, err := contracts.LoadRegistryWithProfile(dir, "neoflow")
+	if err != nil {
+		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
+	}
+	return registry
 }
 
 func latestControl(t *testing.T, fx *fixture, command string) *controldomain.Request {

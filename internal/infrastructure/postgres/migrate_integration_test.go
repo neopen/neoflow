@@ -48,6 +48,7 @@ func TestMigrateIntegration(t *testing.T) {
 		"control_requests",
 		"execution_checkpoints",
 		"recovery_records",
+		"lease_renewals",
 	} {
 		var exists bool
 		err := pool.QueryRow(ctx,

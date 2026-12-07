@@ -43,6 +43,7 @@ type state struct {
 	controls    map[string]*control.Request
 	checkpoints map[string]*recovery.Checkpoint
 	recoveries  map[string]*recovery.Record
+	renewals    map[string]*assignment.Renewal
 	fencing     map[string]int64
 	published   map[string]struct{}
 }
@@ -60,6 +61,7 @@ func NewStore() *Store {
 		controls:    make(map[string]*control.Request),
 		checkpoints: make(map[string]*recovery.Checkpoint),
 		recoveries:  make(map[string]*recovery.Record),
+		renewals:    make(map[string]*assignment.Renewal),
 		fencing:     make(map[string]int64),
 		published:   make(map[string]struct{}),
 	}}
@@ -82,6 +84,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, store
 		controls:    cloneControls(s.state.controls),
 		checkpoints: cloneCheckpoints(s.state.checkpoints),
 		recoveries:  cloneRecoveries(s.state.recoveries),
+		renewals:    cloneRenewals(s.state.renewals),
 		fencing:     cloneCounters(s.state.fencing),
 		published:   cloneInbox(s.state.published),
 	}
@@ -120,6 +123,7 @@ func (t transaction) Assignments() ports.AssignmentRepository { return assignmen
 func (t transaction) Controls() ports.ControlRepository       { return controlRepository(t) }
 func (t transaction) Checkpoints() ports.CheckpointRepository { return checkpointRepository(t) }
 func (t transaction) Recoveries() ports.RecoveryRepository    { return recoveryRepository(t) }
+func (t transaction) Renewals() ports.LeaseRenewalRepository  { return leaseRenewalRepository(t) }
 func (t transaction) FencingTokens() ports.FencingTokenRepository {
 	return fencingTokenRepository(t)
 }
@@ -817,6 +821,26 @@ func (r recoveryRepository) GetByRequestID(_ context.Context, requestID string) 
 	return nil, fmt.Errorf("%w: recovery request %s", ports.ErrNotFound, requestID)
 }
 
+type leaseRenewalRepository struct {
+	state *state
+}
+
+func (r leaseRenewalRepository) Create(_ context.Context, item *assignment.Renewal) error {
+	if _, exists := r.state.renewals[item.RenewalID]; exists {
+		return fmt.Errorf("%w: renewal %s", ports.ErrAlreadyExists, item.RenewalID)
+	}
+	r.state.renewals[item.RenewalID] = item.Clone()
+	return nil
+}
+
+func (r leaseRenewalRepository) Get(_ context.Context, renewalID string) (*assignment.Renewal, error) {
+	item, exists := r.state.renewals[renewalID]
+	if !exists {
+		return nil, fmt.Errorf("%w: renewal %s", ports.ErrNotFound, renewalID)
+	}
+	return item.Clone(), nil
+}
+
 func workflowKey(tenantID, workflowID string) string {
 	return tenantID + "\x00" + workflowID
 }
@@ -913,6 +937,14 @@ func cloneCheckpoints(source map[string]*recovery.Checkpoint) map[string]*recove
 
 func cloneRecoveries(source map[string]*recovery.Record) map[string]*recovery.Record {
 	cloned := make(map[string]*recovery.Record, len(source))
+	for key, item := range source {
+		cloned[key] = item.Clone()
+	}
+	return cloned
+}
+
+func cloneRenewals(source map[string]*assignment.Renewal) map[string]*assignment.Renewal {
+	cloned := make(map[string]*assignment.Renewal, len(source))
 	for key, item := range source {
 		cloned[key] = item.Clone()
 	}

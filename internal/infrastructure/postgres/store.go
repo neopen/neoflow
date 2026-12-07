@@ -69,6 +69,7 @@ func (s *store) Assignments() ports.AssignmentRepository { return &assignmentRep
 func (s *store) Controls() ports.ControlRepository       { return &controlRepository{query: s.tx} }
 func (s *store) Checkpoints() ports.CheckpointRepository { return &checkpointRepository{query: s.tx} }
 func (s *store) Recoveries() ports.RecoveryRepository    { return &recoveryRepository{query: s.tx} }
+func (s *store) Renewals() ports.LeaseRenewalRepository  { return &leaseRenewalRepository{query: s.tx} }
 func (s *store) FencingTokens() ports.FencingTokenRepository {
 	return &fencingTokenRepository{query: s.tx}
 }

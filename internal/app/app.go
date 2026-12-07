@@ -33,6 +33,7 @@ import (
 	checkpointmsg "github.com/neopen/neoflow/internal/messaging/checkpoint"
 	controlmsg "github.com/neopen/neoflow/internal/messaging/control"
 	executionmsg "github.com/neopen/neoflow/internal/messaging/execution"
+	leasemsg "github.com/neopen/neoflow/internal/messaging/lease"
 	recoverymsg "github.com/neopen/neoflow/internal/messaging/recovery"
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -227,6 +228,11 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, nil, nil, err
 	}
+	leaseHandler, err := leasemsg.NewHandler(executionService, registry, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, nil, nil, err
+	}
 	controlService, err := controlapp.NewService(tx, clock.System{}, executionService)
 	if err != nil {
 		_ = transport.Close(context.Background())
@@ -285,6 +291,10 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicExecutionRecoveryIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, recoveryHandler.Handle),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicExecutionLeaseRenewalIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, leaseHandler.Handle),
 		},
 	}
 	return transport, redisstream.NewChecker(client), subscriptions, executionService, controlService, service, nil

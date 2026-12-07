@@ -43,6 +43,7 @@ type Store interface {
 	Controls() ControlRepository
 	Checkpoints() CheckpointRepository
 	Recoveries() RecoveryRepository
+	Renewals() LeaseRenewalRepository
 }
 
 // WorkflowRepository 持久化 Workflow 聚合，并按租户隔离查询。
@@ -167,6 +168,12 @@ type CheckpointRepository interface {
 type RecoveryRepository interface {
 	Create(ctx context.Context, item *recovery.Record) error
 	GetByRequestID(ctx context.Context, requestID string) (*recovery.Record, error)
+}
+
+// LeaseRenewalRepository 持久化租约续期请求与响应，按 renewal_id 幂等。
+type LeaseRenewalRepository interface {
+	Create(ctx context.Context, item *assignment.Renewal) error
+	Get(ctx context.Context, renewalID string) (*assignment.Renewal, error)
 }
 
 // Transactor 在单个数据库事务中执行回调；实现不得支持嵌套调用。

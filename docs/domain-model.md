@@ -68,6 +68,7 @@
 | WorkerInstance | 运行时注册、心跳序号、状态、能力申报、沙箱支持与负载计数 | worker_instance_id |
 | Assignment | 执行授权：目标 Worker、Task 快照、接受截止、信任/沙箱策略 | node_execution_id |
 | Lease | 授权有效期、续租计数与代际 | assignment_id |
+| LeaseRenewal | 续期请求幂等记录：请求/批准到期、续期计数与响应载荷 | assignment / lease |
 | FencingCounter | 授权代际，由数据库原子自增 | node_execution_id 作用域 |
 | Sandbox Policy / Support / Attestation | 信任级别、沙箱策略、能力与执行证明；属于值对象而非聚合 | task / assignment / execution result |
 | Checkpoint | 执行面持久化状态的受控引用；校验授权代际、运行代际与单调序号，不含检查点内容 | execution / assignment / node_execution |

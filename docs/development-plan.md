@@ -25,6 +25,7 @@
 | Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；重新注册/心跳恢复；完整对账待补 |
+| Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录） | 未开始 | 恢复重排、Human Interaction、Reconciliation、HA、生产观测 |
@@ -1442,6 +1443,8 @@ neoflow/
 - 数据库状态与消息投递具备可靠性保障。
 
 ## Phase 7：Lease & FencingToken
+
+**状态**：基本完成。NF-072 ~ NF-081 已实现 Lease 创建、续期、过期、撤销、FencingToken 与旧授权保护；跨面联调仍依赖 NeoTask bridge。
 
 目标：建立执行授权控制。
 

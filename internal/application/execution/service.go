@@ -21,6 +21,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
+	"github.com/neopen/neoflow/internal/protocol"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 
 	subjectWorkflow         = "workflow"
 	defaultExecutionTimeout = 10 * time.Minute
+	defaultLeaseRenewalTTL  = 5 * time.Minute
 )
 
 // Service 消费执行面确认与结果，维护节点、运行与工作流状态。
@@ -40,6 +42,7 @@ type Service struct {
 	clock          ports.Clock
 	logger         *slog.Logger
 	defaultTimeout time.Duration
+	renewalTTL     time.Duration
 }
 
 // NewService 构造执行结果服务。
@@ -53,6 +56,7 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 		clock:          clock,
 		logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		defaultTimeout: defaultExecutionTimeout,
+		renewalTTL:     defaultLeaseRenewalTTL,
 	}, nil
 }
 
@@ -60,6 +64,14 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (
 func (s *Service) WithDefaultTimeout(timeout time.Duration) *Service {
 	if timeout > 0 {
 		s.defaultTimeout = timeout
+	}
+	return s
+}
+
+// WithRenewalTTL 覆盖单次租约续期允许延长的最大时长。
+func (s *Service) WithRenewalTTL(ttl time.Duration) *Service {
+	if ttl > 0 {
+		s.renewalTTL = ttl
 	}
 	return s
 }
@@ -107,6 +119,25 @@ type ResultInput struct {
 	ResultStatus       string
 	ReportedAt         time.Time
 	SandboxAttestation *sandbox.Attestation
+}
+
+// RenewalInput 是已通过 Schema 校验的租约续期请求。
+type RenewalInput struct {
+	RenewalID          string
+	LeaseID            string
+	AssignmentID       string
+	FencingToken       int64
+	WorkerInstanceID   string
+	NeoTaskInstanceID  string
+	RequestedAt        time.Time
+	RequestedExpiresAt time.Time
+}
+
+// RenewalResult 是租约续期请求的处理结论。
+type RenewalResult struct {
+	Applied  bool
+	Status   assignment.RenewalStatus
+	Response json.RawMessage
 }
 
 // HandleAcknowledgement 确认或拒绝授权；迟到、重复或不匹配的确认被忽略。
@@ -508,6 +539,219 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 		return false, fmt.Errorf("handle execution result: %w", err)
 	}
 	return applied, nil
+}
+
+// HandleLeaseRenewal 校验代际与租约状态，延长租约并返回可重放的响应。
+func (s *Service) HandleLeaseRenewal(ctx context.Context, input RenewalInput) (RenewalResult, error) {
+	switch {
+	case input.RenewalID == "":
+		return RenewalResult{}, fmt.Errorf("%w: renewal id must not be empty", ports.ErrInvalidMessage)
+	case input.LeaseID == "":
+		return RenewalResult{}, fmt.Errorf("%w: lease id must not be empty", ports.ErrInvalidMessage)
+	case input.AssignmentID == "":
+		return RenewalResult{}, fmt.Errorf("%w: assignment id must not be empty", ports.ErrInvalidMessage)
+	case input.WorkerInstanceID == "":
+		return RenewalResult{}, fmt.Errorf("%w: worker instance id must not be empty", ports.ErrInvalidMessage)
+	case input.RequestedAt.IsZero() || input.RequestedExpiresAt.IsZero():
+		return RenewalResult{}, fmt.Errorf("%w: renewal times must not be zero", ports.ErrInvalidMessage)
+	}
+	now := s.clock.Now().UTC()
+	var result RenewalResult
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		existing, err := store.Renewals().Get(ctx, input.RenewalID)
+		if err == nil {
+			result = RenewalResult{Status: existing.Status, Response: existing.Response}
+			return s.appendRenewalResponse(ctx, store, existing.WorkerInstanceID, existing.AssignmentID, existing.Response, now)
+		}
+		if !errors.Is(err, ports.ErrNotFound) {
+			return err
+		}
+
+		record, err := store.Assignments().Get(ctx, input.AssignmentID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				payload, buildErr := buildRenewalError("ASSIGNMENT_NOT_FOUND", "AUTHORIZATION",
+					"lease renewal references unknown assignment", "", input.WorkerInstanceID, now)
+				if buildErr != nil {
+					return buildErr
+				}
+				result = RenewalResult{Status: assignment.RenewalRejected, Response: payload}
+				return s.appendRenewalResponse(ctx, store, input.WorkerInstanceID, input.AssignmentID, payload, now)
+			}
+			return err
+		}
+
+		persist := func(status assignment.RenewalStatus, approvedExpiresAt time.Time, renewCount int, payload json.RawMessage) error {
+			item, err := assignment.NewRenewal(assignment.NewRenewalParams{
+				RenewalID: input.RenewalID, AssignmentID: record.ID, LeaseID: record.Lease.ID,
+				FencingToken: input.FencingToken, WorkerInstanceID: record.WorkerInstanceID,
+				RequestedAt: input.RequestedAt, RequestedExpiresAt: input.RequestedExpiresAt,
+				ApprovedExpiresAt: approvedExpiresAt, RenewCount: renewCount,
+				Status: status, Response: payload, CreatedAt: now,
+			})
+			if err != nil {
+				return err
+			}
+			if err := store.Renewals().Create(ctx, item); err != nil {
+				if errors.Is(err, ports.ErrAlreadyExists) {
+					existing, getErr := store.Renewals().Get(ctx, input.RenewalID)
+					if getErr != nil {
+						return getErr
+					}
+					result = RenewalResult{Status: existing.Status, Response: existing.Response}
+					return s.appendRenewalResponse(ctx, store, existing.WorkerInstanceID, existing.AssignmentID, existing.Response, now)
+				}
+				return err
+			}
+			result = RenewalResult{Applied: true, Status: status, Response: payload}
+			return s.appendRenewalResponse(ctx, store, record.WorkerInstanceID, record.ID, payload, now)
+		}
+
+		reject := func(code, category, message string) error {
+			payload, err := buildRenewalError(code, category, message, record.ExecutionID, record.WorkerInstanceID, now)
+			if err != nil {
+				return err
+			}
+			return persist(assignment.RenewalRejected, record.Lease.ExpiresAt, record.Lease.RenewCount, payload)
+		}
+
+		if record.Lease.ID != input.LeaseID {
+			return reject("LEASE_MISMATCH", "VALIDATION", "lease id does not match assignment")
+		}
+		if record.FencingToken != input.FencingToken {
+			return reject("FENCING_TOKEN_MISMATCH", "AUTHORIZATION", "fencing token is stale")
+		}
+		if record.WorkerInstanceID != input.WorkerInstanceID {
+			return reject("WORKER_MISMATCH", "AUTHORIZATION", "worker instance does not own assignment")
+		}
+		if input.NeoTaskInstanceID != "" && record.NeoTaskInstanceID != input.NeoTaskInstanceID {
+			return reject("INSTANCE_MISMATCH", "AUTHORIZATION", "neotask instance does not own assignment")
+		}
+		if record.Status != assignment.StatusAccepted {
+			return reject("ASSIGNMENT_NOT_ACTIVE", "AUTHORIZATION", "assignment is not accepted")
+		}
+		if record.Lease.Status != assignment.LeaseActive {
+			return reject("LEASE_NOT_ACTIVE", "AUTHORIZATION", "lease is not active")
+		}
+		if !record.Lease.ExpiresAt.After(now) {
+			return reject("LEASE_EXPIRED", "AUTHORIZATION", "lease has expired")
+		}
+		if !input.RequestedExpiresAt.After(now) {
+			return reject("INVALID_REQUESTED_EXPIRY", "VALIDATION", "requested expiry must be in the future")
+		}
+
+		approved := input.RequestedExpiresAt
+		maxExpiry := now.Add(s.renewalTTL)
+		if approved.After(maxExpiry) {
+			approved = maxExpiry
+		}
+		if approved.After(record.Lease.ExpiresAt) {
+			expected := record.Revision
+			if err := record.RenewLease(approved, now); err != nil {
+				return err
+			}
+			if err := store.Assignments().Update(ctx, record, expected); err != nil {
+				return err
+			}
+		} else {
+			approved = record.Lease.ExpiresAt
+		}
+		payload, err := buildLeaseResponse(record)
+		if err != nil {
+			return err
+		}
+		return persist(assignment.RenewalAccepted, approved, record.Lease.RenewCount, payload)
+	})
+	if err != nil {
+		return RenewalResult{}, fmt.Errorf("handle lease renewal: %w", err)
+	}
+	return result, nil
+}
+
+type leaseOwnerDocument struct {
+	WorkerID          string `json:"worker_id"`
+	WorkerInstanceID  string `json:"worker_instance_id"`
+	NeoTaskInstanceID string `json:"neotask_instance_id,omitempty"`
+}
+
+type leaseResponseDocument struct {
+	LeaseID      string             `json:"lease_id"`
+	AssignmentID string             `json:"assignment_id"`
+	FencingToken int64              `json:"fencing_token"`
+	LeaseStatus  string             `json:"lease_status"`
+	Owner        leaseOwnerDocument `json:"owner"`
+	IssuedAt     time.Time          `json:"issued_at"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	RenewCount   int                `json:"renew_count"`
+}
+
+func buildLeaseResponse(record *assignment.Assignment) (json.RawMessage, error) {
+	payload, err := json.Marshal(leaseResponseDocument{
+		LeaseID: record.Lease.ID, AssignmentID: record.ID, FencingToken: record.Lease.FencingToken,
+		LeaseStatus: string(record.Lease.Status),
+		Owner: leaseOwnerDocument{
+			WorkerID: record.WorkerID, WorkerInstanceID: record.WorkerInstanceID,
+			NeoTaskInstanceID: record.NeoTaskInstanceID,
+		},
+		IssuedAt: record.Lease.IssuedAt, ExpiresAt: record.Lease.ExpiresAt, RenewCount: record.Lease.RenewCount,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode lease response: %w", err)
+	}
+	return payload, nil
+}
+
+type renewalErrorClassification struct {
+	Category  string `json:"error_category"`
+	Severity  string `json:"severity"`
+	Retryable bool   `json:"retryable"`
+}
+
+type renewalErrorContext struct {
+	Component        string `json:"component"`
+	Operation        string `json:"operation"`
+	ExecutionID      string `json:"execution_id,omitempty"`
+	WorkerInstanceID string `json:"worker_instance_id,omitempty"`
+}
+
+type renewalErrorDocument struct {
+	Code           string                     `json:"error_code"`
+	Category       string                     `json:"error_category"`
+	Message        string                     `json:"message"`
+	OccurredAt     time.Time                  `json:"occurred_at"`
+	Classification renewalErrorClassification `json:"classification"`
+	Context        renewalErrorContext        `json:"context"`
+}
+
+func buildRenewalError(code, category, message, executionID, workerInstanceID string, now time.Time) (json.RawMessage, error) {
+	payload, err := json.Marshal(renewalErrorDocument{
+		Code: code, Category: category, Message: message, OccurredAt: now,
+		Classification: renewalErrorClassification{Category: category, Severity: "ERROR"},
+		Context: renewalErrorContext{
+			Component: "neoflow", Operation: "lease-renewal",
+			ExecutionID: executionID, WorkerInstanceID: workerInstanceID,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode renewal error: %w", err)
+	}
+	return payload, nil
+}
+
+func (s *Service) appendRenewalResponse(ctx context.Context, store ports.Store, workerInstanceID, assignmentID string, payload json.RawMessage, now time.Time) error {
+	messageID, err := s.ids.New()
+	if err != nil {
+		return fmt.Errorf("generate lease renewal message id: %w", err)
+	}
+	return store.Outbox().Append(ctx, ports.OutboxMessage{
+		ID:          messageID,
+		Type:        protocol.TypeLeaseRenewed,
+		Topic:       protocol.TopicExecutionLeaseRenewPrefix + workerInstanceID,
+		SubjectType: "assignment",
+		SubjectID:   assignmentID,
+		OccurredAt:  now,
+		Payload:     payload,
+	})
 }
 
 func (s *Service) advance(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, finished *execution.NodeExecution, now time.Time) error {
