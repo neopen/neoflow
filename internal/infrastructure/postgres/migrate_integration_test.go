@@ -89,6 +89,18 @@ func TestMigrateIntegration(t *testing.T) {
 	if !startedAtExists {
 		t.Fatal("node_executions column started_at does not exist after migration")
 	}
+
+	var controlDeadlineExists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'control_requests' AND column_name = 'apply_deadline_at'
+		)`).Scan(&controlDeadlineExists); err != nil {
+		t.Fatalf("check control apply_deadline_at column: %v", err)
+	}
+	if !controlDeadlineExists {
+		t.Fatal("control_requests column apply_deadline_at does not exist after migration")
+	}
 }
 
 func TestSchemaConstraintsIntegration(t *testing.T) {

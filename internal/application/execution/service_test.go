@@ -749,7 +749,7 @@ func TestPauseAndResumeRunControlClosure(t *testing.T) {
 		t.Fatalf("pause control = %+v", pauseControl)
 	}
 
-	controlService, err := controlapp.NewService(fx.store, clock.System{})
+	controlService, err := controlapp.NewService(fx.store, clock.System{}, fx.service)
 	if err != nil {
 		t.Fatalf("control NewService() error = %v", err)
 	}

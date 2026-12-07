@@ -177,7 +177,7 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 	}
 	var expiredAssignments []*assignment.Assignment
 	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
-		items, err := store.Assignments().ListAcceptedLeaseExpired(ctx, time.Now().UTC(), 10)
+		items, err := store.Assignments().ListAcceptedLeaseExpired(ctx, time.Now().UTC(), 1000)
 		if err != nil {
 			return err
 		}

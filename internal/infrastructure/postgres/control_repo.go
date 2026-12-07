@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -23,11 +24,12 @@ func (r *controlRepository) Create(ctx context.Context, item *control.Request) e
 	_, err := r.query.Exec(ctx,
 		`INSERT INTO control_requests
 			(control_id, tenant_id, workflow_id, run_id, assignment_id, execution_id, command_type,
-			 status, fencing_token, rejection_code, result_message, requested_at, updated_at, completed_at, revision)
-		 VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			 status, fencing_token, rejection_code, result_message, requested_at, apply_deadline_at,
+			 updated_at, completed_at, revision)
+		 VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		item.ID, item.TenantID, item.WorkflowID, item.RunID, item.AssignmentID, item.ExecutionID,
 		item.CommandType, string(item.Status), item.FencingToken, item.RejectionCode, item.ResultMessage,
-		item.RequestedAt, item.UpdatedAt, item.CompletedAt, item.Revision)
+		item.RequestedAt, item.ApplyDeadlineAt, item.UpdatedAt, item.CompletedAt, item.Revision)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return fmt.Errorf("%w: control %s", ports.ErrAlreadyExists, item.ID)
@@ -41,7 +43,7 @@ func (r *controlRepository) Get(ctx context.Context, controlID string) (*control
 	row := r.query.QueryRow(ctx,
 		`SELECT control_id::text, tenant_id, workflow_id::text, run_id::text, COALESCE(assignment_id::text, ''),
 		        execution_id, command_type, status, fencing_token, rejection_code, result_message,
-		        requested_at, updated_at, completed_at, revision
+		        requested_at, apply_deadline_at, updated_at, completed_at, revision
 		 FROM control_requests WHERE control_id = $1`, controlID)
 	item, err := scanControl(row)
 	if err != nil {
@@ -57,7 +59,7 @@ func (r *controlRepository) ListByRun(ctx context.Context, runID string) ([]*con
 	rows, err := r.query.Query(ctx,
 		`SELECT control_id::text, tenant_id, workflow_id::text, run_id::text, COALESCE(assignment_id::text, ''),
 		        execution_id, command_type, status, fencing_token, rejection_code, result_message,
-		        requested_at, updated_at, completed_at, revision
+		        requested_at, apply_deadline_at, updated_at, completed_at, revision
 		 FROM control_requests WHERE run_id = $1 ORDER BY requested_at, control_id`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list controls for run %s: %w", runID, err)
@@ -74,6 +76,35 @@ func (r *controlRepository) ListByRun(ctx context.Context, runID string) ([]*con
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate controls of run %s: %w", runID, err)
+	}
+	return items, nil
+}
+
+func (r *controlRepository) ListOverdue(ctx context.Context, now time.Time, limit int) ([]*control.Request, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT control_id::text, tenant_id, workflow_id::text, run_id::text, COALESCE(assignment_id::text, ''),
+		        execution_id, command_type, status, fencing_token, rejection_code, result_message,
+		        requested_at, apply_deadline_at, updated_at, completed_at, revision
+		 FROM control_requests
+		 WHERE status IN ('PENDING', 'ACCEPTED') AND apply_deadline_at IS NOT NULL AND apply_deadline_at <= $1
+		 ORDER BY apply_deadline_at, control_id
+		 LIMIT $2`,
+		now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list overdue controls: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]*control.Request, 0, 8)
+	for rows.Next() {
+		item, err := scanControl(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan overdue control: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate overdue controls: %w", err)
 	}
 	return items, nil
 }
@@ -103,7 +134,7 @@ func scanControl(row interface{ Scan(dest ...any) error }) (*control.Request, er
 	)
 	if err := row.Scan(&item.ID, &item.TenantID, &item.WorkflowID, &item.RunID, &item.AssignmentID,
 		&item.ExecutionID, &item.CommandType, &status, &item.FencingToken, &item.RejectionCode,
-		&item.ResultMessage, &item.RequestedAt, &item.UpdatedAt, &item.CompletedAt, &revision); err != nil {
+		&item.ResultMessage, &item.RequestedAt, &item.ApplyDeadlineAt, &item.UpdatedAt, &item.CompletedAt, &revision); err != nil {
 		return nil, err
 	}
 	if revision <= 0 {

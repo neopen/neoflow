@@ -151,6 +151,7 @@ type ControlRepository interface {
 	Create(ctx context.Context, item *control.Request) error
 	Get(ctx context.Context, controlID string) (*control.Request, error)
 	ListByRun(ctx context.Context, runID string) ([]*control.Request, error)
+	ListOverdue(ctx context.Context, now time.Time, limit int) ([]*control.Request, error)
 	Update(ctx context.Context, item *control.Request, expectedRevision uint64) error
 }
 

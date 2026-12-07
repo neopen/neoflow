@@ -27,34 +27,36 @@ const (
 
 // Request 是一次控制命令的持久化状态。
 type Request struct {
-	ID            string
-	TenantID      string
-	WorkflowID    string
-	RunID         string
-	AssignmentID  string
-	ExecutionID   string
-	CommandType   string
-	Status        Status
-	FencingToken  int64
-	RejectionCode string
-	ResultMessage string
-	RequestedAt   time.Time
-	UpdatedAt     time.Time
-	CompletedAt   *time.Time
-	Revision      uint64
+	ID              string
+	TenantID        string
+	WorkflowID      string
+	RunID           string
+	AssignmentID    string
+	ExecutionID     string
+	CommandType     string
+	Status          Status
+	FencingToken    int64
+	RejectionCode   string
+	ResultMessage   string
+	RequestedAt     time.Time
+	ApplyDeadlineAt *time.Time
+	UpdatedAt       time.Time
+	CompletedAt     *time.Time
+	Revision        uint64
 }
 
 // NewParams 是创建控制请求的输入。
 type NewParams struct {
-	ID           string
-	TenantID     string
-	WorkflowID   string
-	RunID        string
-	AssignmentID string
-	ExecutionID  string
-	CommandType  string
-	FencingToken int64
-	RequestedAt  time.Time
+	ID              string
+	TenantID        string
+	WorkflowID      string
+	RunID           string
+	AssignmentID    string
+	ExecutionID     string
+	CommandType     string
+	FencingToken    int64
+	RequestedAt     time.Time
+	ApplyDeadlineAt *time.Time
 }
 
 // New 创建处于 PENDING 的控制请求。
@@ -72,19 +74,28 @@ func New(params NewParams) (*Request, error) {
 		return nil, fmt.Errorf("control: requested time must not be zero")
 	}
 	now := params.RequestedAt.UTC()
+	var deadline *time.Time
+	if params.ApplyDeadlineAt != nil {
+		value := params.ApplyDeadlineAt.UTC()
+		if !value.After(now) {
+			return nil, fmt.Errorf("control: apply deadline must be after requested time")
+		}
+		deadline = &value
+	}
 	return &Request{
-		ID:           params.ID,
-		TenantID:     params.TenantID,
-		WorkflowID:   params.WorkflowID,
-		RunID:        params.RunID,
-		AssignmentID: params.AssignmentID,
-		ExecutionID:  params.ExecutionID,
-		CommandType:  params.CommandType,
-		Status:       StatusPending,
-		FencingToken: params.FencingToken,
-		RequestedAt:  now,
-		UpdatedAt:    now,
-		Revision:     1,
+		ID:              params.ID,
+		TenantID:        params.TenantID,
+		WorkflowID:      params.WorkflowID,
+		RunID:           params.RunID,
+		AssignmentID:    params.AssignmentID,
+		ExecutionID:     params.ExecutionID,
+		CommandType:     params.CommandType,
+		Status:          StatusPending,
+		FencingToken:    params.FencingToken,
+		RequestedAt:     now,
+		ApplyDeadlineAt: deadline,
+		UpdatedAt:       now,
+		Revision:        1,
 	}, nil
 }
 
@@ -173,6 +184,10 @@ func timePtr(value time.Time) *time.Time {
 // Clone 返回聚合副本。
 func (r *Request) Clone() *Request {
 	cloned := *r
+	if r.ApplyDeadlineAt != nil {
+		deadline := *r.ApplyDeadlineAt
+		cloned.ApplyDeadlineAt = &deadline
+	}
 	if r.CompletedAt != nil {
 		completed := *r.CompletedAt
 		cloned.CompletedAt = &completed

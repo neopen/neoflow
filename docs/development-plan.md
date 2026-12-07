@@ -20,7 +20,7 @@
 | Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租未实现 |
-| 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED |
+| 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
 | Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |

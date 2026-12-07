@@ -68,6 +68,7 @@ stateDiagram-v2
 
 - `DRAFT` 仅在构造时出现；创建用例完成后立即迁移到 `READY`。
 - `PAUSING` / `CANCELLING` 是中间态，表示已下发指令但执行面尚未确认；不得直接跳到终态之外的任意状态。
+- PAUSE/RESUME 控制被拒绝、失败或超过 `apply_deadline_at` 时，控制面 fail-closed 将运行置为 `FAILED`，并撤销活动授权、取消未终态节点。
 - 终态 `Terminal()` 为真，任何迁移返回 `InvalidTransitionError`。
 - `PAUSED` 只允许恢复为 `RUNNING` 或进入 `CANCELLING`。
 

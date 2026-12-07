@@ -103,7 +103,7 @@ flowchart LR
 | 沙箱准入、执行证明与审计 | v0.3 | 已提前交付 | 无匹配实例时不降级派发；NeoTask 侧证明仍缺 |
 | 活动 Lease 过期回收 | v0.3 | 已交付 | 有重试额度退回 READY，额度耗尽终止运行；旧结果被拒绝 |
 | 执行超时最终化 | v0.3 | 已交付 | 迁移 0012 记录 started_at；RUNNING 运行按节点超时或默认超时置为 TIMED_OUT 并终止运行 |
-| 取消/暂停/恢复控制闭环 | v0.3 | 已交付 | CANCEL/PAUSE/RESUME 下发、ACK/result 跟踪；PAUSE 完成确认后进入 PAUSED |
+| 取消/暂停/恢复控制闭环 | v0.3 | 已交付 | CANCEL/PAUSE/RESUME 下发、ACK/result 跟踪；PAUSE 完成确认后进入 PAUSED；拒绝/失败/超时按 fail-closed 终止运行 |
 | Checkpoint 上报/确认 | v0.3 | 已交付 | 校验代际、租约、运行代际与单调序号；ACK 经 Outbox 定向回执；恢复上下文加载待补 |
 | Recovery 请求/记录/安全决策 | v0.3 | 已交付 | 终态执行自动 ABORT，其余在 ReplaySafety 前转 MANUAL；自动 RETRY/REQUEUE 待补 |
 | Lease 续租 | v0.3 | 阻塞 | 契约消息目录缺少续期请求类型，需先补契约 |
@@ -223,7 +223,7 @@ flowchart LR
 - Lease 续租、过期、撤销、并发保护；活动 Lease 过期扫描已交付，过期后结果不得再被接受。
 - FencingToken 数据库原子自增与并发代际校验。
 - Execution 完整状态机、取消、超时、最终化、结果校验：控制面执行超时扫描已交付，超时节点进入 `TIMED_OUT` 并终止运行；暂停期间不计时，恢复后重新开始计时。
-- 取消/暂停/恢复控制通道：CANCEL/PAUSE/RESUME 下发与 ACK/结果跟踪已交付；暂停需执行面结果完成后进入 PAUSED。
+- 取消/暂停/恢复控制通道：CANCEL/PAUSE/RESUME 下发与 ACK/结果跟踪已交付；暂停需执行面结果完成后进入 PAUSED；PAUSE/RESUME 拒绝、失败或超过生效截止时 fail-closed 终止运行。
 - 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配。
 - Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果（已交付记录与 MANUAL/ABORT 决策；自动 RETRY/REQUEUE 待补）。
 - Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（已交付引用上报/确认，恢复上下文加载待补）。

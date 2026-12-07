@@ -654,6 +654,30 @@ func verifySandboxResult(record *assignment.Assignment, node *execution.NodeExec
 	return sandbox.VerifyAttestation(*policy, *input.SandboxAttestation)
 }
 
+// FailRunForControl 在控制命令被拒绝、失败或过期后 fail-closed 终止运行。
+// 调用方必须已在同一事务中完成控制记录更新。
+func (s *Service) FailRunForControl(ctx context.Context, store ports.Store, runID, code, reason string) error {
+	run, err := store.Runs().GetByID(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if run.State.Terminal() {
+		return nil
+	}
+	item, err := store.Workflows().Get(ctx, run.TenantID, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	s.logger.Warn("control command failed; terminating run",
+		"run_id", run.ID,
+		"code", code,
+		"reason", reason)
+	return s.failRunWithReason(ctx, store, run, item, s.clock.Now(), FailureInfo{Code: code, Reason: reason})
+}
+
 func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, now time.Time, failure FailureInfo) error {
 	assignments, err := store.Assignments().ListActiveByRun(ctx, run.ID)
 	if err != nil {

@@ -63,10 +63,12 @@ func TestControlRepositoryIntegration(t *testing.T) {
 	})
 
 	controlID := uuid.NewString()
+	now := time.Now().UTC()
+	deadline := now.Add(time.Minute)
 	record, err := controldomain.New(controldomain.NewParams{
 		ID: controlID, TenantID: tenantID, WorkflowID: created.ID, RunID: run.Run.ID,
 		AssignmentID: uuid.NewString(), ExecutionID: uuid.NewString(), CommandType: "CANCEL",
-		FencingToken: 1, RequestedAt: time.Now().UTC(),
+		FencingToken: 1, RequestedAt: now, ApplyDeadlineAt: &deadline,
 	})
 	if err != nil {
 		t.Fatalf("control.New() error = %v", err)
@@ -85,7 +87,8 @@ func TestControlRepositoryIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if loaded.Status != controldomain.StatusPending || loaded.CompletedAt != nil {
+	if loaded.Status != controldomain.StatusPending || loaded.CompletedAt != nil ||
+		loaded.ApplyDeadlineAt == nil || loaded.ApplyDeadlineAt.Sub(deadline).Abs() > time.Millisecond {
 		t.Fatalf("loaded control = %+v", loaded)
 	}
 
@@ -109,5 +112,32 @@ func TestControlRepositoryIntegration(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("ListByRun() error = %v", err)
+	}
+
+	overdueDeadline := now.Add(-time.Second)
+	overdue, err := controldomain.New(controldomain.NewParams{
+		ID: uuid.NewString(), TenantID: tenantID, WorkflowID: created.ID, RunID: run.Run.ID,
+		AssignmentID: uuid.NewString(), ExecutionID: uuid.NewString(), CommandType: "PAUSE",
+		FencingToken: 2, RequestedAt: now.Add(-time.Minute), ApplyDeadlineAt: &overdueDeadline,
+	})
+	if err != nil {
+		t.Fatalf("overdue control.New() error = %v", err)
+	}
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		return store.Controls().Create(ctx, overdue)
+	}); err != nil {
+		t.Fatalf("create overdue control: %v", err)
+	}
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Controls().ListOverdue(ctx, now, 10)
+		if err != nil {
+			return err
+		}
+		if len(items) != 1 || items[0].ID != overdue.ID {
+			t.Fatalf("ListOverdue() = %+v", items)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ListOverdue() error = %v", err)
 	}
 }

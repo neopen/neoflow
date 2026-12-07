@@ -34,11 +34,12 @@ type controlRequestDocument struct {
 	FencingToken    int64          `json:"fencing_token"`
 	Reason          string         `json:"reason,omitempty"`
 	RequestedAt     time.Time      `json:"requested_at"`
+	ApplyDeadlineAt time.Time      `json:"apply_deadline_at"`
 	IdempotencyKey  string         `json:"idempotency_key"`
 	Parameters      map[string]any `json:"parameters,omitempty"`
 }
 
-func (s *Service) newControlRequest(record *assignment.Assignment, command string, now time.Time) (string, json.RawMessage, error) {
+func (s *Service) newControlRequest(record *assignment.Assignment, command string, now, deadline time.Time) (string, json.RawMessage, error) {
 	controlID, err := s.ids.New()
 	if err != nil {
 		return "", nil, fmt.Errorf("generate control id: %w", err)
@@ -58,11 +59,12 @@ func (s *Service) newControlRequest(record *assignment.Assignment, command strin
 			WorkerID:         record.WorkerID,
 			WorkerInstanceID: record.WorkerInstanceID,
 		},
-		AssignmentID:   record.ID,
-		FencingToken:   record.FencingToken,
-		Reason:         "workflow run " + strings.ToLower(command),
-		RequestedAt:    now.UTC(),
-		IdempotencyKey: fmt.Sprintf("%s:%s:%s", strings.ToLower(command), record.RunID, record.ID),
+		AssignmentID:    record.ID,
+		FencingToken:    record.FencingToken,
+		Reason:          "workflow run " + strings.ToLower(command),
+		RequestedAt:     now.UTC(),
+		ApplyDeadlineAt: deadline.UTC(),
+		IdempotencyKey:  fmt.Sprintf("%s:%s:%s", strings.ToLower(command), record.RunID, record.ID),
 	}
 	payload, err := json.Marshal(document)
 	if err != nil {

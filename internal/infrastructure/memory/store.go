@@ -691,6 +691,29 @@ func (r controlRepository) ListByRun(_ context.Context, runID string) ([]*contro
 	return items, nil
 }
 
+func (r controlRepository) ListOverdue(_ context.Context, now time.Time, limit int) ([]*control.Request, error) {
+	items := make([]*control.Request, 0, 8)
+	for _, item := range r.state.controls {
+		if item.Status != control.StatusPending && item.Status != control.StatusAccepted {
+			continue
+		}
+		if item.ApplyDeadlineAt == nil || item.ApplyDeadlineAt.After(now) {
+			continue
+		}
+		items = append(items, item.Clone())
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ApplyDeadlineAt.Equal(*items[j].ApplyDeadlineAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].ApplyDeadlineAt.Before(*items[j].ApplyDeadlineAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r controlRepository) Update(_ context.Context, item *control.Request, expectedRevision uint64) error {
 	existing, exists := r.state.controls[item.ID]
 	if !exists {

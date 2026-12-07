@@ -40,6 +40,7 @@ const (
 
 	subjectWorkflow        = "workflow"
 	defaultContractVersion = "0.3.0"
+	controlApplyTimeout    = time.Minute
 )
 
 // Service 编排 Workflow 用例，依赖以端口注入，便于替换存储与测试。
@@ -435,20 +436,22 @@ func (s *Service) appendControlRequests(
 		return fmt.Errorf("unsupported control command %q", command)
 	}
 	for _, record := range assignments {
-		controlID, payload, err := s.newControlRequest(record, command, now)
+		deadline := now.Add(controlApplyTimeout)
+		controlID, payload, err := s.newControlRequest(record, command, now, deadline)
 		if err != nil {
 			return err
 		}
 		controlRecord, err := controldomain.New(controldomain.NewParams{
-			ID:           controlID,
-			TenantID:     record.TenantID,
-			WorkflowID:   record.WorkflowID,
-			RunID:        record.RunID,
-			AssignmentID: record.ID,
-			ExecutionID:  record.ExecutionID,
-			CommandType:  command,
-			FencingToken: record.FencingToken,
-			RequestedAt:  now,
+			ID:              controlID,
+			TenantID:        record.TenantID,
+			WorkflowID:      record.WorkflowID,
+			RunID:           record.RunID,
+			AssignmentID:    record.ID,
+			ExecutionID:     record.ExecutionID,
+			CommandType:     command,
+			FencingToken:    record.FencingToken,
+			RequestedAt:     now,
+			ApplyDeadlineAt: &deadline,
 		})
 		if err != nil {
 			return err

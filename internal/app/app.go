@@ -53,6 +53,7 @@ type App struct {
 	subscriptions []subscription
 	scheduler     *schedulerapp.Service
 	execution     *executionapp.Service
+	control       *controlapp.Service
 	publisher     *outboxapp.Publisher
 }
 
@@ -83,6 +84,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	var subscriptions []subscription
 	var schedulerService *schedulerapp.Service
 	var executionService *executionapp.Service
+	var controlService *controlapp.Service
 	var publisher *outboxapp.Publisher
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
@@ -102,7 +104,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 		if cfg.Transport.Redis.URL != "" {
 			var checker health.Checker
-			transport, checker, subscriptions, executionService, err = newTransport(cfg, logger, registry, transactor)
+			transport, checker, subscriptions, executionService, controlService, err = newTransport(cfg, logger, registry, transactor)
 			if err != nil {
 				pool.Close()
 				return nil, err
@@ -166,11 +168,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		subscriptions: subscriptions,
 		scheduler:     schedulerService,
 		execution:     executionService,
+		control:       controlService,
 		publisher:     publisher,
 	}, nil
 }
 
-func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, *executionapp.Service, error) {
+func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, *executionapp.Service, *controlapp.Service, error) {
 	redisCfg := cfg.Transport.Redis
 	client, err := redisstream.NewClient(redisCfg.URL, redisstream.ClientOptions{
 		PoolSize:     redisCfg.PoolSize,
@@ -179,7 +182,7 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		WriteTimeout: redisCfg.WriteTimeout.Std(),
 	})
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	transport, err := redisstream.New(client, redisstream.Options{
 		Prefix:        redisCfg.Prefix,
@@ -196,55 +199,55 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 	})
 	if err != nil {
 		_ = client.Close()
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 
 	service, err := registryapp.NewService(tx, clock.System{})
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	handler, err := registrymsg.NewHandler(service, transport, registry, idgen.UUIDv7{}, clock.System{}, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	executionService, err := executionapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	executionService = executionService.WithLogger(logger)
 	executionService = executionService.WithDefaultTimeout(schedulerapp.DefaultOptions().TaskTimeout)
 	executionHandler, err := executionmsg.NewHandler(executionService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
-	controlService, err := controlapp.NewService(tx, clock.System{})
+	controlService, err := controlapp.NewService(tx, clock.System{}, executionService)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	controlHandler, err := controlmsg.NewHandler(controlService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	recoveryService, err := recoveryapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	checkpointHandler, err := checkpointmsg.NewHandler(recoveryService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	recoveryHandler, err := recoverymsg.NewHandler(recoveryService, registry, logger)
 	if err != nil {
 		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 
 	subscriptions := []subscription{
@@ -281,7 +284,7 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 			handler: messaging.WithInbox(tx, recoveryHandler.Handle),
 		},
 	}
-	return transport, redisstream.NewChecker(client), subscriptions, executionService, nil
+	return transport, redisstream.NewChecker(client), subscriptions, executionService, controlService, nil
 }
 
 // Run 启动 HTTP 服务与消息消费，并阻塞到退出信号或服务异常。
@@ -312,6 +315,7 @@ func (a *App) Run(ctx context.Context) error {
 		go a.runAssignmentExpiry(runCtx)
 		go a.runLeaseExpiry(runCtx)
 		go a.runExecutionTimeout(runCtx)
+		go a.runControlExpiry(runCtx)
 	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
@@ -414,6 +418,26 @@ func (a *App) runExecutionTimeout(ctx context.Context) {
 			}
 			if timedOut > 0 {
 				a.logger.Warn("execution timeouts expired", "count", timedOut)
+			}
+		}
+	}
+}
+
+func (a *App) runControlExpiry(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			expired, err := a.control.ExpireStaleControls(ctx, 100)
+			if err != nil {
+				a.logger.Warn("control expiry scan failed", "error", err)
+				continue
+			}
+			if expired > 0 {
+				a.logger.Warn("stale controls expired", "count", expired)
 			}
 		}
 	}

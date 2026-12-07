@@ -124,7 +124,7 @@ sequenceDiagram
 - **NeoTask 接入未完成**：NeoTask 1.x 只有本地 TaskPool/EventBus，没有 NeoFlow consumer/reporter；其 `task.*` 线协议不等同于 Shared Contracts。v0.2.1 需新增 TaskConsumer/EventReporter 或独立 bridge，并做 assignment/task/event 映射。
 - **Capability Advertisement 独立消息**：契约消息目录尚无对应 message type，暂不实现。
 - **Lease 续租与活动 Lease 过期扫描**：活动 Lease 过期扫描已交付；续租请求在契约消息目录中缺少独立消息类型，按契约规则未实现，待契约补齐后再接入。
-- **取消/暂停/恢复控制通道**：CANCEL/PAUSE/RESUME 指令已下发；ACK/结果写入 control_requests；PAUSE 结果完成后运行进入 PAUSED。
+- **取消/暂停/恢复控制通道**：CANCEL/PAUSE/RESUME 指令携带 `apply_deadline_at`；ACK/结果写入 control_requests。PAUSE/RESUME 被拒绝、失败或超过生效截止时，控制面按 fail-closed 终止运行，避免停留在 PAUSING/RUNNING 不一致状态；PAUSE 结果完成后运行进入 PAUSED。
 - **Checkpoint 上报/确认**：`in:execution.checkpoint` 消费检查点引用，校验授权代际、租约、运行代际与单调序号；确认经 Outbox 定向回执，重复上报返回相同结论。稳定拒绝码：`EXECUTION_MISMATCH`、`FENCING_TOKEN_MISMATCH`、`ASSIGNMENT_NOT_ACTIVE`、`LEASE_EXPIRED`、`EXECUTION_NOT_RUNNING`、`CHECKPOINT_CONFLICT`、`CHECKPOINT_STALE`。
 - **Recovery 请求/决策**：`in:execution.recovery` 记录恢复请求与审计记录；终态执行返回 `ABORT`，其余在 ReplaySafety 落地前安全转 `MANUAL`，决策经 Outbox 定向下发。自动 `RETRY`/`REQUEUE` 与恢复上下文加载待补。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
