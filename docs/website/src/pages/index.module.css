@@ -558,3 +558,180 @@
     transition: none;
   }
 }
+
+.proofSection {
+  padding: 0 0 clamp(4rem, 8vw, 6rem);
+}
+
+.proofGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--nf-border);
+  border-bottom: 1px solid var(--nf-border);
+}
+
+.proof {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1.5rem clamp(1rem, 3vw, 2rem) 1.6rem 0;
+  border-left: 1px solid var(--nf-border);
+}
+
+.proof:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.proofValue {
+  color: var(--nf-ink);
+  font-size: clamp(1.9rem, 3.6vw, 2.7rem);
+  font-weight: 600;
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+
+.proofLabel {
+  color: var(--nf-ink);
+  font-size: 0.86rem;
+}
+
+.proofNote {
+  color: var(--nf-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.proofFootnote {
+  margin: 0.9rem 0 0;
+  color: var(--nf-muted);
+  font-size: 0.78rem;
+}
+
+.proofFootnote a {
+  color: var(--nf-accent);
+  text-decoration: none;
+}
+
+.architectureSection {
+  padding: 0 0 clamp(4.5rem, 8vw, 7rem);
+}
+
+.architectureBoard {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) auto minmax(0, 1.2fr) auto minmax(0, 0.92fr);
+  gap: clamp(0.7rem, 2vw, 1.2rem);
+  align-items: stretch;
+  margin-top: clamp(1.8rem, 4vw, 2.8rem);
+}
+
+.archColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem;
+  border: 1px solid var(--nf-border);
+  border-radius: 18px;
+  background: var(--nf-surface);
+}
+
+.archPrimary {
+  border-color: var(--nf-accent);
+  box-shadow: 0 18px 50px -34px var(--nf-accent);
+}
+
+.archLabel {
+  padding: 0 0.2rem 0.35rem;
+  color: var(--nf-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.archNode {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--nf-border);
+  border-radius: 12px;
+  background: var(--ifm-background-color);
+}
+
+.archNode strong {
+  color: var(--nf-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.archNode span {
+  color: var(--nf-muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.archArrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nf-accent);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 1.35rem;
+}
+
+.archData {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.archData span {
+  padding: 0.42rem 0.72rem;
+  border: 1px solid var(--nf-border);
+  border-radius: 999px;
+  color: var(--nf-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 996px) {
+  .proofGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .proof:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .architectureBoard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .archArrow {
+    transform: rotate(90deg);
+    padding: 0.2rem 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .proofGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .proof {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--nf-border);
+  }
+
+  .proof:first-child {
+    border-top: 0;
+  }
+}

@@ -10,6 +10,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: '功能详解',
+      collapsed: false,
+      items: ['workflow-definition', 'scheduling', 'execution-authorization', 'recovery', 'sandbox'],
+    },
+    {
+      type: 'category',
       label: '核心概念',
       collapsed: false,
       items: ['architecture', 'domain-model', 'state-machine', 'database'],
@@ -25,6 +31,12 @@ const sidebars: SidebarsConfig = {
       label: '运行与维护',
       collapsed: false,
       items: ['operations'],
+    },
+    {
+      type: 'category',
+      label: '参考',
+      collapsed: false,
+      items: ['cli', 'configuration'],
     },
     {
       type: 'category',

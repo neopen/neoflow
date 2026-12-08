@@ -35,6 +35,13 @@ const features = [
 
 const meta = ['DAG orchestration', 'Lease & Fencing', 'ReplaySafety', 'Outbox delivery'];
 
+const proofs = [
+  {value: '≤ 1s', label: 'READY → ASSIGNED p95', note: '设计目标'},
+  {value: '≤ 5s', label: 'Outbox 投递 p95', note: '设计目标'},
+  {value: '≤ 60s', label: 'SAFE 场景恢复 p95', note: '设计目标'},
+  {value: '0', label: '跨服务私有字段', note: '契约约束'},
+];
+
 export default function Home() {
   return (
     <Layout
@@ -179,6 +186,97 @@ export default function Home() {
                   <p>{feature.description}</p>
                 </article>
               ))}
+            </div>
+          </div>
+        </section>
+
+        <section className={styles.proofSection}>
+          <div className="container">
+            <div className={styles.proofGrid}>
+              {proofs.map((proof) => (
+                <div className={styles.proof} key={proof.label}>
+                  <span className={styles.proofValue}>{proof.value}</span>
+                  <span className={styles.proofLabel}>{proof.label}</span>
+                  <span className={styles.proofNote}>{proof.note}</span>
+                </div>
+              ))}
+            </div>
+            <p className={styles.proofFootnote}>
+              以上为设计目标，待压测校准；不是当前 SLA。已交付能力与边界以
+              <Link to="/docs/roadmap">路线图</Link>为准。
+            </p>
+          </div>
+        </section>
+
+        <section className={styles.architectureSection}>
+          <div className="container">
+            <div className={styles.sectionHeader}>
+              <p className={styles.kicker}>Runtime architecture</p>
+              <h2 className={styles.sectionTitle}>控制面与执行面各司其职</h2>
+              <p className={styles.sectionLead}>
+                NeoFlow 只持有全局决策与权威状态：定义、调度、授权、恢复与投递。
+                NeoTask 负责本地执行、Checkpoint 与结果上报，双方只通过 Shared Contracts 交互。
+              </p>
+            </div>
+
+            <div className={styles.architectureBoard}>
+              <div className={styles.archColumn}>
+                <span className={styles.archLabel}>接入层</span>
+                <div className={styles.archNode}>
+                  <strong>HTTP API / CLI</strong>
+                  <span>定义、运行、探针、指标</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Shared Contracts</strong>
+                  <span>Schema 校验与版本冻结</span>
+                </div>
+              </div>
+
+              <div className={styles.archArrow} aria-hidden="true">→</div>
+
+              <div className={`${styles.archColumn} ${styles.archPrimary}`}>
+                <span className={styles.archLabel}>NeoFlow 控制面</span>
+                <div className={styles.archNode}>
+                  <strong>DAG & Scheduler</strong>
+                  <span>依赖波次、优先级、能力与容量</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Assignment / Lease / Fencing</strong>
+                  <span>授权、续租、过期与旧代际拒绝</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Recovery & Reconciliation</strong>
+                  <span>ReplaySafety、检查点恢复、心跳对账</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Outbox Dispatcher</strong>
+                  <span>退避重试、死信与投递指标</span>
+                </div>
+              </div>
+
+              <div className={styles.archArrow} aria-hidden="true">→</div>
+
+              <div className={styles.archColumn}>
+                <span className={styles.archLabel}>执行面</span>
+                <div className={styles.archNode}>
+                  <strong>NeoTask Workers</strong>
+                  <span>注册、心跳、接受与续租</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Agents & Sandbox</strong>
+                  <span>本地执行、沙箱与执行证明</span>
+                </div>
+                <div className={styles.archNode}>
+                  <strong>Checkpoint</strong>
+                  <span>状态引用、序号与恢复上下文</span>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.archData}>
+              <span>PostgreSQL · 权威状态与乐观锁</span>
+              <span>Redis Streams · 至少一次投递与死信</span>
+              <span>NeoTask bridge · 联调进行中</span>
             </div>
           </div>
         </section>

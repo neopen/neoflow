@@ -36,15 +36,15 @@ NeoFlow 是 HelpenX 的分布式工作流控制面，用 Go 实现。它负责 W
 
 | 能力 | 状态 | 你能得到什么 | 详细文档 |
 |---|---|---|---|
-| Workflow 定义与版本 | 已交付 | 创建、查询、发布、无副作用校验；定义版本不可变 | [HTTP 接口](api.md) |
-| DAG 编排 | 已交付 | 依赖波次推进、扇出/扇入、非法图拦截 | [架构](architecture.md) |
-| 调度与优先级 | 已交付 | READY 队列、租户/节点优先级、Worker 容量与能力匹配 | [架构](architecture.md) |
-| Assignment / Lease / Fencing | 已交付 | 原子派发、接受截止、续租、过期回收、旧代际拒绝 | [状态机](state-machine.md) |
-| 执行超时与重试 | 已交付 | 节点超时、最大尝试次数、退避重排、暂停期间不计时 | [状态机](state-machine.md) |
-| 取消/暂停/恢复 | 已交付 | 控制指令携带 fencing；拒绝、失败或超时 fail-closed | [传输与消息](transport.md) |
-| 检查点 | 已交付 | 引用上报/确认、代际与单调序号校验、重排下发恢复上下文 | [传输与消息](transport.md) |
-| 故障恢复 | 已交付（控制面） | 心跳过期对账、ReplaySafety 评估、自动重排/人工/中止 | [传输与消息](transport.md) |
-| 沙箱与执行证明 | 已交付（控制面） | 信任级别、沙箱策略准入、无能力实例 fail-closed、证明校验 | [领域模型](domain-model.md) |
+| Workflow 定义与版本 | 已交付 | 创建、查询、发布、无副作用校验；定义版本不可变 | [工作流定义](workflow-definition.md) |
+| DAG 编排 | 已交付 | 依赖波次推进、扇出/扇入、非法图拦截 | [工作流定义](workflow-definition.md) |
+| 调度与优先级 | 已交付 | READY 队列、节点/租户优先级、Worker 容量与能力匹配 | [调度与派发](scheduling.md) |
+| Assignment / Lease / Fencing | 已交付 | 原子派发、接受截止、续租、过期回收、旧代际拒绝 | [执行授权](execution-authorization.md) |
+| 执行超时与重试 | 已交付 | 节点超时、最大尝试次数、退避重排、暂停期间不计时 | [执行授权](execution-authorization.md) |
+| 取消/暂停/恢复 | 已交付 | 控制指令携带 fencing；拒绝、失败或超时 fail-closed | [执行授权](execution-authorization.md) |
+| 检查点 | 已交付 | 引用上报/确认、代际与单调序号校验、重排下发恢复上下文 | [恢复与对账](recovery.md) |
+| 故障恢复 | 已交付（控制面） | 心跳过期对账、ReplaySafety 评估、自动重排/人工/中止 | [恢复与对账](recovery.md) |
+| 沙箱与执行证明 | 已交付（控制面） | 信任级别、沙箱策略准入、无能力实例 fail-closed、证明校验 | [沙箱与证明](sandbox.md) |
 | Outbox / 死信 / 指标 | 已交付 | 退避重试、死信查询/重放 CLI、`/metrics` 投递计数 | [运维手册](operations.md) |
 | 运行输入/输出与事件史 | 规划中 | v0.4 补齐数据基础与可诊断性 | [路线图](roadmap.md) |
 | 完整清单对账与 HA | 规划中 | 实例恢复清单、拆分/多副本与生产级观测 | [路线图](roadmap.md) |
@@ -78,6 +78,11 @@ go run ./cmd/neoflow
 | 文档 | 内容 | 适合谁 |
 |---|---|---|
 | [快速开始](quickstart.md) | 环境变量、Compose/本地启动、定义校验、API 冒烟、常见失败 | 所有新用户 |
+| [工作流定义](workflow-definition.md) | YAML 结构、节点字段、DAG 规则、版本冻结、错误码与完整示例 | 编排作者 |
+| [调度与派发](scheduling.md) | READY 队列、优先级、能力/容量/沙箱匹配、派发事务、重试退避 | 平台与排障 |
+| [执行授权](execution-authorization.md) | Assignment/Lease/Fencing 状态、续租、过期、撤销与控制指令 | 执行面接入 |
+| [恢复与对账](recovery.md) | 心跳失联、ReplaySafety、决策矩阵、自动重排与检查点恢复 | 接入与 SRE |
+| [沙箱与证明](sandbox.md) | 信任级别、沙箱策略、Worker 能力、准入过滤与证明校验 | 安全与接入 |
 | [架构设计](architecture.md) | 分层、依赖规则、控制面与执行面边界、可靠性设计 | 架构与后端 |
 | [领域模型](domain-model.md) | 标识符、聚合边界、领域事件、错误语义 | 二次开发 |
 | [状态机](state-machine.md) | Workflow / Run / Node / Assignment 状态迁移与非法迁移 | 接入与排障 |
@@ -86,6 +91,8 @@ go run ./cmd/neoflow
 | [传输与消息](transport.md) | Transport 端口、Redis Streams、消费语义、恢复与控制消息 | 执行面接入 |
 | [部署](deployment.md) | 构建、镜像、Compose、GitHub Pages 与发布 | 运维 |
 | [运维手册](operations.md) | 探针、指标、日志、后台循环、故障处置、死信重放 | SRE |
+| [CLI 命令](cli.md) | serve / migrate / validate / outbox 参数与退出码 | 所有人 |
+| [配置参考](configuration.md) | YAML 结构、环境变量、优先级与校验约束 | 部署与运维 |
 | [路线图](roadmap.md) | 版本目标、已交付能力、退出条件与后续规划 | 所有人 |
 
 ## 契约与版本

@@ -29,11 +29,9 @@ const config: Config = {
       'classic',
       {
         docs: {
-          path: '..',
+          path: './docs',
           routeBasePath: 'docs',
           sidebarPath: './sidebars.ts',
-          include: ['**/*.md'],
-          exclude: ['website/**', 'internal/**'],
         },
         blog: false,
         theme: {

@@ -50,10 +50,12 @@
 - 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
 - Outbox 死信运维：`neoflow outbox list` 查看死信及最后错误，`neoflow outbox replay` 按 ID 或按上限批量把未发布死信重置为立即到期，支持重复执行且不影响已发布消息。
 - Outbox 投递指标：`GET /metrics` 以 Prometheus 文本格式暴露投递尝试、成功、重试与死信计数。
+- 官网功能详解：新增工作流定义、调度与派发、执行授权、恢复与对账、沙箱与证明、CLI 命令与配置参考页面。
+- 官网首页：新增运行架构分层图与设计目标指标带，明确 READY→ASSIGNED、Outbox 投递与 SAFE 恢复的 p95 目标（待压测校准）。
 
 ### Changed
 
-- 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，内容源保持 `docs/` 并排除 `website/` 与 `internal/`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
+- 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，公开内容迁至 `docs/website/docs`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
 - 官网导航重构：新增快速开始与分组侧边栏，文档总览补充能力矩阵、角色阅读路径与文档地图；落地页状态更新到 v0.3 控制面能力。
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
