@@ -122,6 +122,17 @@ func TestCheckpointRepositoryIntegration(t *testing.T) {
 	if loaded.Sequence != 1 || loaded.FencingToken != 7 || loaded.NodeExecutionID != node.ID {
 		t.Fatalf("loaded checkpoint = %+v", loaded)
 	}
+	var latest *recovery.Checkpoint
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+		latest = item
+		return err
+	}); err != nil {
+		t.Fatalf("LatestByNodeExecution() error = %v", err)
+	}
+	if latest.ID != checkpointID || latest.Sequence != 1 {
+		t.Fatalf("latest checkpoint = %+v", latest)
+	}
 
 	var ackType, ackTopic string
 	if err := pool.QueryRow(ctx,

@@ -846,6 +846,22 @@ func (r checkpointRepository) Get(_ context.Context, checkpointID string) (*reco
 	return item.Clone(), nil
 }
 
+func (r checkpointRepository) LatestByNodeExecution(_ context.Context, nodeExecutionID string) (*recovery.Checkpoint, error) {
+	var latest *recovery.Checkpoint
+	for _, item := range r.state.checkpoints {
+		if item.NodeExecutionID != nodeExecutionID {
+			continue
+		}
+		if latest == nil || item.Sequence > latest.Sequence {
+			latest = item
+		}
+	}
+	if latest == nil {
+		return nil, fmt.Errorf("%w: checkpoint for node execution %s", ports.ErrNotFound, nodeExecutionID)
+	}
+	return latest.Clone(), nil
+}
+
 func (r checkpointRepository) LatestByExecution(_ context.Context, executionID string) (*recovery.Checkpoint, error) {
 	var latest *recovery.Checkpoint
 	for _, item := range r.state.checkpoints {

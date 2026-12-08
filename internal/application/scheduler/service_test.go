@@ -16,6 +16,7 @@ import (
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/contracts"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
@@ -169,6 +170,70 @@ func TestDispatchOnceAssignsReadyNode(t *testing.T) {
 	}
 	if assigned != 0 {
 		t.Fatalf("second assigned = %d, want 0", assigned)
+	}
+}
+
+func TestDispatchCarriesRecoveryContext(t *testing.T) {
+	registry := testRegistry(t)
+	fx := newFixture(t, `[{
+		"advertisement_id": "ad-1",
+		"worker_id": "worker-1",
+		"worker_instance_id": "worker-instance-1",
+		"agent_id": "agent-noop",
+		"agent_version": "1.0.0",
+		"advertisement_version": 1,
+		"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],
+		"reported_at": "2026-12-03T00:00:00Z"
+	}]`)
+
+	checkpoint, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
+		ID: "checkpoint-1", ExecutionID: "execution-previous", AssignmentID: "assignment-previous",
+		NodeExecutionID: fx.run.Nodes[0].ID, RunID: fx.run.Run.ID, TenantID: "tenant-1",
+		WorkflowID: fx.run.Run.WorkflowID, FencingToken: 1, Sequence: 2, StateVersion: 4,
+		Resource:  json.RawMessage(`{"resource_id":"resource-1","resource_type":"OTHER"}`),
+		CreatedAt: fx.now, ReceivedAt: fx.now,
+	})
+	if err != nil {
+		t.Fatalf("NewCheckpoint() error = %v", err)
+	}
+	if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		return tx.Checkpoints().Create(ctx, checkpoint)
+	}); err != nil {
+		t.Fatalf("Create checkpoint error = %v", err)
+	}
+
+	if assigned, err := fx.scheduler.DispatchOnce(context.Background()); err != nil || assigned != 1 {
+		t.Fatalf("DispatchOnce() = %d, %v", assigned, err)
+	}
+	var payload []byte
+	for _, message := range fx.store.OutboxMessages() {
+		if message.Type == protocol.TypeExecutionAssign {
+			payload = message.Payload
+		}
+	}
+	if payload == nil {
+		t.Fatal("missing execution.assign outbox message")
+	}
+	var document struct {
+		Task struct {
+			RecoveryContext map[string]any `json:"recovery_context"`
+		} `json:"task"`
+	}
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatalf("decode dispatch: %v", err)
+	}
+	context := document.Task.RecoveryContext
+	if context["checkpoint_id"] != "checkpoint-1" || context["execution_id"] != "execution-previous" ||
+		context["assignment_id"] != "assignment-previous" ||
+		context["fencing_token"] != float64(1) || context["sequence"] != float64(2) {
+		t.Fatalf("recovery context = %+v", context)
+	}
+	var contractDocument map[string]any
+	if err := json.Unmarshal(payload, &contractDocument); err != nil {
+		t.Fatalf("decode contract dispatch: %v", err)
+	}
+	if err := registry.Validate(protocol.SchemaAssignmentDispatch, contractDocument); err != nil {
+		t.Fatalf("dispatch violates contract: %v", err)
 	}
 }
 

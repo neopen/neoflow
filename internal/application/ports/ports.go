@@ -165,6 +165,7 @@ type CheckpointRepository interface {
 	Create(ctx context.Context, item *recovery.Checkpoint) error
 	Get(ctx context.Context, checkpointID string) (*recovery.Checkpoint, error)
 	LatestByExecution(ctx context.Context, executionID string) (*recovery.Checkpoint, error)
+	LatestByNodeExecution(ctx context.Context, nodeExecutionID string) (*recovery.Checkpoint, error)
 }
 
 // RecoveryRepository 持久化恢复决策审计记录，按 request_id 幂等。

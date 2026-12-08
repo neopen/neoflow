@@ -56,6 +56,17 @@ func (r *checkpointRepository) LatestByExecution(ctx context.Context, executionI
 		 LIMIT 1`, executionID))
 }
 
+func (r *checkpointRepository) LatestByNodeExecution(ctx context.Context, nodeExecutionID string) (*recovery.Checkpoint, error) {
+	return scanCheckpoint(r.query.QueryRow(ctx,
+		`SELECT checkpoint_id, execution_id, assignment_id::text, node_execution_id::text,
+		        run_id::text, tenant_id, workflow_id::text, fencing_token, sequence,
+		        state_version, resource, created_at, received_at
+		 FROM execution_checkpoints
+		 WHERE node_execution_id = $1
+		 ORDER BY sequence DESC
+		 LIMIT 1`, nodeExecutionID))
+}
+
 func scanCheckpoint(row interface{ Scan(dest ...any) error }) (*recovery.Checkpoint, error) {
 	var (
 		item     recovery.Checkpoint

@@ -401,7 +401,11 @@ func (s *Service) dispatchInStore(ctx context.Context, store ports.Store, ready 
 	if node.Timeout > 0 {
 		taskTimeout = node.Timeout
 	}
-	payload, err := buildDispatch(record, node, currentRun, s.contractVersion, taskTimeout, now)
+	checkpoint, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+	if err != nil && !errors.Is(err, ports.ErrNotFound) {
+		return nil, false, err
+	}
+	payload, err := buildDispatch(record, node, currentRun, checkpoint, s.contractVersion, taskTimeout, now)
 	if err != nil {
 		return nil, false, err
 	}

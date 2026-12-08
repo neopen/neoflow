@@ -104,7 +104,7 @@ flowchart LR
 | 活动 Lease 过期回收 | v0.3 | 已交付 | 有重试额度退回 READY，额度耗尽终止运行；旧结果被拒绝 |
 | 执行超时最终化 | v0.3 | 已交付 | 迁移 0012 记录 started_at；RUNNING 运行按节点超时或默认超时置为 TIMED_OUT 并终止运行 |
 | 取消/暂停/恢复控制闭环 | v0.3 | 已交付 | CANCEL/PAUSE/RESUME 下发、ACK/result 跟踪；PAUSE 完成确认后进入 PAUSED；拒绝/失败/超时按 fail-closed 终止运行 |
-| Checkpoint 上报/确认 | v0.3 | 已交付 | 校验代际、租约、运行代际与单调序号；ACK 经 Outbox 定向回执；恢复上下文加载待补 |
+| Checkpoint 上报/确认 | v0.3 | 已交付 | 校验代际、租约、运行代际与单调序号；ACK 经 Outbox 定向回执；重排派发携带检查点恢复上下文 |
 | Recovery 请求/记录/安全决策 | v0.3 | 已交付 | 终态执行自动 ABORT；ReplaySafety=SAFE、次数未耗尽且有可用 Worker 时自动重排并返回新代际，其余转 MANUAL |
 | 实例心跳过期标记 | v0.3 | 已交付 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册后可恢复；实例恢复清单对账待补 |
 | Lease 续租 | v0.3 | 已交付 | 契约请求类型为 `execution.lease.renewal`（Unreleased）；按 renewal_id 幂等续期并返回 `execution.lease.renew` |
@@ -118,7 +118,7 @@ flowchart LR
 - 不能再把“PostgreSQL 迁移、YAML/DAG、注册、调度、Assignment、Redis Transport”列为未完成。
 - v0.2 控制面功能已落地：优先级/容量匹配、Assignment 接受超时、节点超时/基础重试与进度回传。
 - **v0.2 不能称为端到端闭环**：NeoTask 1.x 没有 NeoFlow consumer/reporter，真实执行面接入与两实例验证移至 v0.2.1；当前只能用契约兼容 Worker 替身验证。
-- v0.3 已提前交付沙箱、Outbox 重试、控制通道、活动租约回收、执行超时最终化、Checkpoint 上报/确认与 Recovery 记录/安全决策，但可靠执行主体仍未完成，且依赖 v0.2.1 与契约 0.3.0。
+- v0.3 已提前交付沙箱、Outbox 重试、控制通道、活动租约回收、执行超时最终化、Checkpoint 上报/确认与恢复上下文、Recovery 记录/安全决策，但可靠执行主体仍未完成，且依赖 v0.2.1 与契约 0.3.0。
 - 当前定义没有节点输入/输出，派发 `task_input` 为空，结果只回写状态；在 v0.4 补齐前，复杂 DAG、运行重放与生产诊断都不具备数据基础。
 - 契约 0.3.0 已覆盖 control fencing、checkpoint/recovery、artifact 引用与 worker/task 版本；运行输入/输出、Incident 与统一错误码仍留待后续版本，不得私扩通道。
 
@@ -215,7 +215,7 @@ flowchart LR
 
 ### 3.3 v0.3 可靠执行
 
-**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、控制通道、Checkpoint 上报/确认、Recovery 记录/ReplaySafety 自动重排、心跳超时对账与实例心跳过期标记已提前交付；实例恢复后的清单对账未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
+**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、控制通道、Checkpoint 上报/确认与恢复上下文、Recovery 记录/ReplaySafety 自动重排、心跳超时对账与实例心跳过期标记已提前交付；实例恢复后的清单对账未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
 
 **定位**：从“能跑通”进入“故障后可安全收敛”，并完成执行面控制通道。
 
@@ -227,7 +227,7 @@ flowchart LR
 - 取消/暂停/恢复控制通道：CANCEL/PAUSE/RESUME 下发与 ACK/结果跟踪已交付；暂停需执行面结果完成后进入 PAUSED；PAUSE/RESUME 拒绝、失败或超过生效截止时 fail-closed 终止运行。
 - 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配（心跳超时对账与 SAFE 自动重排已交付，实例恢复后的清单对账待补）。
 - Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果（已交付记录、ReplaySafety 与 MANUAL/ABORT/REQUEUE 决策；自动 RETRY 待补）。
-- Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（已交付引用上报/确认，恢复上下文加载待补）。
+- Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（引用上报/确认与重排恢复上下文已交付）。
 - Outbox 重试、退避、死信（已交付；死信查询/重放 CLI 与投递指标已交付）。
 - 实例健康状态与滞回；不健康实例停止接单；恢复通信后对账（心跳过期标记、停止派发与已接受授权对账已交付，实例恢复清单对账待补）。
 - 执行面安全基线：信任级别与沙箱策略透传、沙箱能力准入、无可用沙箱实例时 fail-closed、执行证明校验与审计。

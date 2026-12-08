@@ -107,7 +107,7 @@ func TestBuildDispatchCarriesSandboxPolicy(t *testing.T) {
 	node := &execution.NodeExecution{NodeID: "node-a", TaskType: "code"}
 	run := &execution.Run{ID: "run-1", WorkflowID: "workflow-1"}
 
-	payload, err := buildDispatch(record, node, run, "0.1.0", time.Minute, now)
+	payload, err := buildDispatch(record, node, run, nil, "0.1.0", time.Minute, now)
 	if err != nil {
 		t.Fatalf("buildDispatch() error = %v", err)
 	}
@@ -156,7 +156,7 @@ func TestBuildDispatchOmitsSandboxForTrustedTasks(t *testing.T) {
 	}
 	payload, err := buildDispatch(record, &execution.NodeExecution{NodeID: "node-a", TaskType: "code"}, &execution.Run{
 		ID: "run-1", WorkflowID: "workflow-1",
-	}, "0.1.0", time.Minute, now)
+	}, nil, "0.1.0", time.Minute, now)
 	if err != nil {
 		t.Fatalf("buildDispatch() error = %v", err)
 	}

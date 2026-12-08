@@ -21,7 +21,7 @@
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
-| Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
+| Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；重排派发携带检查点恢复上下文；生命周期未实现 |
 | Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT，SAFE 且有余量时自动重排，心跳超时授权自动对账，其余 MANUAL；实例恢复清单对账未实现 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；实例恢复清单对账待补 |
@@ -1531,7 +1531,7 @@ neoflow/
 
 ## Phase 10：Checkpoint Manager
 
-**状态**：部分实现。NF-104 ~ NF-106（引用、注册、校验）已交付；版本、生命周期与恢复上下文待补。
+**状态**：部分实现。NF-104 ~ NF-106（引用、注册、校验）与 NF-109（Recovery Context 下发）已交付；版本与生命周期待补。
 
 目标：管理 Checkpoint 引用及恢复上下文。
 

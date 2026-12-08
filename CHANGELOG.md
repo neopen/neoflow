@@ -39,7 +39,8 @@
 - 节点超时与基础重试：`timeout_ms`、`max_attempts`、`retry_backoff_ms` 进入定义与执行状态；执行失败在剩余次数内退回 READY 并按退避重新调度。
 - Assignment 接受超时扫描：超过 `accept_deadline_at` 未确认的授权置为 EXPIRED，节点退回 READY 重新匹配。
 - 执行进度：消费 `in:execution.progress`，运行视图返回百分比、阶段、消息与序号。
-- 检查点上报/确认：消费 `in:execution.checkpoint`，校验授权、租约、运行代际与单调序号；`execution_checkpoints` 持久化引用，确认经 Outbox 定向回执，重复上报返回相同结论或稳定拒绝错误码。
+- Checkpoint 上报/确认：消费 `in:execution.checkpoint`，校验授权、租约、运行代际与单调序号；`execution_checkpoints` 持久化引用，确认经 Outbox 定向回执，重复上报返回相同结论或稳定拒绝错误码。
+- 检查点恢复上下文：重排派发携带最近检查点引用（`task.recovery_context`），包含上一代执行/授权、代际、序号与资源引用，执行面据此恢复。
 - 恢复请求/决策：消费 `in:execution.recovery`，`recovery_records` 幂等记录请求、ReplaySafety 与审计；已终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时自动撤销旧授权、退回 READY 并创建新 Assignment/FencingToken，返回携带新代际的 `REQUEUE`，否则安全转 `MANUAL`，决策经 Outbox 定向下发。
 - 执行超时最终化：`node_executions.started_at` 记录开始时间；RUNNING 节点超过节点超时或默认超时后进入 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新计时。
 - 控制失败收口：control-request 携带 `apply_deadline_at`；PAUSE/RESUME 被拒绝、结果 FAILED 或超过生效截止时 fail-closed 终止运行并过期同运行的未终结控制请求。
