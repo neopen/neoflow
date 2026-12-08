@@ -44,6 +44,7 @@
 - 执行超时最终化：`node_executions.started_at` 记录开始时间；RUNNING 节点超过节点超时或默认超时后进入 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新计时。
 - 控制失败收口：control-request 携带 `apply_deadline_at`；PAUSE/RESUME 被拒绝、结果 FAILED 或超过生效截止时 fail-closed 终止运行并过期同运行的未终结控制请求。
 - 实例心跳过期：Worker 心跳过期后标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复。
+- 心跳超时对账：实例标记不可用后，对其仍处于 `ACCEPTED` 的授权逐条生成 `WORKER_UNREACHABLE` 恢复记录；Agent 声明 `SAFE` 且存在可用 Worker 时自动撤销旧授权并重排，否则转人工，重复对账幂等。
 - Lease 续租：消费 `in:execution.lease.renewal`，校验 lease、assignment、FencingToken 与 Worker；按 `renewal_id` 幂等延长租约，单次续期受最大窗口约束，`execution.lease.renew` 经 Outbox 定向回执。
 - 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
 - Outbox 死信运维：`neoflow outbox list` 查看死信及最后错误，`neoflow outbox replay` 按 ID 或按上限批量把未发布死信重置为立即到期，支持重复执行且不影响已发布消息。

@@ -56,6 +56,7 @@ type App struct {
 	execution     *executionapp.Service
 	control       *controlapp.Service
 	registry      *registryapp.Service
+	recovery      *recoveryapp.Service
 	publisher     *outboxapp.Publisher
 }
 
@@ -88,6 +89,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	var executionService *executionapp.Service
 	var controlService *controlapp.Service
 	var registryService *registryapp.Service
+	var recoveryService *recoveryapp.Service
 	var publisher *outboxapp.Publisher
 	if cfg.Database.DSN != "" {
 		pool, err = postgres.NewPool(ctx, cfg.Database.DSN, cfg.Database.MaxConns, cfg.Database.ConnectTimeout.Std())
@@ -114,8 +116,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			}
 			schedulerService = schedulerService.WithLogger(logger)
 
+			recoveryService, err = recoveryapp.NewService(transactor, idgen.UUIDv7{}, clock.System{}, schedulerService)
+			if err != nil {
+				pool.Close()
+				return nil, fmt.Errorf("create recovery service: %w", err)
+			}
+
 			var checker health.Checker
-			transport, checker, subscriptions, executionService, controlService, registryService, err = newTransport(cfg, logger, registry, transactor, schedulerService)
+			transport, checker, subscriptions, executionService, controlService, registryService, err = newTransport(
+				cfg, logger, registry, transactor, recoveryService)
 			if err != nil {
 				pool.Close()
 				return nil, err
@@ -174,11 +183,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		execution:     executionService,
 		control:       controlService,
 		registry:      registryService,
+		recovery:      recoveryService,
 		publisher:     publisher,
 	}, nil
 }
 
-func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor, scheduler *schedulerapp.Service) (ports.Transport, health.Checker, []subscription, *executionapp.Service, *controlapp.Service, *registryapp.Service, error) {
+func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor, recoveryService *recoveryapp.Service) (ports.Transport, health.Checker, []subscription, *executionapp.Service, *controlapp.Service, *registryapp.Service, error) {
 	redisCfg := cfg.Transport.Redis
 	client, err := redisstream.NewClient(redisCfg.URL, redisstream.ClientOptions{
 		PoolSize:     redisCfg.PoolSize,
@@ -240,11 +250,6 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		return nil, nil, nil, nil, nil, nil, err
 	}
 	controlHandler, err := controlmsg.NewHandler(controlService, registry, logger)
-	if err != nil {
-		_ = transport.Close(context.Background())
-		return nil, nil, nil, nil, nil, nil, err
-	}
-	recoveryService, err := recoveryapp.NewService(tx, idgen.UUIDv7{}, clock.System{}, scheduler)
 	if err != nil {
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, nil, nil, err
@@ -471,8 +476,24 @@ func (a *App) runWorkerExpiry(ctx context.Context) {
 				a.logger.Warn("worker health scan failed", "error", err)
 				continue
 			}
-			if expired > 0 {
-				a.logger.Warn("workers marked unavailable after heartbeat expiry", "count", expired)
+			if len(expired) == 0 {
+				continue
+			}
+			a.logger.Warn("workers marked unavailable after heartbeat expiry", "count", len(expired))
+			for _, workerInstanceID := range expired {
+				summary, err := a.recovery.ReconcileWorker(ctx, workerInstanceID)
+				if err != nil {
+					a.logger.Warn("worker reconciliation failed",
+						"worker_instance_id", workerInstanceID, "error", err)
+					continue
+				}
+				a.logger.Warn("worker reconciled after heartbeat expiry",
+					"worker_instance_id", workerInstanceID,
+					"assignments", summary.Assignments,
+					"requeued", summary.Requeued,
+					"manual", summary.Manual,
+					"aborted", summary.Aborted,
+					"failed", summary.Failed)
 			}
 		}
 	}

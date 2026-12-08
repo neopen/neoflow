@@ -68,6 +68,7 @@ docker logs neoflow 2>&1 | jq 'select(.duration_ms > 1000)'
 | 接受超时扫描失败 | 日志 `assignment expiry scan failed` | 检查数据库连接；恢复后自动继续扫描 |
 | 活动 Lease 过期扫描失败 | 日志 `lease expiry scan failed` | 检查数据库连接；恢复后自动继续扫描 |
 | 活动 Lease 过期 | 日志 `lease expired; node requeued` 或 `lease expired; node exhausted attempts` | 有重试额度节点自动退回 READY；额度耗尽则运行失败，需按恢复流程处理 |
+| 心跳过期 | 日志 `workers marked unavailable after heartbeat expiry` 与 `worker reconciled after heartbeat expiry` | 已接受授权按 ReplaySafety 自动重排或转人工；查看 `manual`/`failed` 计数与恢复记录 |
 | Outbox 投递失败 | 日志 `publish outbox message`；消息进入退避或 `dead_lettered_at` | 检查 Redis 与目标 Topic；修复后按 `next_attempt_at` 自动重试，死信需人工重放 |
 | 节点长期不就绪 | 节点 `PENDING`/`READY` 不推进 | 查看能力匹配、Worker 心跳与容量、`available_at` 是否已到 |
 | 执行证明校验失败 | 运行进入 `FAILED`，`rejection_code` 为 `SANDBOX_ATTESTATION_INVALID` | 检查 Worker 沙箱配置与策略摘要，禁止降级重试 |

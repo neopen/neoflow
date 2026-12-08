@@ -471,6 +471,58 @@ func TestHandleRecoveryRequestAutoRequeuesSafeAgent(t *testing.T) {
 	}
 }
 
+func TestReconcileWorkerRequeuesSafeAcceptedAssignment(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	worker := &registry.WorkerInstance{
+		WorkerInstanceID: fx.workerInstance, NeoTaskInstanceID: "neotask-1", WorkerID: "worker-1",
+		RuntimeVersion: "1.0.0", RegistrationID: "registration-1", RegistrationHash: "hash",
+		Status: registry.StatusUnavailable,
+		Advertisements: json.RawMessage(
+			`[{"agent_id":"agent-1","agent_version":"1.0.0","replay_safety":"SAFE"}]`),
+		RegisteredAt: now, LastHeartbeatAt: now, ExpiresAt: now.Add(-time.Minute),
+		Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Workers().Create(ctx, worker)
+	}); err != nil {
+		t.Fatalf("seed worker error = %v", err)
+	}
+	assigned := &assignment.Assignment{ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1"}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{},
+		stubDispatcher{available: true, assigned: assigned})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	summary, err := service.ReconcileWorker(ctx, fx.workerInstance)
+	if err != nil {
+		t.Fatalf("ReconcileWorker() error = %v", err)
+	}
+	if summary.Assignments != 1 || summary.Requeued != 1 || summary.Manual != 0 || summary.Failed != 0 {
+		t.Fatalf("summary = %+v", summary)
+	}
+	saved := loadRecovery(t, fx.store, "reconcile-"+fx.assignmentID)
+	if saved.Decision != recovery.DecisionRequeue || saved.Reason != "WORKER_UNREACHABLE" ||
+		saved.NewAssignmentID != "assignment-2" || saved.NewFencingToken != 8 {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+	decisions := outboxDecisions(t, fx.store)
+	if len(decisions) != 1 || decisions[0]["decision"] != string(recovery.DecisionRequeue) {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+
+	repeated, err := service.ReconcileWorker(ctx, fx.workerInstance)
+	if err != nil {
+		t.Fatalf("repeated ReconcileWorker() error = %v", err)
+	}
+	if repeated.Assignments != 0 || repeated.Requeued != 0 {
+		t.Fatalf("repeated summary = %+v", repeated)
+	}
+}
+
 func TestHandleRecoveryRequestAbortsTerminalExecution(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := context.Background()

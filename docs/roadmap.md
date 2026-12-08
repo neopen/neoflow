@@ -9,7 +9,7 @@
 ## 0. 结论摘要
 
 - 版本主线：`0.1 工程底座 + 基础 DAG → 0.2 控制面 MVP → 0.2.1 NeoTask 执行面接入 → 0.3 可靠执行 → 0.4 执行语义与运行历史 → 0.5 Alpha → 0.9 Beta → 1.0 GA → 1.x 规模化 → 2.0 可视化`。
-- 当前实现状态：v0.1 已交付；v0.2 控制面功能完成，但 **NeoTask 1.x 尚无 assignment/lease 适配器，真实执行面闭环未完成**；当前双实例闭环只能由契约兼容 Worker 替身验证。v0.3 的沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、Checkpoint 上报/确认、Recovery 记录/ReplaySafety 自动重排与实例心跳过期标记已提前交付；完整对账仍未完成。
+- 当前实现状态：v0.1 已交付；v0.2 控制面功能完成，但 **NeoTask 1.x 尚无 assignment/lease 适配器，真实执行面闭环未完成**；当前双实例闭环只能由契约兼容 Worker 替身验证。v0.3 的沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、Checkpoint 上报/确认、Recovery 记录/ReplaySafety 自动重排、心跳超时对账与实例心跳过期标记已提前交付；实例恢复后的清单对账仍未完成。
 - **跨面闭环是当前最大风险**：NeoTask 2.0「NeoFlow 执行面接入」仍处于后移状态；NeoFlow 的 v0.2 不能称为端到端完成。必须新增 v0.2.1 执行面接入，并把契约增量与跨仓集成测试作为版本退出条件。
 - **v0.4 是本次增补的关键版本**：补齐输入/输出、结果持久化、运行事件史、持久化定时器、Incident 与 Worker/任务版本兼容。没有这层，复杂 DAG、重放与生产诊断都缺乏数据基础。
 - 1.0 前必须通过四条硬门槛：崩溃一致性、执行语义完整性、运行可诊断性与跨面一致性（见第 10.1 节）。
@@ -106,7 +106,7 @@ flowchart LR
 | 取消/暂停/恢复控制闭环 | v0.3 | 已交付 | CANCEL/PAUSE/RESUME 下发、ACK/result 跟踪；PAUSE 完成确认后进入 PAUSED；拒绝/失败/超时按 fail-closed 终止运行 |
 | Checkpoint 上报/确认 | v0.3 | 已交付 | 校验代际、租约、运行代际与单调序号；ACK 经 Outbox 定向回执；恢复上下文加载待补 |
 | Recovery 请求/记录/安全决策 | v0.3 | 已交付 | 终态执行自动 ABORT；ReplaySafety=SAFE、次数未耗尽且有可用 Worker 时自动重排并返回新代际，其余转 MANUAL |
-| 实例心跳过期标记 | v0.3 | 已交付 | 过期实例标记 UNAVAILABLE 并停止新派发；重新注册后可恢复；完整对账待补 |
+| 实例心跳过期标记 | v0.3 | 已交付 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册后可恢复；实例恢复清单对账待补 |
 | Lease 续租 | v0.3 | 已交付 | 契约请求类型为 `execution.lease.renewal`（Unreleased）；按 renewal_id 幂等续期并返回 `execution.lease.renew` |
 | Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；死信查询/重放 CLI 已交付，投递指标待补 |
 | 公平调度、资源模型、配额与背压 | v0.9 | 未完成 | 当前仅静态优先级与活跃授权计数 |
@@ -215,7 +215,7 @@ flowchart LR
 
 ### 3.3 v0.3 可靠执行
 
-**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、控制通道、Checkpoint 上报/确认、Recovery 记录/ReplaySafety 自动重排与实例心跳过期标记已提前交付；完整对账未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
+**状态**：进行中。沙箱准入、执行证明、Outbox 重试/死信、活动 Lease 过期回收与续租、执行超时最终化、控制失败收口、控制通道、Checkpoint 上报/确认、Recovery 记录/ReplaySafety 自动重排、心跳超时对账与实例心跳过期标记已提前交付；实例恢复后的清单对账未完成。契约 0.3.0 已发布，剩余依赖 v0.2.1 的真实 NeoTask 接入。
 
 **定位**：从“能跑通”进入“故障后可安全收敛”，并完成执行面控制通道。
 
@@ -225,11 +225,11 @@ flowchart LR
 - FencingToken 数据库原子自增与并发代际校验。
 - Execution 完整状态机、取消、超时、最终化、结果校验：控制面执行超时扫描已交付，超时节点进入 `TIMED_OUT` 并终止运行；暂停期间不计时，恢复后重新开始计时。
 - 取消/暂停/恢复控制通道：CANCEL/PAUSE/RESUME 下发与 ACK/结果跟踪已交付；暂停需执行面结果完成后进入 PAUSED；PAUSE/RESUME 拒绝、失败或超过生效截止时 fail-closed 终止运行。
-- 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配（ReplaySafety=SAFE 的自动重排已交付，心跳超时对账待补）。
+- 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配（心跳超时对账与 SAFE 自动重排已交付，实例恢复后的清单对账待补）。
 - Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果（已交付记录、ReplaySafety 与 MANUAL/ABORT/REQUEUE 决策；自动 RETRY 待补）。
 - Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（已交付引用上报/确认，恢复上下文加载待补）。
 - Outbox 重试、退避、死信（已交付；死信查询/重放 CLI 已交付，投递指标待补）。
-- 实例健康状态与滞回；不健康实例停止接单；恢复通信后对账（心跳过期标记与停止派发已交付，完整对账待补）。
+- 实例健康状态与滞回；不健康实例停止接单；恢复通信后对账（心跳过期标记、停止派发与已接受授权对账已交付，实例恢复清单对账待补）。
 - 执行面安全基线：信任级别与沙箱策略透传、沙箱能力准入、无可用沙箱实例时 fail-closed、执行证明校验与审计。
 - 契约 0.3.0：checkpoint 上报/确认、recovery 决策/中止、control fencing、artifact 公告与统一错误码。
 

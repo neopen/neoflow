@@ -171,6 +171,18 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE assignments SET status = 'ACCEPTED' WHERE id = $1`, assignmentID); err != nil {
 		t.Fatalf("accept assignment: %v", err)
 	}
+	var acceptedByWorker []*assignment.Assignment
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Assignments().ListAcceptedByWorkerInstance(ctx, instance.WorkerInstanceID)
+		acceptedByWorker = items
+		return err
+	}); err != nil {
+		t.Fatalf("ListAcceptedByWorkerInstance() error = %v", err)
+	}
+	if len(acceptedByWorker) != 1 || acceptedByWorker[0].ID != assignmentID ||
+		acceptedByWorker[0].Lease.Status != assignment.LeaseActive {
+		t.Fatalf("accepted assignments for worker = %+v", acceptedByWorker)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE leases SET expires_at = $2 WHERE assignment_id = $1`,
 		assignmentID, time.Now().UTC().Add(-time.Minute)); err != nil {
 		t.Fatalf("expire lease: %v", err)

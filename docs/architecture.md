@@ -144,7 +144,7 @@ v0.2 功能已完成：
 
 后续版本，按 [development-plan.md](development-plan.md) 推进：
 
-- 自动恢复重排、完整对账与人工介入；Lease 续租、Checkpoint 上报/确认、Recovery 记录/安全决策、执行超时最终化、控制失败收口与实例心跳过期标记已交付。
+- 自动恢复重排、心跳超时对账与人工介入；Lease 续租、Checkpoint 上报/确认、Recovery 记录/安全决策、执行超时最终化、控制失败收口与实例心跳过期标记已交付。
 - Outbox 重试/退避/死信、健康状态滞回。
 - 指标、追踪、多租户配额、认证与 HA。
 

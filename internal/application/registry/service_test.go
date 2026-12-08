@@ -167,8 +167,8 @@ func TestExpireStaleWorkerMarksUnavailableAndRejoinRecovers(t *testing.T) {
 
 	fake.Set(instance.ExpiresAt.Add(time.Second))
 	expired, err := service.ExpireStaleWorkers(ctx, 10)
-	if err != nil || expired != 1 {
-		t.Fatalf("ExpireStaleWorkers() = %d, %v", expired, err)
+	if err != nil || len(expired) != 1 || expired[0] != instance.WorkerInstanceID {
+		t.Fatalf("ExpireStaleWorkers() = %v, %v", expired, err)
 	}
 	var marked *registry.WorkerInstance
 	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {

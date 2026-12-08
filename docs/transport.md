@@ -129,6 +129,7 @@ sequenceDiagram
 - **取消/暂停/恢复控制通道**：CANCEL/PAUSE/RESUME 指令携带 `apply_deadline_at`；ACK/结果写入 control_requests。PAUSE/RESUME 被拒绝、失败或超过生效截止时，控制面按 fail-closed 终止运行，避免停留在 PAUSING/RUNNING 不一致状态；PAUSE 结果完成后运行进入 PAUSED。
 - **Checkpoint 上报/确认**：`in:execution.checkpoint` 消费检查点引用，校验授权代际、租约、运行代际与单调序号；确认经 Outbox 定向回执，重复上报返回相同结论。稳定拒绝码：`EXECUTION_MISMATCH`、`FENCING_TOKEN_MISMATCH`、`ASSIGNMENT_NOT_ACTIVE`、`LEASE_EXPIRED`、`EXECUTION_NOT_RUNNING`、`CHECKPOINT_CONFLICT`、`CHECKPOINT_STALE`。
 - **Recovery 请求/决策**：`in:execution.recovery` 记录恢复请求、ReplaySafety 与审计记录；终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时撤销旧授权、退回 READY 并创建新 Assignment/FencingToken，返回携带新代际的 `REQUEUE`，否则安全转 `MANUAL`，决策经 Outbox 定向下发。恢复上下文加载待补。
+- **心跳超时对账**：Worker 心跳过期后标记 `UNAVAILABLE`，并对其已接受授权逐条发起 `WORKER_UNREACHABLE` 恢复决策；SAFE 且存在可用 Worker 时自动重排，其余转人工。请求标识由授权派生，重复对账复用既有记录。
 - **实例健康**：心跳过期后实例被标记为 `UNAVAILABLE` 并停止新派发；重新注册并上报新心跳后恢复。活动授权的清理仍由 Lease 过期扫描负责。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
 - **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。

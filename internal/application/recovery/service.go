@@ -358,6 +358,60 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 	return result, nil
 }
 
+// ReconcileSummary 汇总一次 Worker 失联对账的处理结果。
+type ReconcileSummary struct {
+	Assignments int
+	Requeued    int
+	Manual      int
+	Aborted     int
+	Failed      int
+}
+
+// ReconcileWorker 对心跳过期 Worker 的已接受授权逐条执行恢复决策。
+// 请求标识由授权派生，重复对账返回既有审计记录，不重复创建授权。
+func (s *Service) ReconcileWorker(ctx context.Context, workerInstanceID string) (ReconcileSummary, error) {
+	summary := ReconcileSummary{}
+	if workerInstanceID == "" {
+		return summary, fmt.Errorf("%w: worker instance id must not be empty", ports.ErrInvalidMessage)
+	}
+	var assignments []*assignment.Assignment
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Assignments().ListAcceptedByWorkerInstance(ctx, workerInstanceID)
+		assignments = items
+		return err
+	}); err != nil {
+		return summary, fmt.Errorf("list accepted assignments for worker %s: %w", workerInstanceID, err)
+	}
+
+	summary.Assignments = len(assignments)
+	now := s.clock.Now().UTC()
+	var failures []error
+	for _, record := range assignments {
+		result, err := s.HandleRecoveryRequest(ctx, RecoveryRequestInput{
+			RequestID: "reconcile-" + record.ID, ExecutionID: record.ExecutionID,
+			TaskID: record.TaskID, NodeExecutionID: record.NodeExecutionID,
+			AssignmentID: record.ID, WorkerInstanceID: workerInstanceID,
+			Reason: "WORKER_UNREACHABLE", Message: "worker heartbeat expired; reconciling accepted assignment",
+			ObservedAt: &now, RequestedAt: now,
+		})
+		if err != nil {
+			summary.Failed++
+			failures = append(failures, fmt.Errorf("reconcile assignment %s: %w", record.ID, err))
+			continue
+		}
+		switch result.Decision {
+		case recovery.DecisionRequeue:
+			summary.Requeued++
+		case recovery.DecisionManual:
+			summary.Manual++
+		case recovery.DecisionAbort:
+			summary.Aborted++
+		case recovery.DecisionRetry, recovery.DecisionFail:
+		}
+	}
+	return summary, errors.Join(failures...)
+}
+
 // replaySafety 从 Worker 能力声明中提取该 Agent 的重放安全级别。
 func (s *Service) replaySafety(ctx context.Context, store ports.Store, record *assignment.Assignment) (registry.ReplaySafety, error) {
 	worker, err := store.Workers().Get(ctx, record.WorkerInstanceID)

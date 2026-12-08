@@ -703,6 +703,22 @@ func (r assignmentRepository) ListAcceptedLeaseExpired(_ context.Context, now ti
 	return items, nil
 }
 
+func (r assignmentRepository) ListAcceptedByWorkerInstance(_ context.Context, workerInstanceID string) ([]*assignment.Assignment, error) {
+	items := make([]*assignment.Assignment, 0)
+	for _, item := range r.state.assignments {
+		if item.WorkerInstanceID == workerInstanceID && item.Status == assignment.StatusAccepted {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	return items, nil
+}
+
 func (r assignmentRepository) CountActiveByWorker(_ context.Context, workerInstanceID string) (int, error) {
 	count := 0
 	for _, item := range r.state.assignments {
