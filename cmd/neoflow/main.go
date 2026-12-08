@@ -39,8 +39,10 @@ func run(args []string) error {
 		return migrateDatabase()
 	case "validate":
 		return validateDefinition(os.Stdout, args[1:])
+	case "outbox":
+		return outboxCommand(os.Stdout, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q; supported commands: serve, migrate, validate", command)
+		return fmt.Errorf("unknown command %q; supported commands: serve, migrate, validate, outbox", command)
 	}
 }
 

@@ -204,6 +204,16 @@ go run ./cmd/neoflow
 
 `validate` prints a structured JSON report. Invalid definitions include stable `code` values in `issues` and exit non-zero, which makes it suitable for CI gates.
 
+### Inspect and replay dead-lettered Outbox messages
+
+```bash
+go run ./cmd/neoflow outbox list --limit 50
+go run ./cmd/neoflow outbox replay --ids 01J...,01K...
+go run ./cmd/neoflow outbox replay --all --limit 100
+```
+
+`outbox list` prints dead-lettered messages with attempts, dead-letter time, and the last delivery error. `outbox replay` resets the selected messages to due immediately with `attempts=0`; `--ids` and `--all` are mutually exclusive, and `--all` only replays up to `--limit`. Both commands require `NEOFLOW_DB_DSN` (or `database.dsn`).
+
 ### Validate a definition
 
 ```bash

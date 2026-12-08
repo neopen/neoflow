@@ -247,6 +247,57 @@ func (r outboxRepository) MarkDeadLettered(_ context.Context, id string, attempt
 	return nil
 }
 
+func (r outboxRepository) ListDeadLettered(_ context.Context, limit int) ([]ports.OutboxMessage, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	items := make([]ports.OutboxMessage, 0, limit)
+	for _, message := range r.state.outbox {
+		if _, published := r.state.published[message.ID]; published {
+			continue
+		}
+		if message.DeadLetteredAt == nil {
+			continue
+		}
+		message.Payload = append(json.RawMessage(nil), message.Payload...)
+		items = append(items, message)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if !items[i].DeadLetteredAt.Equal(*items[j].DeadLetteredAt) {
+			return items[i].DeadLetteredAt.Before(*items[j].DeadLetteredAt)
+		}
+		return items[i].ID < items[j].ID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (r outboxRepository) RequeueDeadLettered(_ context.Context, ids []string, now time.Time) (int, error) {
+	selected := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		selected[id] = struct{}{}
+	}
+	count := 0
+	for i := range r.state.outbox {
+		message := &r.state.outbox[i]
+		if _, ok := selected[message.ID]; !ok || message.DeadLetteredAt == nil {
+			continue
+		}
+		if _, published := r.state.published[message.ID]; published {
+			continue
+		}
+		next := now.UTC()
+		message.Attempts = 0
+		message.NextAttemptAt = &next
+		message.LastError = ""
+		message.DeadLetteredAt = nil
+		count++
+	}
+	return count, nil
+}
+
 type workerRepository struct {
 	state *state
 }

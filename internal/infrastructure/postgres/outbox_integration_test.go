@@ -81,6 +81,55 @@ func TestOutboxRepositoryRetryIntegration(t *testing.T) {
 	if !deadLettered {
 		t.Fatal("dead_lettered_at was not persisted")
 	}
+
+	var deadLetteredItems []ports.OutboxMessage
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Outbox().ListDeadLettered(ctx, 100)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.ID == messageID {
+				deadLetteredItems = append(deadLetteredItems, item)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ListDeadLettered() error = %v", err)
+	}
+	if len(deadLetteredItems) != 1 || deadLetteredItems[0].Attempts != 2 ||
+		deadLetteredItems[0].LastError != "still unavailable" {
+		t.Fatalf("dead-lettered items = %+v", deadLetteredItems)
+	}
+
+	requeuedAt := nextAttempt.Add(2 * time.Hour)
+	var requeued int
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		var err error
+		requeued, err = store.Outbox().RequeueDeadLettered(ctx, []string{messageID}, requeuedAt)
+		return err
+	}); err != nil {
+		t.Fatalf("RequeueDeadLettered() error = %v", err)
+	}
+	if requeued != 1 {
+		t.Fatalf("requeued = %d, want 1", requeued)
+	}
+	due = listDueOutbox(t, transactor, requeuedAt)
+	if len(due) != 1 || due[0].Attempts != 0 || due[0].LastError != "" ||
+		due[0].DeadLetteredAt != nil {
+		t.Fatalf("requeued message = %+v", due)
+	}
+
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		var err error
+		requeued, err = store.Outbox().RequeueDeadLettered(ctx, []string{messageID}, requeuedAt)
+		return err
+	}); err != nil {
+		t.Fatalf("second RequeueDeadLettered() error = %v", err)
+	}
+	if requeued != 0 {
+		t.Fatalf("second requeued = %d, want 0", requeued)
+	}
 }
 
 func listDueOutbox(t *testing.T, transactor *Transactor, now time.Time) []ports.OutboxMessage {

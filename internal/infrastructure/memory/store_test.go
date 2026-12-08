@@ -301,3 +301,97 @@ func TestOutboxReturnsCopy(t *testing.T) {
 		t.Errorf("outbox payload was mutated through returned copy: %s", again[0].Payload)
 	}
 }
+
+func TestOutboxDeadLetterListAndRequeue(t *testing.T) {
+	store := NewStore()
+	ctx := context.Background()
+	firstDead := memoryNow.Add(-time.Hour)
+	secondDead := memoryNow.Add(-30 * time.Minute)
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		for _, id := range []string{"evt-due", "evt-dead-2", "evt-dead-1", "evt-published"} {
+			if err := tx.Outbox().Append(ctx, ports.OutboxMessage{ID: id, Type: "workflow.updated"}); err != nil {
+				return err
+			}
+		}
+		if err := tx.Outbox().MarkDeadLettered(ctx, "evt-dead-1", 3, "first failure", firstDead); err != nil {
+			return err
+		}
+		if err := tx.Outbox().MarkDeadLettered(ctx, "evt-dead-2", 5, "second failure", secondDead); err != nil {
+			return err
+		}
+		if err := tx.Outbox().MarkPublished(ctx, "evt-published", memoryNow); err != nil {
+			return err
+		}
+		return tx.Outbox().MarkDeadLettered(ctx, "evt-published", 1, "ignored", memoryNow)
+	}); err != nil {
+		t.Fatalf("seed outbox error = %v", err)
+	}
+
+	var items []ports.OutboxMessage
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		list, err := tx.Outbox().ListDeadLettered(ctx, 10)
+		items = list
+		return err
+	}); err != nil {
+		t.Fatalf("ListDeadLettered() error = %v", err)
+	}
+	if len(items) != 2 || items[0].ID != "evt-dead-1" || items[1].ID != "evt-dead-2" {
+		t.Fatalf("dead-lettered items = %+v", items)
+	}
+	if items[0].Attempts != 3 || items[0].LastError != "first failure" ||
+		items[0].DeadLetteredAt == nil || !items[0].DeadLetteredAt.Equal(firstDead) {
+		t.Fatalf("first dead-lettered item = %+v", items[0])
+	}
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		list, err := tx.Outbox().ListDeadLettered(ctx, 1)
+		items = list
+		return err
+	}); err != nil {
+		t.Fatalf("ListDeadLettered(limit) error = %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "evt-dead-1" {
+		t.Fatalf("limited dead-lettered items = %+v", items)
+	}
+
+	requeuedAt := memoryNow.Add(time.Minute)
+	var count int
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		n, err := tx.Outbox().RequeueDeadLettered(ctx, []string{"evt-dead-1", "evt-missing", "evt-published"}, requeuedAt)
+		count = n
+		return err
+	}); err != nil {
+		t.Fatalf("RequeueDeadLettered() error = %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("requeued = %d, want 1", count)
+	}
+	var due []ports.OutboxMessage
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		list, err := tx.Outbox().ListDue(ctx, requeuedAt, 10)
+		due = list
+		return err
+	}); err != nil {
+		t.Fatalf("ListDue() error = %v", err)
+	}
+	var restored *ports.OutboxMessage
+	for i := range due {
+		if due[i].ID == "evt-dead-1" {
+			restored = &due[i]
+		}
+	}
+	if restored == nil || restored.Attempts != 0 || restored.LastError != "" ||
+		restored.DeadLetteredAt != nil || restored.NextAttemptAt == nil ||
+		!restored.NextAttemptAt.Equal(requeuedAt) {
+		t.Fatalf("restored message = %+v", restored)
+	}
+	if err := store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		n, err := tx.Outbox().RequeueDeadLettered(ctx, []string{"evt-dead-1"}, requeuedAt)
+		count = n
+		return err
+	}); err != nil {
+		t.Fatalf("second RequeueDeadLettered() error = %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("second requeued = %d, want 0", count)
+	}
+}

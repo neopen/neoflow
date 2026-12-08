@@ -46,6 +46,7 @@
 - 实例心跳过期：Worker 心跳过期后标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复。
 - Lease 续租：消费 `in:execution.lease.renewal`，校验 lease、assignment、FencingToken 与 Worker；按 `renewal_id` 幂等延长租约，单次续期受最大窗口约束，`execution.lease.renew` 经 Outbox 定向回执。
 - 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
+- Outbox 死信运维：`neoflow outbox list` 查看死信及最后错误，`neoflow outbox replay` 按 ID 或按上限批量把未发布死信重置为立即到期，支持重复执行且不影响已发布消息。
 
 ### Changed
 

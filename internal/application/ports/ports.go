@@ -92,6 +92,8 @@ type OutboxRepository interface {
 	MarkPublished(ctx context.Context, id string, publishedAt time.Time) error
 	MarkRetry(ctx context.Context, id string, attempts int, nextAttemptAt time.Time, lastError string) error
 	MarkDeadLettered(ctx context.Context, id string, attempts int, lastError string, at time.Time) error
+	ListDeadLettered(ctx context.Context, limit int) ([]OutboxMessage, error)
+	RequeueDeadLettered(ctx context.Context, ids []string, now time.Time) (int, error)
 }
 
 // WorkerRepository 持久化 NeoTask 运行时实例，按实例标识隔离查询。

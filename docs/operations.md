@@ -93,6 +93,23 @@ redis-cli XRANGE neoflow:production:dlq - + COUNT 20
 
 控制面后台循环均以 1 秒间隔运行：调度派发、Assignment 接受超时扫描、活动 Lease 过期扫描、Outbox 投递。循环失败只记录告警并下一轮重试，不退出进程。Outbox 单条失败按指数退避，超过上限进入死信，不阻断同批其他消息。
 
+### Outbox 死信人工重放
+
+先列出死信，确认失败原因与目标 Topic：
+
+```bash
+go run ./cmd/neoflow outbox list --limit 50
+```
+
+修复 Redis、Topic 或消息数据后，按消息 ID 重放，或按时间顺序批量重放：
+
+```bash
+go run ./cmd/neoflow outbox replay --ids <id-1>,<id-2>
+go run ./cmd/neoflow outbox replay --all --limit 100
+```
+
+重放会把 `attempts` 归零、`next_attempt_at` 置为当前时间并清空 `last_error` / `dead_lettered_at`，随后由 Outbox 投递循环按正常退避重新投递。重放只对未发布且仍处于死信状态的消息生效，重复执行返回 0；命令需要数据库 DSN，且不修改已发布消息。
+
 Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不要从 Redis 数据推导执行授权或任务状态。
 
 ## 5. 优雅关闭

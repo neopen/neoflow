@@ -108,7 +108,7 @@ flowchart LR
 | Recovery 请求/记录/安全决策 | v0.3 | 已交付 | 终态执行自动 ABORT；ReplaySafety=SAFE、次数未耗尽且有可用 Worker 时自动重排并返回新代际，其余转 MANUAL |
 | 实例心跳过期标记 | v0.3 | 已交付 | 过期实例标记 UNAVAILABLE 并停止新派发；重新注册后可恢复；完整对账待补 |
 | Lease 续租 | v0.3 | 已交付 | 契约请求类型为 `execution.lease.renewal`（Unreleased）；按 renewal_id 幂等续期并返回 `execution.lease.renew` |
-| Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；指标/重放工具待补 |
+| Outbox 重试、退避与死信 | v0.3 | 已交付 | 迁移 0008；单条失败不阻断同批；死信查询/重放 CLI 已交付，投递指标待补 |
 | 公平调度、资源模型、配额与背压 | v0.9 | 未完成 | 当前仅静态优先级与活跃授权计数 |
 | 身份、策略、OpenTelemetry 与 OpenAPI/SDK | v0.9 | 未完成 | 目前只信任网关注入的租户头 |
 | 对账与 HA 收口、Redis 缓存层 | v0.5 ~ v0.9 | 未完成 | 按路线图推进 |
@@ -228,7 +228,7 @@ flowchart LR
 - 恢复 V1：心跳超时 → 对账 → 判断 ReplaySafety → 安全场景重新分配（ReplaySafety=SAFE 的自动重排已交付，心跳超时对账待补）。
 - Recovery Record：原/新 Assignment、Lease、FencingToken、原因、结果（已交付记录、ReplaySafety 与 MANUAL/ABORT/REQUEUE 决策；自动 RETRY 待补）。
 - Checkpoint 引用注册与校验：校验授权代际、租约、运行代际与单调序号，确认经 Outbox 定向回执；与 NeoTask 本地 checkpoint 通过 bridge 映射，不复制两套状态（已交付引用上报/确认，恢复上下文加载待补）。
-- Outbox 重试、退避、死信（已交付；投递指标与重放工具待补）。
+- Outbox 重试、退避、死信（已交付；死信查询/重放 CLI 已交付，投递指标待补）。
 - 实例健康状态与滞回；不健康实例停止接单；恢复通信后对账（心跳过期标记与停止派发已交付，完整对账待补）。
 - 执行面安全基线：信任级别与沙箱策略透传、沙箱能力准入、无可用沙箱实例时 fail-closed、执行证明校验与审计。
 - 契约 0.3.0：checkpoint 上报/确认、recovery 决策/中止、control fencing、artifact 公告与统一错误码。
@@ -264,7 +264,7 @@ flowchart LR
 
 依赖与契约：
 
-- 先完成 v0.3 的 Checkpoint 恢复上下文、完整对账与 Outbox 重试/死信工具，否则事件史与定时器无法保证一致性。
+- 先完成 v0.3 的 Checkpoint 恢复上下文、完整对账与 Outbox 投递指标，否则事件史与定时器无法保证一致性。
 - 运行输入、结果、事件、Incident 与 Worker 版本字段必须先扩 Shared Contracts，再实现端点与表结构；不得在 NeoFlow 私扩跨服务字段。
 - 真实输入/输出与结果回传依赖 v0.2.1/v0.3 的 NeoTask bridge（Phase 25 NF-243/246/248）；控制面不能凭空生成执行结果。
 
@@ -1000,7 +1000,7 @@ flowchart TD
 3. 按第 10.1 节的四条硬门槛建立验收基线；不满足前不提升 1.0。
 4. 优先启动 v0.2.1：先完成 NeoTask bridge 最小闭环，再进入 v0.3 可靠执行；不得跳过真实执行面直接做复杂 DAG。
 5. 发布 Shared Contracts 0.3.0：补齐 checkpoint/recovery/control fencing/error-code/artifact 引用；NeoFlow 与 NeoTask 同步升级 profile 与 Fixture。
-6. 在 v0.3 补活动 Lease 过期扫描与取消/暂停控制通道；Outbox 重试已落地，补指标与死信重放；在 v0.4 补输入/输出、结果、事件史、定时器、Incident 与 Worker 版本。
+6. 在 v0.3 补活动 Lease 过期扫描与取消/暂停控制通道；Outbox 重试与死信重放已落地，补投递指标；在 v0.4 补输入/输出、结果、事件史、定时器、Incident 与 Worker 版本。
 7. 与 NeoTask 对齐 Redis Streams 键布局、消费组、心跳、执行版本与联调 Fixture；建立固定三仓版本的跨仓 CI。
 8. 按 AGENTS.md 单任务推进，不并行铺开多个 Phase。
 

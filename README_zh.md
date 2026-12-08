@@ -207,6 +207,16 @@ go run ./cmd/neoflow
 
 `validate` 输出结构化 JSON 报告；非法定义会带稳定 `code` 的 `issues` 并以非零码退出，适合作为 CI 门禁。
 
+### 查看与重放 Outbox 死信
+
+```bash
+go run ./cmd/neoflow outbox list --limit 50
+go run ./cmd/neoflow outbox replay --ids 01J...,01K...
+go run ./cmd/neoflow outbox replay --all --limit 100
+```
+
+`outbox list` 输出死信消息的尝试次数、进入死信时间与最后一次投递错误。`outbox replay` 把选中的消息重置为立即到期、`attempts=0`；`--ids` 与 `--all` 互斥，`--all` 仅重放 `--limit` 条以内的消息。两个命令都要求 `NEOFLOW_DB_DSN`（或 `database.dsn`）。
+
 ### 校验定义
 
 ```bash

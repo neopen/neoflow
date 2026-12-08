@@ -94,3 +94,47 @@ func (r *outboxRepository) MarkDeadLettered(ctx context.Context, id string, atte
 	}
 	return nil
 }
+
+func (r *outboxRepository) ListDeadLettered(ctx context.Context, limit int) ([]ports.OutboxMessage, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT id, type, topic, subject_type, subject_id, occurred_at, payload,
+		        attempts, next_attempt_at, last_error, dead_lettered_at
+		 FROM outbox_messages
+		 WHERE published_at IS NULL AND dead_lettered_at IS NOT NULL
+		 ORDER BY dead_lettered_at, id
+		 LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list dead-lettered outbox messages: %w", err)
+	}
+	defer rows.Close()
+
+	var items []ports.OutboxMessage
+	for rows.Next() {
+		var message ports.OutboxMessage
+		if err := rows.Scan(&message.ID, &message.Type, &message.Topic, &message.SubjectType,
+			&message.SubjectID, &message.OccurredAt, &message.Payload,
+			&message.Attempts, &message.NextAttemptAt, &message.LastError, &message.DeadLetteredAt); err != nil {
+			return nil, fmt.Errorf("scan dead-lettered outbox message: %w", err)
+		}
+		items = append(items, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list dead-lettered outbox messages: %w", err)
+	}
+	return items, nil
+}
+
+func (r *outboxRepository) RequeueDeadLettered(ctx context.Context, ids []string, now time.Time) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tag, err := r.query.Exec(ctx,
+		`UPDATE outbox_messages
+		 SET attempts = 0, next_attempt_at = $2, last_error = '', dead_lettered_at = NULL
+		 WHERE id = ANY($1) AND published_at IS NULL AND dead_lettered_at IS NOT NULL`,
+		ids, now.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("requeue dead-lettered outbox messages: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
