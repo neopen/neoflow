@@ -290,7 +290,7 @@ Redis 只能作为缓存或可重建的辅助设施，不能替代核心状态�
 每个任务必须按以下流程执行：
 
 1. 阅读 AGENTS.md。
-2. 阅读 docs/development-plan.md。
+2. 阅读 docs/internal/development-plan.md。
 3. 阅读当前任务要求。
 4. 检查当前仓库代码。
 5. 检查相关领域模型。

@@ -1,3 +1,8 @@
+---
+sidebar_label: 领域模型
+description: NeoFlow 标识符、聚合边界、领域事件与错误语义。
+---
+
 # 领域模型
 
 **版本**：v1.0  

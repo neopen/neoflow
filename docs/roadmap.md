@@ -1,10 +1,15 @@
+---
+sidebar_label: 路线图
+description: NeoFlow 版本演进、已交付能力、退出条件与 v0.2.1 至 v2.0 规划。
+---
+
 # NeoFlow 版本演进路线图
 
 **状态**：规划稿，待确认  
 **文档版本**：1.2（2026-12-05 增补 v0.2.1 跨面闭环与契约门禁）
 **契约基线**：HelpenX Shared Contracts 0.3.0  
 **执行接口**：HEPX-SC-INT-002  
-**关联文档**：[development-plan.md](development-plan.md)、[architecture.md](architecture.md)、[database.md](database.md)、[deployment.md](deployment.md)
+**关联文档**：`internal/development-plan.md`（内部）、[architecture.md](architecture.md)、[database.md](database.md)、[deployment.md](deployment.md)
 
 ## 0. 结论摘要
 
@@ -987,9 +992,9 @@ flowchart TD
 
 ## 13. 与现有文档关系
 
-- [development-plan.md](development-plan.md)：NF-000 ~ NF-240 的既有任务编号与阶段定义保持稳定；Phase 20 ~ Phase 25（NF-185 ~ NF-252）为 2026-12-05 增补，不重新编号既有任务。本文件提供版本映射。
-- [orchestrator-evolution.md](orchestrator-evolution.md)：早期“Redis 作为唯一状态权威”的独立编排服务草案，已被本路线图取代；Redis 仅保留传输/缓存角色。
-- [communication-protocol.md](communication-protocol.md)：已废弃的 Redis 专用草案，不作为实现依据。
+- `internal/development-plan.md`：NF-000 ~ NF-240 的既有任务编号与阶段定义保持稳定；Phase 20 ~ Phase 25（NF-185 ~ NF-252）为 2026-12-05 增补，不重新编号既有任务。本文件提供版本映射。
+- `internal/orchestrator-evolution.md`：早期“Redis 作为唯一状态权威”的独立编排服务草案，已被本路线图取代；Redis 仅保留传输/缓存角色。
+- `internal/communication-protocol.md`：已废弃的 Redis 专用草案，不作为实现依据。
 - [architecture.md](architecture.md)：分层与端口原则继续有效。
 - [database.md](database.md)：PostgreSQL 权威存储、Outbox 与并发控制继续有效。
 

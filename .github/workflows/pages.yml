@@ -5,12 +5,10 @@ on:
     branches: ["main"]
     paths:
       - docs/**
-      - website/**
       - .github/workflows/pages.yml
   pull_request:
     paths:
       - docs/**
-      - website/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -34,18 +32,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: docs/website/package-lock.json
 
       - name: Install dependencies
-        working-directory: website
+        working-directory: docs/website
         run: npm ci
 
       - name: Typecheck
-        working-directory: website
+        working-directory: docs/website
         run: npm run typecheck
 
       - name: Build site
-        working-directory: website
+        working-directory: docs/website
         env:
           DOCUSAURUS_SITE_URL: ${{ vars.DOCUSAURUS_SITE_URL || 'https://flow.helpenx.com' }}
           DOCUSAURUS_BASE_URL: ${{ vars.DOCUSAURUS_BASE_URL || '/' }}
@@ -54,7 +52,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: website/build
+          path: docs/website/build
 
   deploy:
     if: github.event_name != 'pull_request'

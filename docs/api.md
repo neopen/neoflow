@@ -1,3 +1,8 @@
+---
+sidebar_label: HTTP 接口
+description: NeoFlow HTTP API：探针、指标、Workflow Definition、运行生命周期、错误码与中间件行为。
+---
+
 # HTTP 接口
 
 **版本**：v1.2  
@@ -206,7 +211,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 
 ## 4. 规划中的外部 API
 
-以下分组来自 [development-plan.md](development-plan.md) 第 14 节。Workflow 定义管理与运行生命周期（启动、查询、取消、历史）已实现；其余操作实施时须继续完成细粒度授权与审计：
+以下分组来自内部实施计划的第 14 节。Workflow 定义管理与运行生命周期（启动、查询、取消、历史）已实现；其余操作实施时须继续完成细粒度授权与审计：
 
 - Run Inputs / Outputs：启动参数、输入快照、节点结果与 Artifact 引用（v0.4）。
 - Run History：运行事件时间线、状态重建与重放基础（v0.4）。

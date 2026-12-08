@@ -1,3 +1,8 @@
+---
+sidebar_label: 数据库设计
+description: PostgreSQL 权威状态、表结构、Outbox/Inbox、并发控制、迁移与后续数据模型。
+---
+
 # 数据库设计
 
 **版本**：v1.1

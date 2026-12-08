@@ -19,21 +19,21 @@ const features = [
   },
   {
     index: '03',
-    label: 'Source of truth',
-    title: '权威状态',
+    label: 'Execution authority',
+    title: '授权与代际',
     description:
-      'PostgreSQL 保存 Workflow、Execution 与控制状态。乐观并发和事务 Outbox 让状态与事件一起提交。',
+      '每次派发创建新的 Assignment、Lease 与 FencingToken。接受截止、续租、过期回收与旧代际拒绝都在控制面收口。',
   },
   {
     index: '04',
-    label: 'Transport-agnostic',
-    title: '可替换传输',
+    label: 'Safe recovery',
+    title: '安全恢复',
     description:
-      '业务只依赖 Transport 端口。Redis Streams 提供消费组、ACK、Pending 回收与死信流，也能平滑接入 MQ 或 RPC。',
+      '心跳失联先对账，再按 ReplaySafety 决策：SAFE 自动重排，其余转人工或中止。检查点恢复上下文随新任务下发。',
   },
 ];
 
-const meta = ['DAG orchestration', 'Execution authorization', 'State convergence'];
+const meta = ['DAG orchestration', 'Lease & Fencing', 'ReplaySafety', 'Outbox delivery'];
 
 export default function Home() {
   return (
@@ -51,7 +51,7 @@ export default function Home() {
             <h1 className={styles.title}>NeoFlow</h1>
             <p className={styles.lead}>
               面向长流程与多 Agent 的分布式工作流控制面。负责 Workflow 生命周期、DAG
-              编排、执行授权与状态收敛，通过共享契约驱动 NeoTask 执行面。
+              编排、执行授权、故障恢复与状态收敛，通过共享契约驱动 NeoTask 执行面。
             </p>
             <ul className={styles.meta}>
               {meta.map((item) => (
@@ -59,15 +59,12 @@ export default function Home() {
               ))}
             </ul>
             <div className={styles.actions}>
-              <Link className={styles.primaryAction} to="/docs">
-                阅读文档
+              <Link className={styles.primaryAction} to="/docs/quickstart">
+                快速开始
                 <span aria-hidden="true">→</span>
               </Link>
-              <Link
-                className={styles.secondaryAction}
-                href="https://github.com/neopen/neoflow"
-              >
-                GitHub
+              <Link className={styles.secondaryAction} to="/docs">
+                阅读文档
               </Link>
             </div>
           </div>
@@ -189,16 +186,21 @@ export default function Home() {
         <section className={styles.statusSection}>
           <div className={`container ${styles.statusPanel}`}>
             <div>
-              <p className={styles.kicker}>Status · v0.2</p>
-              <h2 className={styles.statusTitle}>控制面正在成形</h2>
+              <p className={styles.kicker}>Status · v0.3 control plane</p>
+              <h2 className={styles.statusTitle}>可靠执行的控制面已成形</h2>
               <p className={styles.statusLead}>
-                v0.1 已交付工程底座、定义管理与 DAG；v0.2 的 Redis Streams
-                传输、运行时注册与心跳已经可用。调度、Assignment 与租约恢复正在推进。
+                定义与调度、Assignment/Lease/Fencing、取消/暂停/恢复、超时重试、检查点、
+                ReplaySafety 恢复、心跳对账、Outbox 死信与基础指标均已可用。NeoTask 1.x
+                尚未接入 NeoFlow consumer/reporter，真实执行面闭环仍依赖契约兼容 Worker 验证。
               </p>
             </div>
             <div className={styles.statusLinks}>
+              <Link className={styles.statusLink} to="/docs/quickstart">
+                <span>本地运行</span>
+                <span aria-hidden="true">→</span>
+              </Link>
               <Link className={styles.statusLink} to="/docs/roadmap">
-                <span>查看路线图</span>
+                <span>版本与边界</span>
                 <span aria-hidden="true">→</span>
               </Link>
               <Link className={styles.statusLink} to="/docs/architecture">

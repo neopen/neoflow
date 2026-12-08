@@ -2,15 +2,15 @@
 
 Docusaurus site for the NeoFlow documentation and project homepage.
 
-- Content source: [`../docs`](../docs), excluding `development-plan.md`
+- Content source: [`..`](..), excluding `internal/` and `website/`
 - Landing page: `src/pages/index.tsx`
-- Deployment: [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) via GitHub Pages artifacts
+- Deployment: [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) via GitHub Pages artifacts
 
 ## Local development
 
 ```bash
-cd website
-npm install
+cd docs/website
+npm ci
 npm start        # http://localhost:3000/
 npm run build    # static output in build/
 npm run serve    # preview the production build

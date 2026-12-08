@@ -1,3 +1,8 @@
+---
+sidebar_label: 传输与消息
+description: NeoFlow Transport 端口、Redis Streams 布局、消费语义、执行控制、检查点与恢复消息。
+---
+
 # 传输层
 
 **版本**：v1.1  

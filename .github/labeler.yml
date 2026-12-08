@@ -48,7 +48,7 @@ documentation:
 # 官网
 website:
   - changed-files:
-      - any-glob-to-any-file: "website/**/*"
+      - any-glob-to-any-file: "docs/website/**/*"
 
 # CI/CD、构建与工程配置
 ci-cd:
@@ -67,8 +67,8 @@ dependencies:
       - any-glob-to-any-file:
           - "go.mod"
           - "go.sum"
-          - "website/package.json"
-          - "website/package-lock.json"
+          - "docs/website/package.json"
+          - "docs/website/package-lock.json"
 
 # 容器与本地编排
 docker:

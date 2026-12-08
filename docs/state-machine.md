@@ -1,3 +1,8 @@
+---
+sidebar_label: 状态机
+description: Workflow、Run、Node Execution 与 Assignment 的状态迁移、拒绝条件与建模步骤。
+---
+
 # 状态机
 
 **版本**：v1.1

@@ -1,3 +1,8 @@
+---
+sidebar_label: 架构设计
+description: NeoFlow 控制面分层、依赖规则、控制面与执行面边界、可靠性设计与扩展点。
+---
+
 # NeoFlow 架构说明
 
 **版本**：v1.0  
@@ -142,7 +147,7 @@ v0.2 功能已完成：
 - 执行进度回传。
 - 待执行：双实例闭环与 PostgreSQL/Redis 故障演练。
 
-后续版本，按 [development-plan.md](development-plan.md) 推进：
+后续版本按内部实施计划推进：
 
 - 自动恢复重排、心跳超时对账与人工介入；Lease 续租、Checkpoint 上报/确认与恢复上下文、Recovery 记录/安全决策、执行超时最终化、控制失败收口与实例心跳过期标记已交付。
 - Outbox 重试/退避/死信、健康状态滞回。

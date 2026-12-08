@@ -1,6 +1,6 @@
 # Contributing
 
-感谢参与 NeoFlow。提交前请先阅读 [AGENTS.md](AGENTS.md) 与 [docs/development-plan.md](docs/development-plan.md)。
+感谢参与 NeoFlow。提交前请先阅读 [AGENTS.md](AGENTS.md) 与 [docs/internal/development-plan.md](docs/internal/development-plan.md)。
 
 ## 环境准备
 

@@ -29,9 +29,11 @@ const config: Config = {
       'classic',
       {
         docs: {
-          path: '../docs',
+          path: '..',
           routeBasePath: 'docs',
           sidebarPath: './sidebars.ts',
+          include: ['**/*.md'],
+          exclude: ['website/**', 'internal/**'],
         },
         blog: false,
         theme: {
@@ -60,6 +62,11 @@ const config: Config = {
           label: '文档',
         },
         {
+          to: '/docs/quickstart',
+          label: '快速开始',
+          position: 'left',
+        },
+        {
           to: '/docs/roadmap',
           label: '路线图',
           position: 'left',
@@ -77,10 +84,12 @@ const config: Config = {
         {
           title: '文档',
           items: [
-            {label: '文档索引', to: '/docs'},
+            {label: '文档总览', to: '/docs'},
+            {label: '快速开始', to: '/docs/quickstart'},
             {label: '架构设计', to: '/docs/architecture'},
             {label: 'HTTP 接口', to: '/docs/api'},
             {label: '传输与消息', to: '/docs/transport'},
+            {label: '运维手册', to: '/docs/operations'},
           ],
         },
         {

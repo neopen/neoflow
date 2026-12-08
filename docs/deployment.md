@@ -1,3 +1,8 @@
+---
+sidebar_label: 部署
+description: NeoFlow 构建、容器镜像、Compose、环境变量、优雅关闭与发布流程。
+---
+
 # 部署
 
 **版本**：v1.0  
