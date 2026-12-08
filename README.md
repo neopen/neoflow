@@ -58,7 +58,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
 - **Instance health** — expired heartbeats mark a worker `UNAVAILABLE` and stop new dispatch; re-registration and a fresh heartbeat restore availability
 - **Inbox deduplication** — at-least-once delivery becomes effectively-once processing per message ID
-- **Operational readiness** — `/healthz`, `/readyz` (contracts, database, Redis), `/version`, structured JSON logs, and graceful shutdown
+- **Operational readiness** — `/healthz`, `/readyz` (contracts, database, Redis), `/version`, `/metrics`, structured JSON logs, and graceful shutdown
 - **Layered configuration** — defaults < YAML (`NEOFLOW_CONFIG`) < environment variables, with unknown-field rejection
 - **Production engineering** — distroless non-root image, Compose, GitHub Actions, CodeQL, Dependabot, GoReleaser, and contract validation
 
@@ -252,6 +252,7 @@ Tenant identity comes exclusively from the gateway-injected `X-NeoFlow-Tenant-ID
 | `GET` | `/healthz` | Liveness probe; returns 200 whenever the process can respond |
 | `GET` | `/readyz` | Readiness probe; aggregates contracts, database, and Redis checks |
 | `GET` | `/version` | Build information and loaded contract schema count |
+| `GET` | `/metrics` | Prometheus text metrics; currently Outbox publish attempts, successes, retries, and dead letters |
 | `POST` | `/v1/workflows` | Create a workflow and its first definition version |
 | `GET` | `/v1/workflows/{workflow_id}` | Get the current definition summary and projection |
 | `POST` | `/v1/workflows/{workflow_id}/definition-versions` | Publish a higher definition version |

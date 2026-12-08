@@ -18,7 +18,7 @@
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
 | Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
-| Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 已交付，投递指标待补 |
+| Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |

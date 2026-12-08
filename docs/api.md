@@ -81,6 +81,29 @@
 
 `version`、`commit`、`build_date` 由构建时 `-ldflags` 注入；本地 `go run` 为占位值。
 
+### GET /metrics
+
+以 Prometheus 文本格式暴露进程内指标，当前覆盖 Outbox 投递：
+
+```
+# HELP neoflow_outbox_publish_attempts_total Total Outbox messages handed to the transport.
+# TYPE neoflow_outbox_publish_attempts_total counter
+neoflow_outbox_publish_attempts_total 42
+# TYPE neoflow_outbox_publish_succeeded_total counter
+neoflow_outbox_publish_succeeded_total 39
+# TYPE neoflow_outbox_publish_retries_total counter
+neoflow_outbox_publish_retries_total 2
+# TYPE neoflow_outbox_publish_dead_lettered_total counter
+neoflow_outbox_publish_dead_lettered_total 1
+```
+
+- `attempts`：每次调用传输层投递计数，失败也算一次。
+- `succeeded`：成功标记为已发布的消息数。
+- `retries`：成功写入退避重试的消息数。
+- `dead_lettered`：达到最大尝试次数并进入死信的消息数。
+
+指标为进程内累计值，进程重启后归零；多副本部署时由 Prometheus 按实例聚合。
+
 ### Workflow Definition API
 
 请求与响应结构以 Shared Contracts `workflow` 领域（0.3.0）为准。定义文档以 YAML 文本传递，内部结构由 NeoFlow 定义文档规范约束。

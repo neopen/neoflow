@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	"github.com/neopen/neoflow/internal/platform/metrics"
 	"github.com/neopen/neoflow/internal/protocol"
 )
 
@@ -30,6 +31,7 @@ type Publisher struct {
 	batch       int
 	maxAttempts int
 	baseBackoff time.Duration
+	metrics     *metrics.Registry
 }
 
 // NewPublisher 构造 Outbox 投递器。
@@ -61,6 +63,12 @@ func (p *Publisher) WithRetry(maxAttempts int, baseBackoff time.Duration) *Publi
 	return p
 }
 
+// WithMetrics 注入共享指标注册表；未注入时不记录指标。
+func (p *Publisher) WithMetrics(registry *metrics.Registry) *Publisher {
+	p.metrics = registry
+	return p
+}
+
 // PublishOnce 投递一批到期事件；单条失败会安排退避或进入死信，不阻塞同批其他消息。
 func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 	now := p.clock.Now().UTC()
@@ -83,6 +91,9 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 		if topic == "" {
 			topic = protocol.TopicWorkflowEventsOut
 		}
+		if p.metrics != nil {
+			p.metrics.OutboxPublishAttempts.Inc()
+		}
 		publishErr := p.transport.Publish(ctx, topic, ports.Envelope{
 			MessageID: message.ID,
 			Type:      message.Type,
@@ -100,6 +111,9 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 				}); err != nil {
 					return published, fmt.Errorf("dead-letter outbox message %s: %w", message.ID, err)
 				}
+				if p.metrics != nil {
+					p.metrics.OutboxPublishDeadLettered.Inc()
+				}
 				continue
 			}
 			nextAttempt := now.Add(p.backoff(attempts))
@@ -108,12 +122,18 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 			}); err != nil {
 				return published, fmt.Errorf("schedule outbox message %s retry: %w", message.ID, err)
 			}
+			if p.metrics != nil {
+				p.metrics.OutboxPublishRetries.Inc()
+			}
 			continue
 		}
 		if err := p.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 			return store.Outbox().MarkPublished(ctx, message.ID, now)
 		}); err != nil {
 			return published, fmt.Errorf("mark outbox message %s published: %w", message.ID, err)
+		}
+		if p.metrics != nil {
+			p.metrics.OutboxPublishSucceeded.Inc()
 		}
 		published++
 	}

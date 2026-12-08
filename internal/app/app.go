@@ -38,6 +38,7 @@ import (
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
 	"github.com/neopen/neoflow/internal/platform/clock"
 	"github.com/neopen/neoflow/internal/platform/idgen"
+	platformmetrics "github.com/neopen/neoflow/internal/platform/metrics"
 	"github.com/neopen/neoflow/internal/protocol"
 	"github.com/neopen/neoflow/internal/version"
 )
@@ -79,6 +80,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		"schemas", registry.SchemaCount(),
 	)
 
+	metricsRegistry := platformmetrics.NewRegistry()
 	checkers := []health.Checker{contracts.NewRegistryChecker(registry)}
 
 	var pool *pgxpool.Pool
@@ -140,6 +142,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				pool.Close()
 				return nil, fmt.Errorf("create outbox publisher: %w", err)
 			}
+			publisher = publisher.WithMetrics(metricsRegistry)
 		}
 	} else {
 		if cfg.Transport.Redis.URL != "" {
@@ -165,6 +168,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			Workflows:     workflowAPI,
 			Runs:          runAPI,
 			ResolveTenant: api.HeaderTenantResolver(api.TenantHeader),
+			Metrics:       metricsRegistry,
 		}),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Std(),
 		ReadTimeout:       cfg.Server.ReadTimeout.Std(),

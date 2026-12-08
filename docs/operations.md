@@ -1,7 +1,7 @@
 # 运维手册
 
-**版本**：v1.1
-**适用**：v0.2 单控制面部署。指标、追踪与审计尚未实现。
+**版本**：v1.2
+**适用**：v0.3 单控制面部署。已提供基础 Prometheus 指标；分布式追踪与审计尚未实现。
 
 ## 1. 探针语义
 
@@ -13,12 +13,25 @@
 就绪检查项：
 
 - `contracts`：Schema 注册数量大于 0。
+
+## 2. 指标
+
+`GET /metrics` 以 Prometheus 文本格式输出进程内累计指标：
+
+| 指标 | 含义 |
+|---|---|
+| `neoflow_outbox_publish_attempts_total` | Outbox 消息交给传输层的次数，失败也计入 |
+| `neoflow_outbox_publish_succeeded_total` | 成功标记为已发布的消息数 |
+| `neoflow_outbox_publish_retries_total` | 写入退避重试的消息数 |
+| `neoflow_outbox_publish_dead_lettered_total` | 达到最大尝试次数并进入死信的消息数 |
+
+指标在进程重启后归零；多副本部署时按实例抓取后聚合。重试与死信持续增长时，结合 `worker reconciled after heartbeat expiry`、`publish outbox message` 日志与 `outbox list` 排查。
 - `database`：连接池 Ping，仅在配置 DSN 时存在。
 - `redis`：Redis Ping，仅在配置 `NEOFLOW_REDIS_URL` 时存在。
 
 不可用依赖不应导致进程退出；就绪失败只表示暂不接流量。Redis 不可达时注册/心跳消息暂时堆积在 Stream，恢复后由消费者继续拉取。
 
-## 2. 日志
+## 3. 日志
 
 输出为 stdout 上的 JSON，字段固定：
 
@@ -45,7 +58,7 @@ docker logs neoflow 2>&1 | jq 'select(.duration_ms > 1000)'
 
 日志不记录请求体、DSN 或凭据。新增日志时不得写入秘密材料。
 
-## 3. 启动失败排查
+## 4. 启动失败排查
 
 | 现象 | 可能原因 | 处理 |
 |---|---|---|
@@ -57,7 +70,7 @@ docker logs neoflow 2>&1 | jq 'select(.duration_ms > 1000)'
 
 启动失败属于快速失败设计，不做降级重试。
 
-## 4. 运行时故障
+## 5. 运行时故障
 
 | 场景 | 观察 | 处置 |
 |---|---|---|
@@ -113,7 +126,7 @@ go run ./cmd/neoflow outbox replay --all --limit 100
 
 Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不要从 Redis 数据推导执行授权或任务状态。
 
-## 5. 优雅关闭
+## 6. 优雅关闭
 
 发送 SIGTERM 后：
 
@@ -126,22 +139,22 @@ Redis 只承担传输与缓存，权威状态始终以 PostgreSQL 为准；不�
 
 编排系统的 termination grace period 必须大于关闭超时，例如关闭 10s 时设置宽限期 30s。若关闭时仍有未提交事务，消息不会被标记为已处理，重启后会重投并依赖 Inbox 去重。
 
-## 6. 配置变更
+## 7. 配置变更
 
 - 修改环境变量或 YAML 后必须重启进程，当前不支持热加载。
 - 变更契约目录内容同样需要重启，Registry 在启动时一次性加载。
 - 生产变更前先在预发验证 `/readyz` 与 `/version` 的 `contract_schemas` 数量。
 
-## 7. 升级与回滚
+## 8. 升级与回滚
 
 1. 构建带版本号的镜像，确认 `/version` 输出正确。
 2. 单实例部署直接替换容器；数据库迁移必须先执行向后兼容迁移，再滚动应用。
 3. 回滚使用上一版本镜像；若已执行不可逆迁移，需按迁移预案处理。
 
-## 8. 当前可观测性缺口
+## 9. 当前可观测性缺口
 
-- 无 Prometheus 指标：无法直接观察请求量、就绪失败次数、Outbox 积压、重试次数与死信数量。
+- 指标覆盖有限：仅 Outbox 投递计数，缺少请求量、就绪失败次数、调度/恢复/消费组积压等指标。
 - 无分布式追踪：跨 NeoFlow / NeoTask 的链路无法关联。
 - 无审计日志：状态变更审计依赖未来的 `audit_logs`。
 
-以上在 Phase 16 落地。在此之前，排障以结构化日志与探针为主要依据。
+以上在 Phase 16 落地。在此之前，排障以结构化日志、探针与基础指标为主要依据。

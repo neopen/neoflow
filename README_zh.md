@@ -61,7 +61,7 @@
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **实例健康** — 心跳过期后实例标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
-- **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、结构化 JSON 日志与优雅关闭
+- **运维就绪** — `/healthz`、`/readyz`（契约、数据库、Redis）、`/version`、`/metrics`、结构化 JSON 日志与优雅关闭
 - **分层配置** — 默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量，未知字段启动即失败
 - **工程化** — distroless 非 root 镜像、Compose、GitHub Actions、CodeQL、Dependabot、GoReleaser 与契约校验
 
@@ -255,6 +255,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `GET` | `/healthz` | 存活探针；进程可响应即返回 200 |
 | `GET` | `/readyz` | 就绪探针；聚合契约、数据库与 Redis 检查 |
 | `GET` | `/version` | 构建信息与已加载 Schema 数量 |
+| `GET` | `/metrics` | Prometheus 文本指标；当前包含 Outbox 投递尝试、成功、重试与死信计数 |
 | `POST` | `/v1/workflows` | 创建工作流及首个定义版本 |
 | `GET` | `/v1/workflows/{workflow_id}` | 查询当前定义摘要与投影 |
 | `POST` | `/v1/workflows/{workflow_id}/definition-versions` | 发布更高版本定义 |

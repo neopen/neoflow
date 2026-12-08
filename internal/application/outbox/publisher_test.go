@@ -15,6 +15,7 @@ import (
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/infrastructure/memory"
 	"github.com/neopen/neoflow/internal/platform/clock"
+	"github.com/neopen/neoflow/internal/platform/metrics"
 	"github.com/neopen/neoflow/internal/protocol"
 )
 
@@ -83,16 +84,24 @@ func TestPublishOnce(t *testing.T) {
 	}
 
 	transport := &stubTransport{}
+	registry := metrics.NewRegistry()
 	publisher, err := NewPublisher(store, transport, clock.System{}, 10)
 	if err != nil {
 		t.Fatalf("NewPublisher() error = %v", err)
 	}
+	publisher.WithMetrics(registry)
 	published, err := publisher.PublishOnce(context.Background())
 	if err != nil {
 		t.Fatalf("PublishOnce() error = %v", err)
 	}
 	if published != 2 {
 		t.Fatalf("published = %d, want 2", published)
+	}
+	if registry.OutboxPublishAttempts.Value() != 2 || registry.OutboxPublishSucceeded.Value() != 2 ||
+		registry.OutboxPublishRetries.Value() != 0 || registry.OutboxPublishDeadLettered.Value() != 0 {
+		t.Fatalf("metrics = attempts %d, succeeded %d, retries %d, dead-lettered %d",
+			registry.OutboxPublishAttempts.Value(), registry.OutboxPublishSucceeded.Value(),
+			registry.OutboxPublishRetries.Value(), registry.OutboxPublishDeadLettered.Value())
 	}
 	if len(transport.published) != 2 {
 		t.Fatalf("transport published = %d, want 2", len(transport.published))
@@ -131,10 +140,12 @@ func TestPublishRetriesAfterTransportFailure(t *testing.T) {
 
 	transport := &stubTransport{failOnce: true}
 	fakeClock := &stubClock{now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	registry := metrics.NewRegistry()
 	publisher, err := NewPublisher(store, transport, fakeClock, 10)
 	if err != nil {
 		t.Fatalf("NewPublisher() error = %v", err)
 	}
+	publisher.WithMetrics(registry)
 	if _, err := publisher.PublishOnce(context.Background()); err == nil {
 		t.Fatal("expected first publish to fail")
 	}
@@ -145,6 +156,12 @@ func TestPublishRetriesAfterTransportFailure(t *testing.T) {
 	}
 	if published != 1 || len(transport.published) != 1 {
 		t.Fatalf("published = %d, transport = %d", published, len(transport.published))
+	}
+	if registry.OutboxPublishAttempts.Value() != 2 || registry.OutboxPublishSucceeded.Value() != 1 ||
+		registry.OutboxPublishRetries.Value() != 1 || registry.OutboxPublishDeadLettered.Value() != 0 {
+		t.Fatalf("metrics = attempts %d, succeeded %d, retries %d, dead-lettered %d",
+			registry.OutboxPublishAttempts.Value(), registry.OutboxPublishSucceeded.Value(),
+			registry.OutboxPublishRetries.Value(), registry.OutboxPublishDeadLettered.Value())
 	}
 }
 
@@ -162,11 +179,12 @@ func TestPublishDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	fakeClock := &stubClock{now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	registry := metrics.NewRegistry()
 	publisher, err := NewPublisher(store, &stubTransport{failAlways: true}, fakeClock, 10)
 	if err != nil {
 		t.Fatalf("NewPublisher() error = %v", err)
 	}
-	publisher.WithRetry(2, time.Second)
+	publisher.WithRetry(2, time.Second).WithMetrics(registry)
 
 	if _, err := publisher.PublishOnce(context.Background()); err == nil {
 		t.Fatal("expected first publish to fail")
@@ -186,5 +204,11 @@ func TestPublishDeadLettersAfterMaxAttempts(t *testing.T) {
 	published, err := publisher.PublishOnce(context.Background())
 	if err != nil || published != 0 {
 		t.Fatalf("dead-lettered publish = %d, %v; want 0, nil", published, err)
+	}
+	if registry.OutboxPublishAttempts.Value() != 2 || registry.OutboxPublishSucceeded.Value() != 0 ||
+		registry.OutboxPublishRetries.Value() != 1 || registry.OutboxPublishDeadLettered.Value() != 1 {
+		t.Fatalf("metrics = attempts %d, succeeded %d, retries %d, dead-lettered %d",
+			registry.OutboxPublishAttempts.Value(), registry.OutboxPublishSucceeded.Value(),
+			registry.OutboxPublishRetries.Value(), registry.OutboxPublishDeadLettered.Value())
 	}
 }

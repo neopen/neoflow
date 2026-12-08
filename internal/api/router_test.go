@@ -12,10 +12,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/neopen/neoflow/internal/health"
+	"github.com/neopen/neoflow/internal/platform/metrics"
 	"github.com/neopen/neoflow/internal/version"
 )
 
@@ -34,6 +36,7 @@ func newTestRouter(err error) http.Handler {
 		Health:        health.New(time.Second, stubChecker{name: "database", err: err}),
 		Version:       version.Info{Version: "test", Commit: "abc", BuildDate: "2026-12-02"},
 		ContractCount: 90,
+		Metrics:       metrics.NewRegistry(),
 	})
 }
 
@@ -91,6 +94,23 @@ func TestVersionReportsContractCount(t *testing.T) {
 	}
 	if body.Version != "test" || body.Contracts != 90 {
 		t.Errorf("unexpected body: %+v", body)
+	}
+}
+
+func TestMetricsExposesOutboxCounters(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newTestRouter(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/plain") {
+		t.Fatalf("content type = %q", contentType)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "neoflow_outbox_publish_attempts_total 0") ||
+		!strings.Contains(body, "neoflow_outbox_publish_dead_lettered_total 0") {
+		t.Fatalf("metrics body = %s", body)
 	}
 }
 
