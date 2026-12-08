@@ -19,16 +19,16 @@
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
 | Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；指标与死信重放工具待补 |
-| 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租未实现 |
+| 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；恢复上下文与生命周期未实现 |
-| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011；记录恢复请求与审计；终态 ABORT，其余 MANUAL；自动重排、ReplaySafety 与对账未实现 |
+| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT，SAFE 且有余量时自动重排，其余 MANUAL；对账未实现 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；重新注册/心跳恢复；完整对账待补 |
 | Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录） | 未开始 | 恢复重排、Human Interaction、Reconciliation、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录与自动重排） | 未开始 | 对账、Human Interaction、Reconciliation、HA、生产观测 |
 
 ---
 
@@ -1498,7 +1498,7 @@ neoflow/
 
 ## Phase 9：Recovery Manager
 
-**状态**：部分实现。NF-091（Recovery Record）与 NF-098（安全默认决策）已交付；故障检测、对账、ReplaySafety 与自动重排待补。
+**状态**：部分实现。NF-091（Recovery Record）、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）与 NF-101（Recovery Scheduling）已交付；故障检测与对账待补。
 
 目标：实现执行故障检测、状态对账和恢复决策。
 
