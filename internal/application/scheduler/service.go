@@ -216,125 +216,211 @@ type candidate struct {
 func (s *Service) dispatch(ctx context.Context, ready *execution.NodeExecution, target *candidate, now time.Time) (bool, error) {
 	var created bool
 	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
-		node, err := store.Nodes().Get(ctx, ready.ID)
-		if err != nil {
-			return err
-		}
-		if node.State != execution.NodeReady {
-			return nil
-		}
-		currentRun, err := store.Runs().GetByID(ctx, node.RunID)
-		if err != nil {
-			return err
-		}
-		if currentRun.State != execution.RunRunning {
-			return nil
-		}
-		worker, err := store.Workers().Get(ctx, target.instance.WorkerInstanceID)
-		if err != nil {
-			return err
-		}
-		if worker.Status != registry.StatusReady && worker.Status != registry.StatusBusy {
-			return nil
-		}
-		if worker.LastHeartbeatAt.IsZero() || !worker.ExpiresAt.After(now) {
-			return nil
-		}
-
-		expectedRevision := node.Revision
-		if err := node.TransitionTo(execution.NodeRunning, now); err != nil {
-			return err
-		}
-		node.Attempt++
-		fencingToken, err := store.FencingTokens().Next(ctx, node.ID)
-		if err != nil {
-			return err
-		}
-		node.FencingToken = fencingToken
-		if err := store.Nodes().Update(ctx, node, expectedRevision); err != nil {
-			if errors.Is(err, ports.ErrRevisionConflict) {
-				return nil
-			}
-			return err
-		}
-
-		assignmentID, err := s.ids.New()
-		if err != nil {
-			return fmt.Errorf("generate assignment id: %w", err)
-		}
-		taskID, err := s.ids.New()
-		if err != nil {
-			return fmt.Errorf("generate task id: %w", err)
-		}
-		executionID, err := s.ids.New()
-		if err != nil {
-			return fmt.Errorf("generate execution id: %w", err)
-		}
-		leaseID, err := s.ids.New()
-		if err != nil {
-			return fmt.Errorf("generate lease id: %w", err)
-		}
-
-		record, err := assignment.New(assignment.NewParams{
-			ID:                assignmentID,
-			TenantID:          currentRun.TenantID,
-			WorkflowID:        currentRun.WorkflowID,
-			RunID:             currentRun.ID,
-			NodeExecutionID:   node.ID,
-			NodeID:            node.NodeID,
-			TaskID:            taskID,
-			ExecutionID:       executionID,
-			AgentID:           target.agentID,
-			AgentVersion:      target.agentVersion,
-			ExecutionTrust:    node.ExecutionTrust,
-			SandboxPolicy:     node.SandboxPolicy,
-			WorkerID:          worker.WorkerID,
-			WorkerInstanceID:  worker.WorkerInstanceID,
-			NeoTaskInstanceID: worker.NeoTaskInstanceID,
-			Attempt:           node.Attempt,
-			FencingToken:      node.FencingToken,
-			LeaseID:           leaseID,
-			DispatchedAt:      now,
-			AcceptDeadlineAt:  now.Add(s.options.AcceptTimeout),
-			LeaseExpiresAt:    now.Add(s.options.LeaseTTL),
-		})
-		if err != nil {
-			return err
-		}
-		if err := store.Assignments().Create(ctx, record); err != nil {
-			return err
-		}
-
-		taskTimeout := s.options.TaskTimeout
-		if node.Timeout > 0 {
-			taskTimeout = node.Timeout
-		}
-		payload, err := buildDispatch(record, node, currentRun, s.contractVersion, taskTimeout, now)
-		if err != nil {
-			return err
-		}
-		eventID, err := s.ids.New()
-		if err != nil {
-			return fmt.Errorf("generate outbox id: %w", err)
-		}
-		if err := store.Outbox().Append(ctx, ports.OutboxMessage{
-			ID:          eventID,
-			Type:        protocol.TypeExecutionAssign,
-			Topic:       protocol.TopicExecutionAssignPrefix + worker.WorkerInstanceID,
-			SubjectType: assignmentSubjectType,
-			SubjectID:   record.ID,
-			OccurredAt:  now,
-			Payload:     payload,
-		}); err != nil {
-			return err
-		}
-		created = true
-		return nil
+		var dispatchErr error
+		_, created, dispatchErr = s.dispatchInStore(ctx, store, ready, target, now)
+		return dispatchErr
 	})
 	if err != nil {
 		return false, fmt.Errorf("dispatch node %s: %w", ready.NodeID, err)
 	}
 	return created, nil
+}
+
+// HasDispatchCandidate 判断指定节点当前是否存在可用 Worker，不改变节点状态。
+// 节点可以仍处于 RUNNING，供恢复重排预检使用；excludeAssignmentID 用于扣除将被撤销的旧授权。
+func (s *Service) HasDispatchCandidate(ctx context.Context, store ports.Store, nodeExecutionID, excludeAssignmentID string) (bool, error) {
+	now := s.clock.Now().UTC()
+	node, err := store.Nodes().Get(ctx, nodeExecutionID)
+	if err != nil {
+		return false, err
+	}
+	if node.State.Terminal() {
+		return false, nil
+	}
+	run, err := store.Runs().GetByID(ctx, node.RunID)
+	if err != nil {
+		return false, err
+	}
+	if run.State != execution.RunRunning {
+		return false, nil
+	}
+	target, err := s.selectDispatchTarget(ctx, store, node, now, excludeAssignmentID)
+	if err != nil {
+		return false, err
+	}
+	return target != nil, nil
+}
+
+// DispatchNodeInStore 在调用方事务内为指定 READY 节点派发授权。
+func (s *Service) DispatchNodeInStore(ctx context.Context, store ports.Store, nodeExecutionID string) (*assignment.Assignment, bool, error) {
+	now := s.clock.Now().UTC()
+	node, err := store.Nodes().Get(ctx, nodeExecutionID)
+	if err != nil {
+		return nil, false, err
+	}
+	if node.State != execution.NodeReady {
+		return nil, false, nil
+	}
+	run, err := store.Runs().GetByID(ctx, node.RunID)
+	if err != nil {
+		return nil, false, err
+	}
+	if run.State != execution.RunRunning {
+		return nil, false, nil
+	}
+	target, err := s.selectDispatchTarget(ctx, store, node, now, "")
+	if err != nil {
+		return nil, false, err
+	}
+	if target == nil {
+		return nil, false, nil
+	}
+	return s.dispatchInStore(ctx, store, node, target, now)
+}
+
+func (s *Service) selectDispatchTarget(ctx context.Context, store ports.Store, node *execution.NodeExecution, now time.Time, excludeAssignmentID string) (*candidate, error) {
+	workers, err := s.activeWorkers(ctx, store, now)
+	if err != nil {
+		return nil, err
+	}
+	excludeWorker := ""
+	if excludeAssignmentID != "" {
+		record, err := store.Assignments().Get(ctx, excludeAssignmentID)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return nil, err
+		}
+		if record != nil && record.Active() {
+			excludeWorker = record.WorkerInstanceID
+		}
+	}
+	counts := make(map[string]int, len(workers))
+	for _, worker := range workers {
+		count, err := store.Assignments().CountActiveByWorker(ctx, worker.WorkerInstanceID)
+		if err != nil {
+			return nil, err
+		}
+		if worker.WorkerInstanceID == excludeWorker && count > 0 {
+			count--
+		}
+		counts[worker.WorkerInstanceID] = count
+	}
+	return selectWorker(workers, counts, node, s.options.MaxExecutionsPerWorker), nil
+}
+
+func (s *Service) dispatchInStore(ctx context.Context, store ports.Store, ready *execution.NodeExecution, target *candidate, now time.Time) (*assignment.Assignment, bool, error) {
+	node, err := store.Nodes().Get(ctx, ready.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if node.State != execution.NodeReady {
+		return nil, false, nil
+	}
+	currentRun, err := store.Runs().GetByID(ctx, node.RunID)
+	if err != nil {
+		return nil, false, err
+	}
+	if currentRun.State != execution.RunRunning {
+		return nil, false, nil
+	}
+	worker, err := store.Workers().Get(ctx, target.instance.WorkerInstanceID)
+	if err != nil {
+		return nil, false, err
+	}
+	if worker.Status != registry.StatusReady && worker.Status != registry.StatusBusy {
+		return nil, false, nil
+	}
+	if worker.LastHeartbeatAt.IsZero() || !worker.ExpiresAt.After(now) {
+		return nil, false, nil
+	}
+
+	expectedRevision := node.Revision
+	if err := node.TransitionTo(execution.NodeRunning, now); err != nil {
+		return nil, false, err
+	}
+	node.Attempt++
+	fencingToken, err := store.FencingTokens().Next(ctx, node.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	node.FencingToken = fencingToken
+	if err := store.Nodes().Update(ctx, node, expectedRevision); err != nil {
+		if errors.Is(err, ports.ErrRevisionConflict) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	assignmentID, err := s.ids.New()
+	if err != nil {
+		return nil, false, fmt.Errorf("generate assignment id: %w", err)
+	}
+	taskID, err := s.ids.New()
+	if err != nil {
+		return nil, false, fmt.Errorf("generate task id: %w", err)
+	}
+	executionID, err := s.ids.New()
+	if err != nil {
+		return nil, false, fmt.Errorf("generate execution id: %w", err)
+	}
+	leaseID, err := s.ids.New()
+	if err != nil {
+		return nil, false, fmt.Errorf("generate lease id: %w", err)
+	}
+
+	record, err := assignment.New(assignment.NewParams{
+		ID:                assignmentID,
+		TenantID:          currentRun.TenantID,
+		WorkflowID:        currentRun.WorkflowID,
+		RunID:             currentRun.ID,
+		NodeExecutionID:   node.ID,
+		NodeID:            node.NodeID,
+		TaskID:            taskID,
+		ExecutionID:       executionID,
+		AgentID:           target.agentID,
+		AgentVersion:      target.agentVersion,
+		ExecutionTrust:    node.ExecutionTrust,
+		SandboxPolicy:     node.SandboxPolicy,
+		WorkerID:          worker.WorkerID,
+		WorkerInstanceID:  worker.WorkerInstanceID,
+		NeoTaskInstanceID: worker.NeoTaskInstanceID,
+		Attempt:           node.Attempt,
+		FencingToken:      node.FencingToken,
+		LeaseID:           leaseID,
+		DispatchedAt:      now,
+		AcceptDeadlineAt:  now.Add(s.options.AcceptTimeout),
+		LeaseExpiresAt:    now.Add(s.options.LeaseTTL),
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if err := store.Assignments().Create(ctx, record); err != nil {
+		return nil, false, err
+	}
+
+	taskTimeout := s.options.TaskTimeout
+	if node.Timeout > 0 {
+		taskTimeout = node.Timeout
+	}
+	payload, err := buildDispatch(record, node, currentRun, s.contractVersion, taskTimeout, now)
+	if err != nil {
+		return nil, false, err
+	}
+	eventID, err := s.ids.New()
+	if err != nil {
+		return nil, false, fmt.Errorf("generate outbox id: %w", err)
+	}
+	if err := store.Outbox().Append(ctx, ports.OutboxMessage{
+		ID:          eventID,
+		Type:        protocol.TypeExecutionAssign,
+		Topic:       protocol.TopicExecutionAssignPrefix + worker.WorkerInstanceID,
+		SubjectType: assignmentSubjectType,
+		SubjectID:   record.ID,
+		OccurredAt:  now,
+		Payload:     payload,
+	}); err != nil {
+		return nil, false, err
+	}
+	return record, true, nil
 }
 
 func selectWorker(workers []*registry.WorkerInstance, counts map[string]int, node *execution.NodeExecution, maxPerWorker int) *candidate {

@@ -214,3 +214,12 @@ func TestSchedulerDispatchIntegration(t *testing.T) {
 		t.Fatalf("assignment status = %s, want REVOKED", assignmentStatus)
 	}
 }
+
+func newTestDispatcher(t *testing.T, tx ports.Transactor) *schedulerapp.Service {
+	t.Helper()
+	service, err := schedulerapp.NewService(tx, idgen.UUIDv7{}, clock.System{}, "0.3.0", schedulerapp.DefaultOptions())
+	if err != nil {
+		t.Fatalf("scheduler NewService() error = %v", err)
+	}
+	return service
+}

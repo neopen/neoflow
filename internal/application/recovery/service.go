@@ -16,6 +16,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/recovery"
+	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/protocol"
 )
 
@@ -60,19 +61,26 @@ type CheckpointResult struct {
 	Message   string
 }
 
+// NodeDispatcher 在调用方事务内完成恢复重排的派发，由调度器实现。
+type NodeDispatcher interface {
+	HasDispatchCandidate(ctx context.Context, store ports.Store, nodeExecutionID, excludeAssignmentID string) (bool, error)
+	DispatchNodeInStore(ctx context.Context, store ports.Store, nodeExecutionID string) (*assignment.Assignment, bool, error)
+}
+
 // Service 消费检查点引用并把确认写入 Outbox。
 type Service struct {
-	tx    ports.Transactor
-	ids   ports.IDGenerator
-	clock ports.Clock
+	tx         ports.Transactor
+	ids        ports.IDGenerator
+	clock      ports.Clock
+	dispatcher NodeDispatcher
 }
 
 // NewService 构造检查点服务。
-func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock) (*Service, error) {
-	if tx == nil || ids == nil || clock == nil {
+func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock, dispatcher NodeDispatcher) (*Service, error) {
+	if tx == nil || ids == nil || clock == nil || dispatcher == nil {
 		return nil, errors.New("recovery service: dependencies must not be nil")
 	}
-	return &Service{tx: tx, ids: ids, clock: clock}, nil
+	return &Service{tx: tx, ids: ids, clock: clock, dispatcher: dispatcher}, nil
 }
 
 // HandleCheckpoint 校验授权代际与序号，持久化检查点并生成幂等确认。
@@ -216,15 +224,17 @@ type RecoveryRequestInput struct {
 
 // RecoveryResult 是恢复请求的处理结论。
 type RecoveryResult struct {
-	Applied    bool
-	Decision   recovery.Decision
-	Status     recovery.RecordStatus
-	RecoveryID string
-	DecisionID string
+	Applied         bool
+	Decision        recovery.Decision
+	Status          recovery.RecordStatus
+	RecoveryID      string
+	DecisionID      string
+	NewAssignmentID string
+	NewFencingToken int64
 }
 
-// HandleRecoveryRequest 记录恢复请求并按安全默认值作出决策。
-// 在 ReplaySafety 落地前，非终态执行一律转人工；已终态执行直接中止恢复。
+// HandleRecoveryRequest 记录恢复请求并作出决策。
+// 已终态执行直接中止；仅当 Agent 声明 SAFE、尝试次数未耗尽且存在可派发 Worker 时自动重排。
 func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryRequestInput) (RecoveryResult, error) {
 	if input.RequestID == "" || input.ExecutionID == "" || input.NodeExecutionID == "" {
 		return RecoveryResult{}, fmt.Errorf("%w: request_id, execution_id and node_execution_id must not be empty", ports.ErrInvalidMessage)
@@ -240,6 +250,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			result = RecoveryResult{
 				Decision: existing.Decision, Status: existing.Status,
 				RecoveryID: existing.ID, DecisionID: existing.DecisionID,
+				NewAssignmentID: existing.NewAssignmentID, NewFencingToken: existing.NewFencingToken,
 			}
 			return s.appendRecoveryDecision(ctx, store, existing, now)
 		}
@@ -256,12 +267,41 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		if err != nil {
 			return err
 		}
+		safety, err := s.replaySafety(ctx, store, record)
+		if err != nil {
+			return err
+		}
 
 		decision := recovery.DecisionManual
 		status := recovery.RecordInProgress
-		if run.State.Terminal() || node.State.Terminal() {
+		var (
+			newAssignmentID string
+			newFencingToken int64
+			completedAt     *time.Time
+		)
+		switch {
+		case run.State.Terminal() || node.State.Terminal():
 			decision = recovery.DecisionAbort
 			status = recovery.RecordAborted
+			completedAt = &now
+		case safety.AllowsAutomaticReplay() && canAutoRequeue(record, node, run):
+			available, err := s.dispatcher.HasDispatchCandidate(ctx, store, node.ID, record.ID)
+			if err != nil {
+				return err
+			}
+			if available {
+				assignmentID, fencingToken, err := s.requeue(ctx, store, record, node, now)
+				if err != nil {
+					return err
+				}
+				if assignmentID != "" {
+					decision = recovery.DecisionRequeue
+					status = recovery.RecordCompleted
+					completedAt = &now
+					newAssignmentID = assignmentID
+					newFencingToken = fencingToken
+				}
+			}
 		}
 
 		checkpointID := input.CheckpointID
@@ -276,10 +316,6 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		}
 
 		decidedAt := now
-		var completedAt *time.Time
-		if status == recovery.RecordAborted {
-			completedAt = &now
-		}
 		recoveryID, err := s.ids.New()
 		if err != nil {
 			return fmt.Errorf("generate recovery id: %w", err)
@@ -294,8 +330,11 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
 			AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
 			Reason: input.Reason, Message: input.Message, CheckpointID: checkpointID,
-			Decision: decision, Status: status, PreviousFencingToken: record.FencingToken,
-			CreatedAt: now, DecidedAt: &decidedAt, CompletedAt: completedAt,
+			Decision: decision, Status: status, ReplaySafety: safety,
+			PreviousFencingToken: record.FencingToken,
+			NewAssignmentID:      newAssignmentID,
+			NewFencingToken:      newFencingToken,
+			CreatedAt:            now, DecidedAt: &decidedAt, CompletedAt: completedAt,
 		})
 		if err != nil {
 			return fmt.Errorf("build recovery record: %w", err)
@@ -309,6 +348,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		result = RecoveryResult{
 			Applied: true, Decision: item.Decision, Status: item.Status,
 			RecoveryID: item.ID, DecisionID: item.DecisionID,
+			NewAssignmentID: item.NewAssignmentID, NewFencingToken: item.NewFencingToken,
 		}
 		return nil
 	})
@@ -316,6 +356,54 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		return RecoveryResult{}, fmt.Errorf("handle recovery request: %w", err)
 	}
 	return result, nil
+}
+
+// replaySafety 从 Worker 能力声明中提取该 Agent 的重放安全级别。
+func (s *Service) replaySafety(ctx context.Context, store ports.Store, record *assignment.Assignment) (registry.ReplaySafety, error) {
+	worker, err := store.Workers().Get(ctx, record.WorkerInstanceID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return registry.ReplayUnknown, nil
+		}
+		return registry.ReplayUnknown, err
+	}
+	return registry.EvaluateReplaySafety(worker.Advertisements, record.AgentID, record.AgentVersion), nil
+}
+
+// canAutoRequeue 判断失败执行是否仍可由控制面安全重排。
+func canAutoRequeue(record *assignment.Assignment, node *execution.NodeExecution, run *execution.Run) bool {
+	return run.State == execution.RunRunning &&
+		node.State == execution.NodeRunning &&
+		node.FencingToken == record.FencingToken &&
+		node.Attempt < node.MaxAttempts &&
+		record.Active()
+}
+
+// requeue 撤销旧授权、把节点退回 READY 并立即尝试新派发。
+// 没有可用 Worker 时节点保持 READY，交由调度循环后续派发。
+func (s *Service) requeue(ctx context.Context, store ports.Store, record *assignment.Assignment, node *execution.NodeExecution, now time.Time) (string, int64, error) {
+	expected := record.Revision
+	if err := record.Revoke(now); err != nil {
+		return "", 0, err
+	}
+	if err := store.Assignments().Update(ctx, record, expected); err != nil {
+		return "", 0, err
+	}
+	expectedNode := node.Revision
+	if err := node.ScheduleRetry(now, 0); err != nil {
+		return "", 0, err
+	}
+	if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+		return "", 0, err
+	}
+	assigned, created, err := s.dispatcher.DispatchNodeInStore(ctx, store, node.ID)
+	if err != nil {
+		return "", 0, err
+	}
+	if !created || assigned == nil {
+		return "", 0, nil
+	}
+	return assigned.ID, assigned.FencingToken, nil
 }
 
 func (s *Service) findAssignment(ctx context.Context, store ports.Store, input RecoveryRequestInput) (*assignment.Assignment, error) {
@@ -355,6 +443,8 @@ type recoveryDecisionDocument struct {
 	Decision        string    `json:"decision"`
 	Reason          string    `json:"reason,omitempty"`
 	CheckpointID    string    `json:"checkpoint_id,omitempty"`
+	NewAssignmentID string    `json:"new_assignment_id,omitempty"`
+	NewFencingToken int64     `json:"new_fencing_token,omitempty"`
 	DecidedAt       time.Time `json:"decided_at"`
 }
 
@@ -363,6 +453,7 @@ func (s *Service) appendRecoveryDecision(ctx context.Context, store ports.Store,
 		DecisionID: item.DecisionID, RequestID: item.RequestID, ExecutionID: item.ExecutionID,
 		NodeExecutionID: item.NodeExecutionID,
 		Decision:        string(item.Decision), Reason: item.Message, CheckpointID: item.CheckpointID,
+		NewAssignmentID: item.NewAssignmentID, NewFencingToken: item.NewFencingToken,
 		DecidedAt: now,
 	}
 	payload, err := json.Marshal(document)

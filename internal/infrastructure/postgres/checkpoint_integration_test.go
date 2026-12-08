@@ -93,7 +93,7 @@ func TestCheckpointRepositoryIntegration(t *testing.T) {
 		t.Fatalf("seed assignment error = %v", err)
 	}
 
-	service, err := recoveryapp.NewService(transactor, idgen.UUIDv7{}, clock.System{})
+	service, err := recoveryapp.NewService(transactor, idgen.UUIDv7{}, clock.System{}, newTestDispatcher(t, transactor))
 	if err != nil {
 		t.Fatalf("recovery NewService() error = %v", err)
 	}

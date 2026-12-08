@@ -54,7 +54,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Control failure containment** — pause/resume commands carry an apply deadline; rejection, failure, or timeout terminates the run fail-closed instead of leaving it stuck between states
 - **Execution timeout backstop** — running nodes are terminated as `TIMED_OUT` after their configured or default timeout; late results are rejected, and resuming a paused run restarts the timeout clock
 - **Checkpoint ingestion** — execution-plane checkpoint references are validated against the active assignment, lease, running generation, and monotonic sequence; targeted acknowledgements are emitted through the outbox
-- **Recovery decisions** — recovery requests are recorded idempotently; terminal executions return `ABORT`, other cases safely default to `MANUAL` until replay safety is implemented, and decisions are outboxed to the reporting worker
+- **Recovery decisions** — recovery requests are recorded idempotently with replay safety; terminal executions return `ABORT`, `SAFE` agents with remaining attempts are automatically requeued under a new assignment/fencing token, and all other cases safely default to `MANUAL`; decisions are outboxed to the reporting worker
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
 - **Instance health** — expired heartbeats mark a worker `UNAVAILABLE` and stop new dispatch; re-registration and a fresh heartbeat restore availability
 - **Inbox deduplication** — at-least-once delivery becomes effectively-once processing per message ID

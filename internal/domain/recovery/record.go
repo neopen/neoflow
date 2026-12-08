@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/neopen/neoflow/internal/domain/registry"
 )
 
 // RecordStatus 是恢复过程的审计状态，取值与 Shared Contracts 一致。
@@ -51,6 +53,7 @@ type Record struct {
 	CheckpointID         string
 	Decision             Decision
 	Status               RecordStatus
+	ReplaySafety         registry.ReplaySafety
 	PreviousFencingToken int64
 	NewAssignmentID      string
 	NewFencingToken      int64
@@ -77,6 +80,7 @@ type NewRecordParams struct {
 	CheckpointID         string
 	Decision             Decision
 	Status               RecordStatus
+	ReplaySafety         registry.ReplaySafety
 	PreviousFencingToken int64
 	NewAssignmentID      string
 	NewFencingToken      int64
@@ -124,6 +128,13 @@ func NewRecord(params NewRecordParams) (*Record, error) {
 	if params.NewFencingToken < 0 {
 		return nil, fmt.Errorf("recovery: new fencing token must not be negative")
 	}
+	replaySafety := params.ReplaySafety
+	if replaySafety == "" {
+		replaySafety = registry.ReplayUnknown
+	}
+	if !replaySafety.Valid() {
+		return nil, fmt.Errorf("recovery: invalid replay safety %q", params.ReplaySafety)
+	}
 
 	item := &Record{
 		ID:                   strings.TrimSpace(params.ID),
@@ -141,6 +152,7 @@ func NewRecord(params NewRecordParams) (*Record, error) {
 		CheckpointID:         strings.TrimSpace(params.CheckpointID),
 		Decision:             params.Decision,
 		Status:               params.Status,
+		ReplaySafety:         replaySafety,
 		PreviousFencingToken: params.PreviousFencingToken,
 		NewAssignmentID:      strings.TrimSpace(params.NewAssignmentID),
 		NewFencingToken:      params.NewFencingToken,

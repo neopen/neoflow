@@ -106,8 +106,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		logger.Info("database connected", "max_conns", cfg.Database.MaxConns)
 
 		if cfg.Transport.Redis.URL != "" {
+			schedulerService, err = schedulerapp.NewService(
+				transactor, idgen.UUIDv7{}, clock.System{}, registry.ContractVersion(), schedulerapp.DefaultOptions())
+			if err != nil {
+				pool.Close()
+				return nil, fmt.Errorf("create scheduler service: %w", err)
+			}
+			schedulerService = schedulerService.WithLogger(logger)
+
 			var checker health.Checker
-			transport, checker, subscriptions, executionService, controlService, registryService, err = newTransport(cfg, logger, registry, transactor)
+			transport, checker, subscriptions, executionService, controlService, registryService, err = newTransport(cfg, logger, registry, transactor, schedulerService)
 			if err != nil {
 				pool.Close()
 				return nil, err
@@ -118,13 +126,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				"consumer_group", cfg.Transport.Redis.ConsumerGroup,
 				"topics", len(subscriptions))
 
-			schedulerService, err = schedulerapp.NewService(
-				transactor, idgen.UUIDv7{}, clock.System{}, registry.ContractVersion(), schedulerapp.DefaultOptions())
-			if err != nil {
-				pool.Close()
-				return nil, fmt.Errorf("create scheduler service: %w", err)
-			}
-			schedulerService = schedulerService.WithLogger(logger)
 			publisher, err = outboxapp.NewPublisher(transactor, transport, clock.System{}, 100)
 			if err != nil {
 				pool.Close()
@@ -177,7 +178,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}, nil
 }
 
-func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor) (ports.Transport, health.Checker, []subscription, *executionapp.Service, *controlapp.Service, *registryapp.Service, error) {
+func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Registry, tx ports.Transactor, scheduler *schedulerapp.Service) (ports.Transport, health.Checker, []subscription, *executionapp.Service, *controlapp.Service, *registryapp.Service, error) {
 	redisCfg := cfg.Transport.Redis
 	client, err := redisstream.NewClient(redisCfg.URL, redisstream.ClientOptions{
 		PoolSize:     redisCfg.PoolSize,
@@ -243,7 +244,7 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, nil, nil, err
 	}
-	recoveryService, err := recoveryapp.NewService(tx, idgen.UUIDv7{}, clock.System{})
+	recoveryService, err := recoveryapp.NewService(tx, idgen.UUIDv7{}, clock.System{}, scheduler)
 	if err != nil {
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, nil, nil, err
