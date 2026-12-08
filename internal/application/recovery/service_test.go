@@ -523,6 +523,138 @@ func TestReconcileWorkerRequeuesSafeAcceptedAssignment(t *testing.T) {
 	}
 }
 
+func TestReconcileInventoryRequeuesMissingAssignment(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+
+	assigned := &assignment.Assignment{ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1"}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{},
+		stubDispatcher{available: true, assigned: assigned})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	result, err := service.ReconcileInventory(ctx, InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: fx.workerInstance,
+		ReportedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("ReconcileInventory() error = %v", err)
+	}
+	if result.Assignments != 1 || result.Missing != 1 || result.Requeued != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "inventory-"+fx.assignmentID)
+	if saved.Decision != recovery.DecisionRequeue || saved.NewAssignmentID != "assignment-2" {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+	decisions := outboxDecisions(t, fx.store)
+	if len(decisions) != 1 || decisions[0]["decision"] != string(recovery.DecisionRequeue) {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+}
+
+func TestReconcileInventoryNeverAutoReplaysTerminalExecution(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+
+	assigned := &assignment.Assignment{ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1"}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{},
+		stubDispatcher{available: true, assigned: assigned})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	result, err := service.ReconcileInventory(ctx, InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: fx.workerInstance,
+		ReportedAt: time.Now().UTC(),
+		Executions: []InventoryExecution{{
+			TaskID: "task-1", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+			FencingToken: fx.fencingToken, State: "SUCCEEDED",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileInventory() error = %v", err)
+	}
+	if result.Terminal != 1 || result.Manual != 1 || result.Requeued != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "inventory-"+fx.assignmentID)
+	if saved.Decision != recovery.DecisionManual || saved.Status != recovery.RecordInProgress ||
+		saved.NewAssignmentID != "" {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+	var status assignment.Status
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		record, err := tx.Assignments().Get(ctx, fx.assignmentID)
+		if err != nil {
+			return err
+		}
+		status = record.Status
+		return nil
+	}); err != nil {
+		t.Fatalf("load assignment: %v", err)
+	}
+	if status != assignment.StatusAccepted {
+		t.Fatalf("assignment status = %s, want ACCEPTED", status)
+	}
+}
+
+func TestReconcileInventoryManualForGenerationMismatch(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+
+	result, err := fx.service.ReconcileInventory(ctx, InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: fx.workerInstance,
+		ReportedAt: time.Now().UTC(),
+		Executions: []InventoryExecution{{
+			TaskID: "task-1", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+			FencingToken: fx.fencingToken + 1, State: "RUNNING",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileInventory() error = %v", err)
+	}
+	if result.Mismatched != 1 || result.Manual != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "inventory-"+fx.assignmentID)
+	if saved.Decision != recovery.DecisionManual || saved.ReplaySafety != registry.ReplaySafe {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+}
+
+func TestReconcileInventoryRejectsUnknownWorker(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	_, err := fx.service.ReconcileInventory(context.Background(), InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: "missing-worker",
+		ReportedAt: time.Now().UTC(),
+	})
+	if !errors.Is(err, ports.ErrInvalidMessage) {
+		t.Fatalf("error = %v, want ErrInvalidMessage", err)
+	}
+}
+
+func seedSafeWorker(t *testing.T, fx *recoveryFixture, status registry.Status) {
+	t.Helper()
+	now := time.Now().UTC()
+	worker := &registry.WorkerInstance{
+		WorkerInstanceID: fx.workerInstance, NeoTaskInstanceID: "neotask-1", WorkerID: "worker-1",
+		RuntimeVersion: "1.0.0", RegistrationID: "registration-1", RegistrationHash: "hash",
+		Status: status,
+		Advertisements: json.RawMessage(
+			`[{"agent_id":"agent-1","agent_version":"1.0.0","replay_safety":"SAFE"}]`),
+		RegisteredAt: now, LastHeartbeatAt: now, ExpiresAt: now.Add(time.Hour),
+		Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		return tx.Workers().Create(ctx, worker)
+	}); err != nil {
+		t.Fatalf("seed worker error = %v", err)
+	}
+}
+
 func TestHandleRecoveryRequestAbortsTerminalExecution(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := context.Background()

@@ -96,11 +96,33 @@ Agent 在能力广告中声明 `replay_safety`：
 
 人工处理可以通过重新触发恢复请求、取消运行或修复 Worker 后重新派发完成；控制面不提供“强制覆盖旧代际”的旁路。
 
-## 8. 当前边界
+## 8. 执行状态清单对账
 
-- 已实现心跳失联、Lease 过期、执行失败与检查点相关恢复。
-- **实例恢复后的完整执行清单对账尚未实现**：需要 NeoTask 上报本地在途执行列表，再与活动授权比对。
+实例重新注册或恢复通信后，NeoTask 通过 `in:runtime.inventory` 上报 `execution.inventory.reported`：
+
+- `inventory_id`：清单快照标识，用于幂等与审计。
+- `reported_at`：清单生成时间；控制面只对账该时间之前已派发的授权。
+- `executions[]`：本地在途执行与结果尚未确认的终态执行，包含 `task_id`、`execution_id`、`assignment_id`、`fencing_token`、`state` 与可选检查点。
+
+控制面逐条比对：
+
+| 清单情况 | 处理 |
+|---|---|
+| 活动授权缺失 | 生成恢复请求；`SAFE` 且存在可用 Worker 时自动重排，否则转人工 |
+| 报告终态（`SUCCEEDED`/`FAILED`/`CANCELLED`）但控制面无结果 | 只转人工，不自动重放 |
+| `execution_id` 或 `fencing_token` 与授权不一致 | 只转人工，记录代际冲突 |
+| 清单中的未知或旧授权 | 忽略并审计，不重新授予执行权 |
+| 授权在清单生成后新派发 | 不参与本次缺失判断 |
+
+对账请求 ID 由 `assignment_id` 派生（`inventory-<assignment_id>`），重复清单不会重复创建授权或审计记录。终态与代际冲突通过 `ForceManual` 跳过自动重排，避免把已完成或可疑执行再跑一遍。
+
+当前控制面消费链路已实现，NeoTask 适配器尚未开始上报清单；真实联调前该能力由契约兼容 Worker 替身验证。
+
+## 9. 当前边界
+
+- 已实现心跳失联、Lease 过期、执行失败、检查点与执行状态清单对账。
+- 真实 NeoTask 尚未上报 `execution-inventory`，跨仓闭环仍未完成。
 - 自动 `RETRY`（区别于 `REQUEUE`）尚未实现；当前安全重排统一使用 `REQUEUE`。
-- 完整对账、事件缺口修复与运行重放属于后续版本，见[路线图](roadmap.md)。
+- 事件缺口修复与运行重放属于后续版本，见[路线图](roadmap.md)。
 
 相关：[执行授权](execution-authorization.md)、[传输与消息](transport.md)、[运维手册](operations.md)。

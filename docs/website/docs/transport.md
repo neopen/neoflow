@@ -42,6 +42,7 @@ type Transport interface {
 |---|---|---|---|
 | `in:runtime.register` | `neoflow:development:in:runtime.register` | NeoTask → NeoFlow | 运行时注册 |
 | `in:runtime.heartbeat` | `neoflow:development:in:runtime.heartbeat` | NeoTask → NeoFlow | 心跳与注销 |
+| `in:runtime.inventory` | `neoflow:development:in:runtime.inventory` | NeoTask → NeoFlow | 执行状态清单 (execution.inventory.reported) |
 | `out:heartbeat.acknowledgement` | `neoflow:development:out:heartbeat.acknowledgement` | NeoFlow → NeoTask | 心跳确认 |
 | `out:execution.assign.<worker_instance_id>` | `neoflow:development:out:execution.assign.w-1` | NeoFlow → Worker | 定向执行授权派发 |
 | `out:execution.control.<worker_instance_id>` | `neoflow:development:out:execution.control.w-1` | NeoFlow → Worker | 取消等控制指令，携带 assignment_id + fencing_token |
@@ -135,6 +136,7 @@ sequenceDiagram
 - **Checkpoint 上报/确认**：`in:execution.checkpoint` 消费检查点引用，校验授权代际、租约、运行代际与单调序号；确认经 Outbox 定向回执，重复上报返回相同结论。稳定拒绝码：`EXECUTION_MISMATCH`、`FENCING_TOKEN_MISMATCH`、`ASSIGNMENT_NOT_ACTIVE`、`LEASE_EXPIRED`、`EXECUTION_NOT_RUNNING`、`CHECKPOINT_CONFLICT`、`CHECKPOINT_STALE`。重排派发的 `task.recovery_context` 携带最近检查点引用。
 - **Recovery 请求/决策**：`in:execution.recovery` 记录恢复请求、ReplaySafety 与审计记录；终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时撤销旧授权、退回 READY 并创建新 Assignment/FencingToken，返回携带新代际的 `REQUEUE`，否则安全转 `MANUAL`，决策经 Outbox 定向下发。恢复上下文加载待补。
 - **心跳超时对账**：Worker 心跳过期后标记 `UNAVAILABLE`，并对其已接受授权逐条发起 `WORKER_UNREACHABLE` 恢复决策；SAFE 且存在可用 Worker 时自动重排，其余转人工。请求标识由授权派生，重复对账复用既有记录。
+- **执行状态清单对账**：消费 `in:runtime.inventory`，将 Worker 本地在途/未确认终态执行与活动授权比对。清单缺失的授权按 ReplaySafety 重排或转人工；终态或代际冲突只转人工，不自动重放。
 - **实例健康**：心跳过期后实例被标记为 `UNAVAILABLE` 并停止新派发；重新注册并上报新心跳后恢复。活动授权的清理仍由 Lease 过期扫描负责。
 - **Worker/Task 版本**：心跳和结果尚无 worker_version/task_type_version；v0.4。
 - **Outbox Dispatcher**：当前单控制面轮询投递；多实例抢占需增加行级锁定或所有权租约。

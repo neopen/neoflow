@@ -11,6 +11,7 @@ import (
 )
 
 const taskSchemaID = "https://contracts.helpenx.com/schemas/task/task.schema.json"
+const inventorySchemaID = "https://contracts.helpenx.com/schemas/execution/execution-inventory.schema.json"
 
 func testContractsDir(t *testing.T) string {
 	t.Helper()
@@ -54,11 +55,22 @@ func TestLoadRegistryUsesNeoFlowProfile(t *testing.T) {
 	if registry.ContractVersion() != "0.3.0" {
 		t.Errorf("contract version = %q", registry.ContractVersion())
 	}
-	if registry.SchemaCount() != 90 {
-		t.Errorf("schema count = %d, want 90", registry.SchemaCount())
+	if registry.SchemaCount() != 92 {
+		t.Errorf("schema count = %d, want 92", registry.SchemaCount())
 	}
 	if err := registry.Validate(taskSchemaID, map[string]any{}); err == nil {
 		t.Fatal("expected validation error for empty task")
+	}
+	inventory := map[string]any{
+		"inventory_id": "inventory-1", "worker_instance_id": "worker-instance-1",
+		"reported_at": "2026-12-08T12:00:00Z",
+		"executions": []any{map[string]any{
+			"task_id": "task-1", "execution_id": "execution-1",
+			"assignment_id": "assignment-1", "fencing_token": 1, "state": "RUNNING",
+		}},
+	}
+	if err := registry.Validate(inventorySchemaID, inventory); err != nil {
+		t.Fatalf("valid execution inventory rejected: %v", err)
 	}
 	if err := registry.Validate("https://contracts.helpenx.com/schemas/production/film-plan.schema.json", map[string]any{}); err == nil {
 		t.Fatal("expected production schema to be excluded from the neoflow profile")

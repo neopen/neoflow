@@ -22,13 +22,13 @@
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
 | Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；重排派发携带检查点恢复上下文；生命周期未实现 |
-| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT，SAFE 且有余量时自动重排，心跳超时授权自动对账，其余 MANUAL；实例恢复清单对账未实现 |
+| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT，SAFE 且有余量时自动重排，心跳超时与执行状态清单对账已接入，其余 MANUAL；Execution/Lease 深度对账待补 |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
-| 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；实例恢复清单对账待补 |
+| 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费已接入 |
 | Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
 | v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排与心跳超时对账） | 未开始 | 实例恢复清单对账、Human Interaction、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排、心跳超时与清单对账） | 未开始 | Execution/Lease 深度对账、Human Interaction、HA、生产观测 |
 
 ---
 
@@ -1367,7 +1367,7 @@ neoflow/
 
 ## Phase 4：NeoTask Registry
 
-**状态**：部分实现。NF-044 ~ NF-047 已交付；NF-048 ~ NF-051 部分；实例超时标记已交付，完整对账待补。
+**状态**：部分实现。NF-044 ~ NF-047 已交付；NF-048 ~ NF-051 部分；实例超时标记与执行状态清单消费已交付，深度对账待补。
 
 目标：实现执行实例注册和监控。
 
@@ -1498,7 +1498,7 @@ neoflow/
 
 ## Phase 9：Recovery Manager
 
-**状态**：部分实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）与 NF-101（Recovery Scheduling）已交付；实例恢复清单对账与 Execution/Lease 深度对账待补。
+**状态**：部分实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）、NF-101（Recovery Scheduling）与 NF-103（实例恢复清单对账）已交付；Execution/Lease 深度对账待补。
 
 目标：实现执行故障检测、状态对账和恢复决策。
 

@@ -33,6 +33,7 @@ import (
 	checkpointmsg "github.com/neopen/neoflow/internal/messaging/checkpoint"
 	controlmsg "github.com/neopen/neoflow/internal/messaging/control"
 	executionmsg "github.com/neopen/neoflow/internal/messaging/execution"
+	inventorymsg "github.com/neopen/neoflow/internal/messaging/inventory"
 	leasemsg "github.com/neopen/neoflow/internal/messaging/lease"
 	recoverymsg "github.com/neopen/neoflow/internal/messaging/recovery"
 	registrymsg "github.com/neopen/neoflow/internal/messaging/registry"
@@ -268,6 +269,11 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		_ = transport.Close(context.Background())
 		return nil, nil, nil, nil, nil, nil, err
 	}
+	inventoryHandler, err := inventorymsg.NewHandler(recoveryService, registry, logger)
+	if err != nil {
+		_ = transport.Close(context.Background())
+		return nil, nil, nil, nil, nil, nil, err
+	}
 
 	subscriptions := []subscription{
 		{
@@ -277,6 +283,10 @@ func newTransport(cfg config.Config, logger *slog.Logger, registry *contracts.Re
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicRuntimeHeartbeatIn, ConsumerGroup: redisCfg.ConsumerGroup},
 			handler: messaging.WithInbox(tx, handler.HandleHeartbeat),
+		},
+		{
+			spec:    ports.Subscription{Topic: protocol.TopicRuntimeInventoryIn, ConsumerGroup: redisCfg.ConsumerGroup},
+			handler: messaging.WithInbox(tx, inventoryHandler.Handle),
 		},
 		{
 			spec:    ports.Subscription{Topic: protocol.TopicExecutionAssignmentIn, ConsumerGroup: redisCfg.ConsumerGroup},

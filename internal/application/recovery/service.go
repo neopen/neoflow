@@ -220,6 +220,7 @@ type RecoveryRequestInput struct {
 	CheckpointID     string
 	ObservedAt       *time.Time
 	RequestedAt      time.Time
+	ForceManual      bool
 }
 
 // RecoveryResult 是恢复请求的处理结论。
@@ -284,7 +285,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			decision = recovery.DecisionAbort
 			status = recovery.RecordAborted
 			completedAt = &now
-		case safety.AllowsAutomaticReplay() && canAutoRequeue(record, node, run):
+		case safety.AllowsAutomaticReplay() && !input.ForceManual && canAutoRequeue(record, node, run):
 			available, err := s.dispatcher.HasDispatchCandidate(ctx, store, node.ID, record.ID)
 			if err != nil {
 				return err
@@ -410,6 +411,188 @@ func (s *Service) ReconcileWorker(ctx context.Context, workerInstanceID string) 
 		}
 	}
 	return summary, errors.Join(failures...)
+}
+
+// InventoryExecution 是执行面上报的单条执行快照。
+type InventoryExecution struct {
+	TaskID       string
+	ExecutionID  string
+	AssignmentID string
+	FencingToken int64
+	State        string
+	CheckpointID string
+	Message      string
+	UpdatedAt    *time.Time
+}
+
+// InventoryInput 是已通过 Schema 校验的执行状态清单。
+type InventoryInput struct {
+	InventoryID       string
+	WorkerInstanceID  string
+	NeoTaskInstanceID string
+	ReportedAt        time.Time
+	Executions        []InventoryExecution
+}
+
+// InventoryResult 汇总清单对账结果。
+type InventoryResult struct {
+	Assignments int
+	Missing     int
+	Terminal    int
+	Mismatched  int
+	Requeued    int
+	Manual      int
+	Aborted     int
+	Existing    int
+	Ignored     int
+	Failed      int
+}
+
+// ReconcileInventory 将 Worker 本地执行清单与活动授权对账：
+// 缺失授权按 ReplaySafety 重排或转人工；终态/代际冲突只转人工，绝不自动重放。
+func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) (InventoryResult, error) {
+	result := InventoryResult{}
+	if input.InventoryID == "" || input.WorkerInstanceID == "" {
+		return result, fmt.Errorf("%w: inventory_id and worker_instance_id must not be empty", ports.ErrInvalidMessage)
+	}
+	if input.ReportedAt.IsZero() {
+		return result, fmt.Errorf("%w: reported_at must not be zero", ports.ErrInvalidMessage)
+	}
+	inventory := make(map[string]InventoryExecution, len(input.Executions))
+	for _, item := range input.Executions {
+		if item.AssignmentID == "" || item.ExecutionID == "" || item.TaskID == "" || item.FencingToken <= 0 {
+			return result, fmt.Errorf("%w: inventory entry is missing identity or fencing token", ports.ErrInvalidMessage)
+		}
+		if !validInventoryState(item.State) {
+			return result, fmt.Errorf("%w: unknown inventory state %q", ports.ErrInvalidMessage, item.State)
+		}
+		if _, exists := inventory[item.AssignmentID]; exists {
+			return result, fmt.Errorf("%w: duplicate inventory assignment %s", ports.ErrInvalidMessage, item.AssignmentID)
+		}
+		inventory[item.AssignmentID] = item
+	}
+
+	var assignments []*assignment.Assignment
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		worker, err := store.Workers().Get(ctx, input.WorkerInstanceID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return fmt.Errorf("%w: inventory references unknown worker %s", ports.ErrInvalidMessage, input.WorkerInstanceID)
+			}
+			return err
+		}
+		if input.NeoTaskInstanceID != "" && worker.NeoTaskInstanceID != input.NeoTaskInstanceID {
+			return fmt.Errorf("%w: inventory neotask instance does not match worker", ports.ErrInvalidMessage)
+		}
+		items, err := store.Assignments().ListAcceptedByWorkerInstance(ctx, input.WorkerInstanceID)
+		assignments = items
+		return err
+	}); err != nil {
+		return result, fmt.Errorf("load inventory worker %s: %w", input.WorkerInstanceID, err)
+	}
+
+	now := s.clock.Now().UTC()
+	var failures []error
+	for _, record := range assignments {
+		if record.DispatchedAt.After(input.ReportedAt) {
+			continue
+		}
+		result.Assignments++
+		requestID := "inventory-" + record.ID
+		exists, err := s.recoveryExists(ctx, requestID)
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("check recovery for assignment %s: %w", record.ID, err))
+			continue
+		}
+		if exists {
+			result.Existing++
+			delete(inventory, record.ID)
+			continue
+		}
+
+		entry, reported := inventory[record.ID]
+		delete(inventory, record.ID)
+		reason := "OTHER"
+		message := "assignment missing from worker inventory"
+		forceManual := false
+		switch {
+		case reported && (entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken):
+			result.Mismatched++
+			reason = "OTHER"
+			message = "worker inventory reports a mismatched execution generation"
+			forceManual = true
+		case reported && terminalInventoryState(entry.State):
+			result.Terminal++
+			reason = "OTHER"
+			message = "worker inventory reports a terminal execution without control-plane result"
+			forceManual = true
+		case reported:
+			continue
+		default:
+			result.Missing++
+		}
+
+		recoveryResult, err := s.HandleRecoveryRequest(ctx, RecoveryRequestInput{
+			RequestID: requestID, ExecutionID: record.ExecutionID, TaskID: record.TaskID,
+			NodeExecutionID: record.NodeExecutionID, AssignmentID: record.ID,
+			WorkerInstanceID: input.WorkerInstanceID, Reason: reason, Message: message,
+			ObservedAt: &input.ReportedAt, RequestedAt: now, ForceManual: forceManual,
+		})
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("reconcile inventory assignment %s: %w", record.ID, err))
+			continue
+		}
+		switch recoveryResult.Decision {
+		case recovery.DecisionRequeue:
+			result.Requeued++
+		case recovery.DecisionManual:
+			result.Manual++
+		case recovery.DecisionAbort:
+			result.Aborted++
+		case recovery.DecisionRetry, recovery.DecisionFail:
+		}
+	}
+	result.Ignored = len(inventory)
+	return result, errors.Join(failures...)
+}
+
+func (s *Service) recoveryExists(ctx context.Context, requestID string) (bool, error) {
+	exists := false
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		_, err := store.Recoveries().GetByRequestID(ctx, requestID)
+		switch {
+		case err == nil:
+			exists = true
+			return nil
+		case errors.Is(err, ports.ErrNotFound):
+			return nil
+		default:
+			return err
+		}
+	}); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+func validInventoryState(state string) bool {
+	switch state {
+	case "RUNNING", "PAUSED", "WAITING", "SUCCEEDED", "FAILED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
+}
+
+func terminalInventoryState(state string) bool {
+	switch state {
+	case "SUCCEEDED", "FAILED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
 }
 
 // replaySafety 从 Worker 能力声明中提取该 Agent 的重放安全级别。

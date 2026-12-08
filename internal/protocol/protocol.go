@@ -9,6 +9,7 @@ package protocol
 const (
 	TopicRuntimeRegisterIn  = "in:runtime.register"
 	TopicRuntimeHeartbeatIn = "in:runtime.heartbeat"
+	TopicRuntimeInventoryIn = "in:runtime.inventory"
 	TopicHeartbeatAckOut    = "out:heartbeat.acknowledgement"
 	// TopicExecutionAssignPrefix 后接 worker_instance_id，定向投递执行授权。
 	TopicExecutionAssignPrefix = "out:execution.assign."
@@ -34,6 +35,7 @@ const (
 const (
 	TypeRuntimeRegister    = "runtime.register"
 	TypeRuntimeHeartbeat   = "runtime.heartbeat"
+	TypeExecutionInventory = "execution.inventory.reported"
 	TypeHeartbeatAck       = "heartbeat.acknowledgement"
 	TypeExecutionAssign    = "execution.assign"
 	TypeExecutionCancel    = "execution.cancel"
@@ -66,6 +68,7 @@ const (
 	SchemaLease               = "https://contracts.helpenx.com/schemas/assignment/lease.schema.json"
 	SchemaTask                = "https://contracts.helpenx.com/schemas/task/task.schema.json"
 	SchemaExecutionProgress   = "https://contracts.helpenx.com/schemas/execution/execution-progress.schema.json"
+	SchemaExecutionInventory  = "https://contracts.helpenx.com/schemas/execution/execution-inventory.schema.json"
 	SchemaExecutionResult     = "https://contracts.helpenx.com/schemas/execution/execution-result.schema.json"
 	SchemaControlRequest      = "https://contracts.helpenx.com/schemas/control/control-request.schema.json"
 	SchemaControlAck          = "https://contracts.helpenx.com/schemas/control/control-acknowledgement.schema.json"
