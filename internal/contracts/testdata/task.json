@@ -1,7 +1,8 @@
 {
   "task_id": "task_01JEXAMPLE0001",
   "contract_version": "0.1.0",
-  "task_type": "VIDEO_GENERATION",
+  "task_type": "video.generation",
+  "task_origin": "NEOFLOW",
   "workflow_id": "workflow_01JEXAMPLE0001",
   "workflow_run_id": "run_01JEXAMPLE0001",
   "node_id": "node_01JEXAMPLE0002",
@@ -12,7 +13,7 @@
   },
   "required_capabilities": [
     {
-      "capability_type": "agent.video.generate",
+      "capability_type": "video.generation",
       "version_constraint": ">=1.0.0 <2.0.0",
       "required_attributes": {
         "supports_image_to_video": true
@@ -20,7 +21,7 @@
       "optional": false
     },
     {
-      "capability_type": "agent.video.inspection",
+      "capability_type": "video.inspection",
       "version_constraint": ">=1.0.0",
       "optional": false
     }

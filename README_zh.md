@@ -69,7 +69,7 @@
 >
 > v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。v0.3 已交付切片包括沙箱准入、Outbox 重试/死信、Lease 过期与续租、执行超时最终化、携带 fencing 且带失败收口的取消/暂停/恢复控制、检查点上报/确认、恢复记录/ReplaySafety 自动重排与实例心跳过期标记。
 >
-> **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.3.0 与跨仓闭环归 v0.2.1 / Phase 25。
+> **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.4.0 与跨仓闭环归 v0.2.1 / Phase 25。
 >
 > NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
 
@@ -170,14 +170,14 @@ timeline
 - **Go 1.26+**（以 `go.mod` 为准）
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
-- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.3.0`），与 NeoFlow 放在同级目录
+- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.4.0`），与 NeoFlow 放在同级目录
 
 ### 构建与运行
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.3.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
@@ -278,7 +278,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 }
 ```
 
-状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.3.0`）。
+状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.4.0`）。
 
 ---
 

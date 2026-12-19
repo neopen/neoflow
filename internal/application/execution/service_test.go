@@ -699,7 +699,7 @@ func TestCancelRunDispatchesControlRequest(t *testing.T) {
 	if payload.ControlID == "" || payload.ControlID != control.ID {
 		t.Fatalf("control id = %q, message id = %q", payload.ControlID, control.ID)
 	}
-	if payload.ContractVersion != "0.3.0" || payload.CommandType != "CANCEL" {
+	if payload.ContractVersion != "0.4.0" || payload.CommandType != "CANCEL" {
 		t.Fatalf("control payload = %+v", payload)
 	}
 	if payload.AssignmentID != taskA.ID || payload.FencingToken != taskA.FencingToken {

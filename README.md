@@ -66,7 +66,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 >
 > v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. v0.3 slices delivered so far include sandbox admission, outbox retry/dead-letter, lease expiry and renewal, execution timeout finalization, fenced cancel/pause/resume control with fail-closed deadlines, checkpoint report/acknowledgement, recovery recording with safe decisions, and instance heartbeat-expiry marking.
 >
-> **This is not an end-to-end release yet.** NeoTask 1.x has no NeoFlow consumer/reporter, and NeoTask 2.0's execution-plane integration is still deferred. The current two-instance loop is validated with a contract-compatible worker stand-in. Real NeoTask integration, contract 0.3.0, and cross-repo closure are tracked as v0.2.1 / Phase 25.
+> **This is not an end-to-end release yet.** NeoTask 1.x has no NeoFlow consumer/reporter, and NeoTask 2.0's execution-plane integration is still deferred. The current two-instance loop is validated with a contract-compatible worker stand-in. Real NeoTask integration, contract 0.4.0, and cross-repo closure are tracked as v0.2.1 / Phase 25.
 >
 > NeoFlow does not execute agent code and does not own worker capacity. It is the single authority for execution control decisions.
 
@@ -167,14 +167,14 @@ timeline
 - **Go 1.26+** (see `go.mod`)
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
-- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.3.0`, checked out as a sibling directory
+- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.4.0`, checked out as a sibling directory
 
 ### Build and run
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.3.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
@@ -275,7 +275,7 @@ Errors use a fixed shape:
 }
 ```
 
-See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.3.0`).
+See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.4.0`).
 
 ---
 

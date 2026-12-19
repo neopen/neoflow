@@ -31,6 +31,14 @@ const (
 	TopicWorkflowEventsOut         = "out:workflow.events"
 )
 
+// 任务来源模式，与 Shared Contracts task.task_origin 枚举一致。
+const (
+	// TaskOriginNeoFlow 表示任务由 NeoFlow 调度下发。
+	TaskOriginNeoFlow = "NEOFLOW"
+	// TaskOriginEmbedded 表示任务由 NeoTask 底座内嵌或独立模式接收。
+	TaskOriginEmbedded = "EMBEDDED"
+)
+
 // 消息类型，与 catalogs/message-types.yaml 及执行接口规范保持一致。
 const (
 	TypeRuntimeRegister    = "runtime.register"
