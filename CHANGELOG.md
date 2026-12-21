@@ -61,6 +61,12 @@
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
 
+### Fixed
+
+- 心跳续期注册有效期：`runtime.heartbeat` 命中有效注册后同步把 `expires_at` 延长到 `now + 30s`，默认注册有效期同样为 30s，避免长时间运行的 NeoTask Worker 因注册到期被调度器过滤。
+- 结果先于授权确认到达：`execution.result` 与 `assignment-acknowledgement` 来自不同 Stream，结果在 `accept_deadline_at` 内先到时按同一授权代际接受并终结，迟到确认按重复忽略，避免节点永久停留在 RUNNING。
+
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

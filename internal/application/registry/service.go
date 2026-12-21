@@ -42,10 +42,13 @@ type HeartbeatInput struct {
 	SentAt               time.Time
 }
 
+const defaultHeartbeatTTL = 30 * time.Second
+
 // Service 编排实例注册与心跳，依赖端口注入以隔离存储实现。
 type Service struct {
-	tx    ports.Transactor
-	clock ports.Clock
+	tx           ports.Transactor
+	clock        ports.Clock
+	heartbeatTTL time.Duration
 }
 
 // NewService 构造注册服务，所有依赖必须非空。
@@ -53,7 +56,15 @@ func NewService(tx ports.Transactor, clock ports.Clock) (*Service, error) {
 	if tx == nil || clock == nil {
 		return nil, fmt.Errorf("registry service: dependencies must not be nil")
 	}
-	return &Service{tx: tx, clock: clock}, nil
+	return &Service{tx: tx, clock: clock, heartbeatTTL: defaultHeartbeatTTL}, nil
+}
+
+// WithHeartbeatTTL 覆盖心跳续期后的注册有效期；非正值保持默认。
+func (s *Service) WithHeartbeatTTL(ttl time.Duration) *Service {
+	if ttl > 0 {
+		s.heartbeatTTL = ttl
+	}
+	return s
 }
 
 // Register 幂等注册实例：相同 registration_id 返回同一实例，不重复创建。
@@ -62,6 +73,10 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*registry.
 		return nil, false, fmt.Errorf("register: fingerprint must not be empty")
 	}
 	now := s.clock.Now()
+	expiresAt := input.ExpiresAt
+	if expiresAt.IsZero() {
+		expiresAt = now.Add(s.heartbeatTTL)
+	}
 	var (
 		result  *registry.WorkerInstance
 		created bool
@@ -90,7 +105,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*registry.
 			Advertisements:    input.Advertisements,
 			SandboxSupport:    input.SandboxSupport,
 			RegisteredAt:      input.RegisteredAt,
-			ExpiresAt:         input.ExpiresAt,
+			ExpiresAt:         expiresAt,
 			Now:               now,
 		}
 
@@ -146,6 +161,7 @@ func (s *Service) Heartbeat(ctx context.Context, input HeartbeatInput) (bool, er
 		if !applied {
 			return nil
 		}
+		instance.ExpiresAt = now.Add(s.heartbeatTTL)
 		return store.Workers().Update(ctx, instance, expectedRevision)
 	}); err != nil {
 		return false, fmt.Errorf("heartbeat worker %s: %w", input.WorkerInstanceID, err)

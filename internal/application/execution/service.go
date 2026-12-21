@@ -452,10 +452,19 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 			}
 			return err
 		}
+		persistedRevision := record.Revision
 		if input.TaskID != "" && record.TaskID != input.TaskID {
 			return nil
 		}
-		if record.Status != assignment.StatusAccepted {
+		if record.Status == assignment.StatusPending {
+			// 授权确认与结果来自不同流，结果可能先到；仅在接受截止内接受并终结同一代际。
+			if !record.AcceptDeadlineAt.IsZero() && now.After(record.AcceptDeadlineAt) {
+				return nil
+			}
+			if err := record.Accept(now); err != nil {
+				return err
+			}
+		} else if record.Status != assignment.StatusAccepted {
 			return nil
 		}
 		node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
@@ -486,7 +495,7 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 				"assignment_id", record.ID)
 		}
 
-		expectedAssignment := record.Revision
+		expectedAssignment := persistedRevision
 		expectedNode := node.Revision
 		if err := record.Complete(now); err != nil {
 			return err

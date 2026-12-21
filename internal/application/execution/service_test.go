@@ -1232,3 +1232,34 @@ func TestFailedResultFailsRun(t *testing.T) {
 		t.Fatalf("workflow status = %s", status)
 	}
 }
+
+func TestResultBeforeAcknowledgementAcceptWithinDeadline(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if assigned, err := fx.scheduler.DispatchOnce(ctx); err != nil || assigned != 1 {
+		t.Fatalf("DispatchOnce() = %d, %v", assigned, err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if taskA.Status != assignment.StatusPending {
+		t.Fatalf("assignment status = %s, want PENDING", taskA.Status)
+	}
+	applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleResult() = %v, %v", applied, err)
+	}
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || applied {
+		t.Fatalf("late acknowledgement = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeSucceeded || view.Nodes[1].State != execution.NodeReady {
+		t.Fatalf("unexpected nodes: %+v, %+v", view.Nodes[0], view.Nodes[1])
+	}
+}
