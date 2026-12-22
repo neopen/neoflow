@@ -50,7 +50,7 @@
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
-- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入
+- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 2.0 的 Redis Streams 三端口适配已通过真实成功/取消联调，跨面剩余项并入 v0.3 收口
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
 - **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消/暂停/恢复会下发携带 fencing 的控制指令并跟踪 ACK/结果；支持执行进度、节点超时与基础重试
 - **Lease 续租** — 校验 lease/assignment/fencing/worker，按 renewal_id 幂等延长租约并定向返回 `execution.lease.renew`，单次续期受最大窗口约束
@@ -69,7 +69,7 @@
 >
 > v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。v0.3 已交付切片包括沙箱准入、Outbox 重试/死信、Lease 过期与续租、执行超时最终化、携带 fencing 且带失败收口的取消/暂停/恢复控制、检查点上报/确认、恢复记录/ReplaySafety 自动重排与实例心跳过期标记。
 >
-> **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.4.0 与跨仓闭环归 v0.2.1 / Phase 25。
+> **这还不是端到端交付版本。** NeoTask 2.0 已与 NeoFlow 0.3 完成真实 Redis Streams 联调（注册 → 心跳 → 派发 → 确认 → 执行 → 结果成功闭环，以及取消控制闭环），并已对齐 Shared Contracts 0.4.0；Lease 续期、Checkpoint 上报、Inventory 上报等主动端口、暂停/恢复闭环、沙箱执行面与跨仓 CI 仍待补齐。原 v0.2.1 的最小跨面闭环已并入 v0.3 的完成门槛。
 >
 > NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
 

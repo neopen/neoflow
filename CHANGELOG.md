@@ -58,6 +58,7 @@
 
 - 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，公开内容迁至 `docs/website/docs`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
 - 官网导航重构：新增快速开始与分组侧边栏，文档总览补充能力矩阵、角色阅读路径与文档地图；落地页状态更新到 v0.3 控制面能力。
+- 路线图：取消 v0.2.1 独立版本，将 Phase 25 最小跨面闭环并入 v0.3 发布门槛；README 状态同步到 NeoTask 2.0 真实联调进展。
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
 

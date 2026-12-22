@@ -47,7 +47,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction, with retry, exponential backoff, and dead-letter handling
 - **Optimistic concurrency** — revision-based updates reject conflicting writers
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
-- **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, and `RECEIVED`/`REJECTED` acknowledgements. NeoTask itself has no NeoFlow consumer/reporter yet; the adapter is planned for v0.2.1.
+- **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, `RECEIVED`/`REJECTED` acknowledgements, and sandbox capability reporting; NeoTask 2.0's Redis Streams three-port adapter has passed real success/cancel integration, with remaining cross-plane gaps folded into v0.3.
 - **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
 - **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored, and cancel/pause/resume requests are dispatched as fenced control messages with ACK/result tracking
 - **Lease renewal** — fenced renewal requests extend the active lease with idempotent `renewal_id` handling, a bounded renewal window, and a targeted `execution.lease.renew` response
@@ -66,7 +66,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 >
 > v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. v0.3 slices delivered so far include sandbox admission, outbox retry/dead-letter, lease expiry and renewal, execution timeout finalization, fenced cancel/pause/resume control with fail-closed deadlines, checkpoint report/acknowledgement, recovery recording with safe decisions, and instance heartbeat-expiry marking.
 >
-> **This is not an end-to-end release yet.** NeoTask 1.x has no NeoFlow consumer/reporter, and NeoTask 2.0's execution-plane integration is still deferred. The current two-instance loop is validated with a contract-compatible worker stand-in. Real NeoTask integration, contract 0.4.0, and cross-repo closure are tracked as v0.2.1 / Phase 25.
+> **This is not an end-to-end release yet.** NeoTask 2.0 has closed the real Redis Streams loop with NeoFlow 0.3 (registration → heartbeat → assignment → acknowledgement → execution → result success, plus cancel control) and is aligned with Shared Contracts 0.4.0. Active lease renewal/checkpoint/inventory ports on the NeoTask side, pause/resume closure, sandbox execution plane, and cross-repo CI are still pending. The former v0.2.1 minimum cross-plane closure has been merged into the v0.3 completion gate.
 >
 > NeoFlow does not execute agent code and does not own worker capacity. It is the single authority for execution control decisions.
 
