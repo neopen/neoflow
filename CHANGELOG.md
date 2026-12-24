@@ -59,6 +59,7 @@
 - 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，公开内容迁至 `docs/website/docs`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
 - 官网导航重构：新增快速开始与分组侧边栏，文档总览补充能力矩阵、角色阅读路径与文档地图；落地页状态更新到 v0.3 控制面能力。
 - 路线图：取消 v0.2.1 独立版本，将 Phase 25 最小跨面闭环并入 v0.3 发布门槛；README 状态同步到 NeoTask 2.0 真实联调进展。
+- 跨面联调状态同步：NeoTask 2.0 已补齐 HTTPS Webhook/多目标、可观测性、混沌/性能验收，并在真实 NeoFlow 0.3 上通过成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级 pause-resume 共 5 例联调（2026-12-22）；NeoTask 2.0 版本仍为 1.13.0 待发布，NeoFlow v0.3 剩余收口项为跨仓 CI、5+ 节点多进程 DAG 与故障矩阵、版本兼容矩阵、沙箱执行面及 Execution/Lease 深度对账。
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
 

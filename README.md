@@ -18,6 +18,8 @@
   </p>
 </p>
 
+
+
 > - 🧭 **Control plane, not executor**: NeoFlow owns workflow lifecycle, DAG progression, scheduling, and execution authorization; NeoTask runs the actual work.
 > - 🧱 **PostgreSQL is the source of truth**: Redis is transport and cache only, never the basis for execution authority.
 > - 📨 **Transport-agnostic messaging**: a `Transport` port decouples business logic from Redis Streams; MQ/RPC adapters can be added without touching the domain.
@@ -47,7 +49,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Unit of Work + Transactional Outbox** — state changes and events commit in the same transaction, with retry, exponential backoff, and dead-letter handling
 - **Optimistic concurrency** — revision-based updates reject conflicting writers
 - **Transport abstraction** — `ports.Transport` with Redis Streams delivery, consumer groups, ACK, pending reclaim, retry limits, and a dead-letter stream
-- **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, `RECEIVED`/`REJECTED` acknowledgements, and sandbox capability reporting; NeoTask 2.0's Redis Streams three-port adapter has passed real success/cancel integration, with remaining cross-plane gaps folded into v0.3.
+- **NeoTask runtime registry (NeoFlow side)** — `runtime.register` and `runtime.heartbeat` handling with schema validation, registration idempotency, monotonic heartbeat sequences, `RECEIVED`/`REJECTED` acknowledgements, and sandbox capability reporting; NeoTask 2.0's four-port, HTTPS Webhook, and multi-target adapters are implemented and have passed real success, cancel, lease renewal, checkpoint/inventory reporting, and pause-resume integration, with cross-repo CI and fault matrix still pending.
 - **Scheduler and assignment loop** — READY node selection, capability matching, assignment dispatch, ACK/rejection handling, lease and FencingToken issuance
 - **Execution management** — execution results advance the DAG, failures terminate the run, stale FencingTokens are ignored, and cancel/pause/resume requests are dispatched as fenced control messages with ACK/result tracking
 - **Lease renewal** — fenced renewal requests extend the active lease with idempotent `renewal_id` handling, a bounded renewal window, and a targeted `execution.lease.renew` response
@@ -62,13 +64,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Layered configuration** — defaults < YAML (`NEOFLOW_CONFIG`) < environment variables, with unknown-field rejection
 - **Production engineering** — distroless non-root image, Compose, GitHub Actions, CodeQL, Dependabot, GoReleaser, and contract validation
 
-> **Status**
->
-> v0.1 (engineering foundation, definitions, and DAG) is delivered. v0.2 control-plane functionality is complete: PostgreSQL repositories, Redis Streams transport, NeoFlow-side runtime registry, heartbeat, inbox deduplication, scheduler, priority/capacity matching, assignment accept timeout, node timeout/retry, execution progress/results, lease/fencing, and the outbox dispatcher. v0.3 slices delivered so far include sandbox admission, outbox retry/dead-letter, lease expiry and renewal, execution timeout finalization, fenced cancel/pause/resume control with fail-closed deadlines, checkpoint report/acknowledgement, recovery recording with safe decisions, and instance heartbeat-expiry marking.
->
-> **This is not an end-to-end release yet.** NeoTask 2.0 has closed the real Redis Streams loop with NeoFlow 0.3 (registration → heartbeat → assignment → acknowledgement → execution → result success, plus cancel control) and is aligned with Shared Contracts 0.4.0. Active lease renewal/checkpoint/inventory ports on the NeoTask side, pause/resume closure, sandbox execution plane, and cross-repo CI are still pending. The former v0.2.1 minimum cross-plane closure has been merged into the v0.3 completion gate.
->
-> NeoFlow does not execute agent code and does not own worker capacity. It is the single authority for execution control decisions.
+
 
 ---
 
@@ -109,7 +105,8 @@ graph TB
     CU --> HTTP
 ```
 
-Dependency direction is fixed: `api / infrastructure → application → domain`; `platform` is shared by all layers, and `domain` depends on no framework, database, or transport SDK.
+> Dependency direction is fixed: `api / infrastructure → application → domain`; `platform` is shared by all layers, and `domain` depends on no framework, database, or transport SDK.
+>
 
 **Development Roadmap**
 
@@ -241,7 +238,8 @@ curl -X POST http://localhost:8080/v1/workflows \
   }'
 ```
 
-Tenant identity comes exclusively from the gateway-injected `X-NeoFlow-Tenant-ID` header. Deploy NeoFlow behind a gateway that authenticates requests and strips any client-supplied header of the same name.
+> Tenant identity comes exclusively from the gateway-injected `X-NeoFlow-Tenant-ID` header. Deploy NeoFlow behind a gateway that authenticates requests and strips any client-supplied header of the same name.
+>
 
 ---
 
@@ -275,7 +273,8 @@ Errors use a fixed shape:
 }
 ```
 
-See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.4.0`).
+> See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.4.0`).
+>
 
 ---
 
@@ -302,35 +301,10 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_REDIS_CLAIM_MIN_IDLE` | `30s` | Idle threshold before pending messages are reclaimed |
 | `NEOFLOW_REDIS_MAX_DELIVERIES` | `5` | Delivery attempts before moving to the dead-letter stream |
 
-Blank environment variables are treated as unset. See [docs/transport.md](docs/transport.md) for the key layout and delivery semantics.
+> Blank environment variables are treated as unset. See [docs/transport.md](docs/transport.md) for the key layout and delivery semantics.
+>
 
----
 
-## Repository Layout
-
-```text
-cmd/neoflow/                       Process entry point and CLI
-configs/                           Example configuration
-internal/app/                      Dependency assembly and lifecycle
-internal/api/                      HTTP routes, handlers, and probes
-internal/application/ports/        Repository / UoW / Outbox / Transport / Clock / ID ports
-internal/application/registry/     NeoTask registration and heartbeat use cases
-internal/application/workflow/     Workflow definition use cases
-internal/config/                   Layered configuration
-internal/contracts/                Shared Contracts loading and validation
-internal/domain/dag/               DAG model, validation, and progression engine
-internal/domain/registry/          Worker instance aggregate and heartbeat rules
-internal/domain/statemachine/      Generic state machine
-internal/domain/workflow/          Workflow aggregate and state
-internal/infrastructure/memory/    In-memory adapters for tests and local development
-internal/infrastructure/postgres/  PostgreSQL pool, repositories, and migrations
-internal/infrastructure/redisstream/ Redis Streams transport adapter
-internal/messaging/                Inbox deduplication and message handlers
-internal/platform/                 Clock, ID generation, and HTTP primitives
-internal/protocol/                 Message types, logical topics, and schema IDs
-migrations/                        Embedded SQL migrations
-docs/                              Architecture, domain, database, and operations docs
-```
 
 ---
 
