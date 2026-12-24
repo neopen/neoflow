@@ -71,42 +71,121 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 ## Architecture & Evolution
 
 ```mermaid
-graph TB
-    subgraph Clients["Clients"]
-        CU[CI / Operators / Business API]
+flowchart TB
+    subgraph ACCESS["Access & Contracts"]
+        direction LR
+        CALLER(["Business API / CI / Ops"])
+        HTTP["HTTP API<br/>workflows · runs<br/>control · query"]
+        PROBES["Health Probes<br/>healthz · readyz · version"]
+        CLI["NeoFlow CLI<br/>validate · migrate · outbox"]
     end
 
-    subgraph NeoFlow["NeoFlow Control Plane"]
-        HTTP[HTTP API + Probes]
-        WF[Workflow Application]
-        REG[Runtime Registry]
-        DAGE[DAG Engine]
-        PORTS[Ports<br/>Store / Outbox / Transport]
-
-        HTTP --> WF
-        HTTP --> REG
-        WF --> DAGE
-        WF --> PORTS
-        REG --> PORTS
+    subgraph ORCH["Orchestration & Application"]
+        direction LR
+        WF["Workflow Service<br/>definitions · lifecycle"]
+        RUN["Run / Control<br/>start · cancel<br/>pause · resume"]
+        REG["Runtime Registry<br/>register · heartbeat<br/>capabilities"]
+        DAG["DAG Engine<br/>ready nodes · routing"]
     end
 
-    subgraph Data["State & Messaging"]
-        PG[(PostgreSQL<br/>authoritative state)]
-        RS[(Redis Streams<br/>transport / cache only)]
+    subgraph EXECUTION["Scheduling & Execution Management"]
+        direction LR
+        SCHED["Scheduler<br/>priority · capacity<br/>capability"]
+        ASSIGN["Assignment Manager<br/>dispatch · ack · timeout"]
+        LEASE["Lease & Fencing<br/>issue · renew<br/>expire · revoke"]
+        EXEC["Execution Manager<br/>progress · result<br/>timeout finalization"]
+        CP["Checkpoint<br/>reference · sequence<br/>targeted ack"]
+        SAND["Sandbox Admission<br/>policy · attestation"]
     end
 
+    subgraph REL["Reliability & Recovery"]
+        direction LR
+        INBOX["Inbox Deduplication<br/>message idempotency"]
+        OUTBOX["Transactional Outbox<br/>retry · backoff<br/>dead letter · replay"]
+        REC["Recovery & Reconciliation<br/>ReplaySafety<br/>auto requeue / manual"]
+    end
+
+    subgraph OPS["Observability & Ops"]
+        direction LR
+        METRICS["Prometheus /metrics<br/>outbox delivery counters"]
+        LOGS["Structured Logs<br/>requests · state<br/>transitions"]
+    end
+
+    subgraph DATA["State, Ports & Messaging"]
+        direction LR
+        PORTS["Ports<br/>Store · Outbox · Transport"]
+        PG[("PostgreSQL<br/>authoritative<br/>control state")]
+        RS[("Redis Streams<br/>transport / cache only")]
+    end
+
+    CONTRACTS[["Shared Contracts<br/>JSON Schema<br/>HEPX-SC-INT-002"]]:::contract
+    NT["NeoTask 2.0 Execution Plane<br/>consume · execute · report<br/>events / active updates"]:::external
+
+    CALLER --> HTTP
+    CALLER -. "operate" .-> CLI
+    CONTRACTS -. "validate requests / messages" .-> HTTP
+    CONTRACTS -. "validate registration" .-> REG
+    HTTP --> WF
+    HTTP --> REG
+    HTTP --> PROBES
+    WF --> DAG
+    WF --> RUN
+    WF --> SCHED
+    WF --> OUTBOX
+    RUN --> ASSIGN
+    DAG --> SCHED
+    SCHED --> ASSIGN
+    SCHED -. "admission policy" .-> SAND
+    ASSIGN --> LEASE
+    ASSIGN --> EXEC
+    ASSIGN --> OUTBOX
+    EXEC --> DAG
+    EXEC -. "attestation check" .-> SAND
+    REG --> OUTBOX
+    INBOX --> WF
+    INBOX --> EXEC
+    INBOX --> CP
+    INBOX --> REC
+    CP --> OUTBOX
+    CP -. "recovery context" .-> ASSIGN
+    REC --> OUTBOX
+    REC -. "requeue / manual" .-> ASSIGN
+    OUTBOX --> PORTS
+    OUTBOX --> METRICS
+    PORTS --> INBOX
     PORTS --> PG
-    PORTS --> RS
-    RS <-->|register / heartbeat / assignment / result| NT[NeoTask Instances]
+    PORTS <-->|consume / publish| RS
+    RS <-->|assignment · result · control · active updates| NT
 
-    SC[[Shared Contracts<br/>JSON Schema]] -.->|validate| HTTP
-    SC -.->|validate| REG
+    classDef entry fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B,stroke-width:1.4px
+    classDef api fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E,stroke-width:1.4px
+    classDef core fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.4px
+    classDef context fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px
+    classDef reliability fill:#FEF2F2,stroke:#DC2626,color:#7F1D1D,stroke-width:1.4px
+    classDef ops fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.4px
+    classDef storage fill:#F8FAFC,stroke:#475569,color:#0F172A,stroke-width:1.4px
+    classDef contract fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px,stroke-dasharray:4 3
+    classDef external fill:#FFFFFF,stroke:#94A3B8,color:#475569,stroke-dasharray:5 3
 
-    CU --> HTTP
+    class CALLER entry
+    class HTTP,CLI api
+    class WF,RUN,REG,DAG,SCHED,ASSIGN,LEASE,EXEC core
+    class CP,SAND context
+    class INBOX,OUTBOX,REC reliability
+    class METRICS,LOGS,PROBES ops
+    class PORTS,PG,RS storage
+
+    style ACCESS fill:#F8FAFF,stroke:#C7D2FE,stroke-width:1px
+    style ORCH fill:#F0FDF4,stroke:#A7F3D0,stroke-width:1px
+    style EXECUTION fill:#ECFDF5,stroke:#86EFAC,stroke-width:1px
+    style REL fill:#FFF7F7,stroke:#FECACA,stroke-width:1px
+    style OPS fill:#FAF8FF,stroke:#DDD6FE,stroke-width:1px
+    style DATA fill:#F8FAFC,stroke:#CBD5E1,stroke-width:1px
 ```
 
-> Dependency direction is fixed: `api / infrastructure → application → domain`; `platform` is shared by all layers, and `domain` depends on no framework, database, or transport SDK.
+> Solid lines show the main control-plane call paths; dashed lines show contract validation, policy constraints, recovery context, or operator branches. PostgreSQL is the authoritative state source, Redis Streams is transport/cache only, and NeoTask 2.0 acts only as the execution plane: it consumes assignments and control commands, reports events, and sends active lease-renewal / checkpoint / inventory updates.
 >
+> Dependency direction is fixed: `api / infrastructure → application → domain`; `platform` is shared by all layers, and `domain` depends on no framework, database, or transport SDK.
 
 **Development Roadmap**
 
@@ -119,7 +198,7 @@ timeline
                                : PostgreSQL & migrations
                                : YAML definitions and DAG engine
 
-    section v0.2 (Delivered, drill pending)
+    section v0.2 (Delivered)
         Execution Plane Loop : Redis Streams transport
                              : Registry, heartbeat, inbox
                              : Scheduler, priority, capacity

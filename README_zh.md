@@ -1,7 +1,7 @@
 <p align="center">
   <h1 align="center">🧭 NeoFlow 分布式工作流控制面</h1>
   <p align="center">
-    <strong>DAG 编排 · 执行授权 · 可靠状态收敛</strong>
+    <strong>NeoTask 的 DAG 编排 · 执行授权 · 可靠状态收敛</strong>
   </p>
   <p align="center">
     <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.26+-00ADD8.svg?style=flat-square&logo=go&logoColor=white" alt="Go"></a>
@@ -17,6 +17,7 @@
     <a href="https://github.com/neopen/neoflow/issues/">反馈</a>
   </p>
 </p>
+
 
 
 
@@ -74,42 +75,121 @@
 ## 架构与演进
 
 ```mermaid
-graph TB
-    subgraph Clients["调用方"]
-        CU[CI / 运维 / 业务 API]
+flowchart TB
+    subgraph ACCESS["接入层与契约"]
+        direction LR
+        CALLER(["业务 API / CI / 运维"])
+        HTTP["HTTP API<br/>工作流 · 运行 · 控制 · 查询"]
+        PROBES["健康探针<br/>healthz · readyz · version"]
+        CLI["NeoFlow CLI<br/>validate · migrate · outbox"]
     end
 
-    subgraph NeoFlow["NeoFlow 控制面"]
-        HTTP[HTTP API + 探针]
-        WF[Workflow 应用服务]
-        REG[运行时注册]
-        DAGE[DAG 引擎]
-        PORTS[端口<br/>Store / Outbox / Transport]
-
-        HTTP --> WF
-        HTTP --> REG
-        WF --> DAGE
-        WF --> PORTS
-        REG --> PORTS
+    subgraph ORCH["编排与应用层"]
+        direction LR
+        WF["Workflow Service<br/>定义 · 运行生命周期"]
+        RUN["Run / Control<br/>启动 · 取消 · 暂停 · 恢复"]
+        REG["Runtime Registry<br/>注册 · 心跳 · 能力申报"]
+        DAG["DAG Engine<br/>就绪节点 · 边路由"]
     end
 
-    subgraph Data["状态与消息"]
-        PG[(PostgreSQL<br/>权威状态)]
-        RS[(Redis Streams<br/>仅传输 / 缓存)]
+    subgraph EXECUTION["调度与执行管理"]
+        direction LR
+        SCHED["Scheduler<br/>优先级 · 容量<br/>能力匹配"]
+        ASSIGN["Assignment Manager<br/>派发 · 确认 · 接受超时"]
+        LEASE["Lease & Fencing<br/>签发 · 续租 · 过期 · 撤销"]
+        EXEC["Execution Manager<br/>进度 · 结果<br/>超时最终化"]
+        CP["Checkpoint<br/>引用 · 单调序号<br/>定向确认"]
+        SAND["Sandbox Admission<br/>策略准入 · 证明校验"]
     end
 
+    subgraph REL["可靠性与恢复"]
+        direction LR
+        INBOX["Inbox 去重<br/>消息幂等"]
+        OUTBOX["Transactional Outbox<br/>重试 · 退避<br/>死信 · 重放"]
+        REC["Recovery & Reconciliation<br/>ReplaySafety<br/>自动重排 / 人工"]
+    end
+
+    subgraph OPS["可观测与运维"]
+        direction LR
+        METRICS["Prometheus /metrics<br/>Outbox 投递计数"]
+        LOGS["结构化日志<br/>请求 · 状态转换"]
+    end
+
+    subgraph DATA["状态、端口与消息"]
+        direction LR
+        PORTS["端口适配<br/>Store · Outbox · Transport"]
+        PG[("PostgreSQL<br/>控制面权威状态")]
+        RS[("Redis Streams<br/>仅传输 / 缓存")]
+    end
+
+    CONTRACTS[["Shared Contracts<br/>JSON Schema<br/>HEPX-SC-INT-002"]]:::contract
+    NT["NeoTask 2.0 执行面<br/>消费授权 · 执行任务<br/>回传事件 / 主动上报"]:::external
+
+    CALLER --> HTTP
+    CALLER -. "运维" .-> CLI
+    CONTRACTS -. "校验请求 / 消息" .-> HTTP
+    CONTRACTS -. "校验注册与能力" .-> REG
+    HTTP --> WF
+    HTTP --> REG
+    HTTP --> PROBES
+    WF --> DAG
+    WF --> RUN
+    WF --> SCHED
+    WF --> OUTBOX
+    RUN --> ASSIGN
+    DAG --> SCHED
+    SCHED --> ASSIGN
+    SCHED -. "准入策略" .-> SAND
+    ASSIGN --> LEASE
+    ASSIGN --> EXEC
+    ASSIGN --> OUTBOX
+    EXEC --> DAG
+    EXEC -. "证明校验" .-> SAND
+    REG --> OUTBOX
+    INBOX --> WF
+    INBOX --> EXEC
+    INBOX --> CP
+    INBOX --> REC
+    CP --> OUTBOX
+    CP -. "恢复上下文" .-> ASSIGN
+    REC --> OUTBOX
+    REC -. "重排 / 人工" .-> ASSIGN
+    OUTBOX --> PORTS
+    OUTBOX --> METRICS
+    PORTS --> INBOX
     PORTS --> PG
-    PORTS --> RS
-    RS <-->|注册 / 心跳 / 授权 / 结果| NT[NeoTask 实例]
+    PORTS <-->|消费 / 投递| RS
+    RS <-->|授权 · 结果 · 控制 · 主动上报| NT
 
-    SC[[Shared Contracts<br/>JSON Schema]] -.->|校验| HTTP
-    SC -.->|校验| REG
+    classDef entry fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B,stroke-width:1.4px
+    classDef api fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E,stroke-width:1.4px
+    classDef core fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.4px
+    classDef context fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px
+    classDef reliability fill:#FEF2F2,stroke:#DC2626,color:#7F1D1D,stroke-width:1.4px
+    classDef ops fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.4px
+    classDef storage fill:#F8FAFC,stroke:#475569,color:#0F172A,stroke-width:1.4px
+    classDef contract fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px,stroke-dasharray:4 3
+    classDef external fill:#FFFFFF,stroke:#94A3B8,color:#475569,stroke-dasharray:5 3
 
-    CU --> HTTP
+    class CALLER entry
+    class HTTP,CLI api
+    class WF,RUN,REG,DAG,SCHED,ASSIGN,LEASE,EXEC core
+    class CP,SAND context
+    class INBOX,OUTBOX,REC reliability
+    class METRICS,LOGS,PROBES ops
+    class PORTS,PG,RS storage
+
+    style ACCESS fill:#F8FAFF,stroke:#C7D2FE,stroke-width:1px
+    style ORCH fill:#F0FDF4,stroke:#A7F3D0,stroke-width:1px
+    style EXECUTION fill:#ECFDF5,stroke:#86EFAC,stroke-width:1px
+    style REL fill:#FFF7F7,stroke:#FECACA,stroke-width:1px
+    style OPS fill:#FAF8FF,stroke:#DDD6FE,stroke-width:1px
+    style DATA fill:#F8FAFC,stroke:#CBD5E1,stroke-width:1px
 ```
 
-> 依赖方向固定为 `api / infrastructure → application → domain`；`platform` 可被各层使用，`domain` 不依赖任何框架、数据库或传输 SDK。
+> 实线表示控制面主要调用路径，虚线表示契约校验、策略约束、恢复上下文或运维分支。PostgreSQL 是唯一权威状态源，Redis Streams 只承担传输与缓存；NeoTask 2.0 仅作为执行面，消费授权与控制指令，并回传事件及 Lease 续期 / Checkpoint / Inventory 主动上报。
 >
+> 依赖方向固定为 `api / infrastructure → application → domain`；`platform` 可被各层使用，`domain` 不依赖任何框架、数据库或传输 SDK。
 
 **发展路线图**
 
@@ -122,7 +202,7 @@ timeline
                  : PostgreSQL 与迁移
                  : YAML 定义与 DAG 引擎
 
-    section v0.2（已交付，演练待执行）
+    section v0.2（已交付）
         执行面闭环 : Redis Streams 传输
                    : 注册、心跳、Inbox
                    : 调度、优先级、容量匹配
