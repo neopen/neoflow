@@ -201,6 +201,8 @@ timeline
         工程底座 : 分层配置、日志、探针
                  : PostgreSQL 与迁移
                  : YAML 定义与 DAG 引擎
+                 : Shared Contracts 离线校验
+                 : 统一错误与请求日志
 
     section v0.2（已交付）
         执行面闭环 : Redis Streams 传输
@@ -222,20 +224,28 @@ timeline
         高级编排 : 复杂 DAG
                  : 对账
                  : 人工介入
+                 : Cron / 事件 / 资产触发
+                 : 动态扇出 · 退出清理
 
     section v0.9
         高可用 : 多实例控制面
                : 健康监控
                : Redis 缓存层
+               : 公平调度与租户配额
+               : 身份认证 · 策略引擎 · 审计
 
     section v1.0
         生产控制面 : 回填与 SLA
                    : 多租户
                    : Redis Streams GA
+                   : 混沌故障矩阵 · 长稳验收
+                   : 数据生命周期 · PITR 与归档
 
     section v2.0
         可视化编排 : 拖拽式工作流设计
                    : 运行视图
+                   : 运行时间线与单步诊断
+                   : 定义版本对比与模板复用
 ```
 
 ---

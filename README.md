@@ -197,6 +197,8 @@ timeline
         Engineering Foundation : Layered config, logging, probes
                                : PostgreSQL & migrations
                                : YAML definitions and DAG engine
+                               : Shared Contracts offline validation
+                               : Unified errors & request logs
 
     section v0.2 (Delivered)
         Execution Plane Loop : Redis Streams transport
@@ -218,20 +220,28 @@ timeline
         Advanced Orchestration : Complex DAG
                                : Reconciliation
                                : Human interaction
+                               : Cron / event / asset triggers
+                               : Dynamic fan-out & cleanup
 
     section v0.9
         High Availability : Multi-instance control plane
                           : Health monitoring
                           : Redis cache layer
+                          : Fair scheduling & quotas
+                          : Identity · policy · audit
 
     section v1.0
         Production Control Plane : Backfill and SLA
                                  : Multi-tenancy
                                  : Redis Streams GA
+                                 : Chaos fault matrix & soak tests
+                                 : Data lifecycle · PITR & archive
 
     section v2.0
         Visual Authoring : Drag-and-drop workflow design
                          : Run visualization
+                         : Run timeline & step diagnostics
+                         : Definition diff & template reuse
 ```
 
 ---
