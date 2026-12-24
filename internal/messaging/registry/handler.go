@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
@@ -24,6 +25,7 @@ import (
 // Validator 校验 Shared Contracts 实例，由契约注册表实现。
 type Validator interface {
 	Validate(schemaID string, instance any) error
+	ContractVersion() string
 }
 
 // Service 是注册与心跳用例的抽象，便于测试替换。
@@ -106,6 +108,11 @@ func (h *Handler) HandleRegistration(ctx context.Context, envelope ports.Envelop
 	}
 	if envelope.MessageID != message.RegistrationID {
 		return fmt.Errorf("%w: message_id must equal registration_id", ports.ErrInvalidMessage)
+	}
+	if expectedVersion := strings.TrimSpace(h.validator.ContractVersion()); expectedVersion != "" &&
+		strings.TrimSpace(message.ContractVersion) != expectedVersion {
+		return fmt.Errorf("%w: unsupported contract_version %q (expected %q)",
+			ports.ErrInvalidMessage, message.ContractVersion, expectedVersion)
 	}
 
 	var expiresAt time.Time

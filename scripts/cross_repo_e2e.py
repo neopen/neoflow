@@ -204,6 +204,46 @@ def _snapshot_stream_ids(client: Any, prefix: str, environment: str) -> dict[str
     return snapshot
 
 
+class _DelayedTaskSource:
+    def __init__(self, inner: Any, delay_seconds: float) -> None:
+        self._inner = inner
+        self._delay_seconds = max(0.0, delay_seconds)
+
+    async def _wait_once(self) -> None:
+        delay = self._delay_seconds
+        if delay > 0:
+            self._delay_seconds = 0.0
+            await asyncio.sleep(delay)
+
+    async def start(self) -> None:
+        await self._inner.start()
+
+    async def stop(self) -> None:
+        await self._inner.stop()
+
+    async def receive(self, *, max_messages: int, block_seconds: float) -> Any:
+        await self._wait_once()
+        return await self._inner.receive(max_messages=max_messages, block_seconds=block_seconds)
+
+    async def ack(self, message: Any) -> None:
+        await self._inner.ack(message)
+
+    async def retry(self, message: Any, *, delay_seconds: float = 0.0) -> None:
+        await self._inner.retry(message, delay_seconds=delay_seconds)
+
+    async def dead_letter(self, message: Any, *, error_code: str, detail: str = "") -> None:
+        await self._inner.dead_letter(message, error_code=error_code, detail=detail)
+
+    async def list_dead_letters(self, *, limit: int = 100, cursor: str | None = None) -> Any:
+        return await self._inner.list_dead_letters(limit=limit, cursor=cursor)
+
+    async def replay_dead_letter(self, dead_letter_id: str) -> bool:
+        return await self._inner.replay_dead_letter(dead_letter_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def run_worker() -> int:
     from neotask import TaskPool, TaskPoolConfig
     from neotask.flow import (
@@ -228,6 +268,10 @@ def run_worker() -> int:
     activity_log = Path(_required_env("NEOTASK_ACTIVITY_LOG"))
     ready_file = Path(_required_env("NEOTASK_READY_FILE"))
     delay = float(os.environ.get("NEOTASK_HANDLER_DELAY", str(HANDLER_DELAY_SECONDS)))
+    inbound_start_delay = float(os.environ.get("NEOTASK_INBOUND_START_DELAY", "0") or 0)
+    contract_version = os.environ.get("NEOTASK_CONTRACT_VERSION") or ""
+    runtime_version = os.environ.get("NEOTASK_RUNTIME_VERSION") or ""
+    replay_safety = os.environ.get("NEOTASK_REPLAY_SAFETY") or ""
 
     async def handler(data: dict[str, Any]) -> dict[str, Any]:
         meta = data.get("__helpenx__") or {}
@@ -268,23 +312,31 @@ def run_worker() -> int:
             maintenance_enabled=False,
         ),
     )
-    adapter = NeoFlowAdapter(
-        NeoFlowAdapterConfig(
-            redis_url=redis_url,
-            worker_instance_id=worker_instance_id,
-            worker_id=worker_id,
-            neotask_instance_id=neotask_instance_id,
-            capability_types=["noop"],
-            agent_id=agent_id,
-            agent_version="1.0.0",
-            prefix=prefix,
-            environment=environment,
-        )
-    )
+    adapter_options: dict[str, Any] = {
+        "redis_url": redis_url,
+        "worker_instance_id": worker_instance_id,
+        "worker_id": worker_id,
+        "neotask_instance_id": neotask_instance_id,
+        "capability_types": ["noop"],
+        "agent_id": agent_id,
+        "agent_version": "1.0.0",
+        "prefix": prefix,
+        "environment": environment,
+    }
+    if contract_version:
+        adapter_options["contract_version"] = contract_version
+    if runtime_version:
+        adapter_options["runtime_version"] = runtime_version
+    if replay_safety:
+        adapter_options["advertised_replay_safety"] = replay_safety
+    adapter = NeoFlowAdapter(NeoFlowAdapterConfig(**adapter_options))
+    inbound_source: Any = adapter.task_source
+    if inbound_start_delay > 0:
+        inbound_source = _DelayedTaskSource(inbound_source, inbound_start_delay)
     FlowIntegration.attach(
         pool,
         FlowConfig(
-            inbound=InboundConfig(source=adapter.task_source, block_seconds=0.1),
+            inbound=InboundConfig(source=inbound_source, block_seconds=0.1),
             outbound=OutboundConfig(
                 sink=adapter.event_sink,
                 poll_interval=0.1,

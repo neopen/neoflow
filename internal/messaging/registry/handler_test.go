@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,10 +47,18 @@ func (s *stubService) Heartbeat(_ context.Context, input registryapp.HeartbeatIn
 }
 
 type stubValidator struct {
-	err error
+	err             error
+	contractVersion string
 }
 
 func (v stubValidator) Validate(string, any) error { return v.err }
+
+func (v stubValidator) ContractVersion() string {
+	if v.contractVersion == "" {
+		return "0.4.0"
+	}
+	return v.contractVersion
+}
 
 type capturedMessage struct {
 	topic    string
@@ -93,7 +102,7 @@ func newHandler(t *testing.T, service Service, publisher Publisher, validator Va
 
 const registrationPayload = `{
   "registration_id": "registration-001",
-  "contract_version": "0.1.0",
+  "contract_version": "0.4.0",
   "neotask_instance_id": "neotask-001",
   "worker_id": "worker-001",
   "worker_instance_id": "worker-instance-001",
@@ -122,6 +131,25 @@ func TestHandleRegistrationMapsMessage(t *testing.T) {
 	}
 	if !service.registerInput.RegisteredAt.Equal(time.Date(2026, 12, 3, 9, 59, 0, 0, time.UTC)) {
 		t.Errorf("registered_at = %v", service.registerInput.RegisteredAt)
+	}
+}
+
+func TestHandleRegistrationRejectsContractVersionMismatch(t *testing.T) {
+	service := &stubService{}
+	handler := newHandler(t, service, &stubPublisher{}, stubValidator{contractVersion: "0.4.0"})
+	mismatched := strings.Replace(registrationPayload, `"contract_version": "0.4.0"`,
+		`"contract_version": "0.3.0"`, 1)
+
+	err := handler.HandleRegistration(context.Background(), ports.Envelope{
+		MessageID: "registration-001",
+		Type:      protocol.TypeRuntimeRegister,
+		Payload:   json.RawMessage(mismatched),
+	})
+	if !errors.Is(err, ports.ErrInvalidMessage) {
+		t.Fatalf("HandleRegistration() error = %v, want ErrInvalidMessage", err)
+	}
+	if service.registerInput.WorkerInstanceID != "" {
+		t.Fatalf("mismatched contract version must not register: %+v", service.registerInput)
 	}
 }
 

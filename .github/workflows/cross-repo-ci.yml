@@ -172,3 +172,97 @@ jobs:
           if [ -f "$pid_file" ]; then
             kill "$(cat "$pid_file")" 2>/dev/null || true
           fi
+
+  cross-repo-fault-matrix:
+    name: NeoFlow x NeoTask Cross-Plane Fault Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: neoflow
+          POSTGRES_PASSWORD: neoflow
+          POSTGRES_DB: neoflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U neoflow -d neoflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout NeoFlow
+        uses: actions/checkout@v7
+        with:
+          path: neoflow
+
+      - name: Checkout pinned NeoTask
+        uses: actions/checkout@v7
+        with:
+          repository: neopen/neotask
+          ref: ${{ inputs.neotask_ref || env.NEOTASK_REF }}
+          path: neotask
+
+      - name: Download pinned community contracts
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
+          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
+          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
+          sha256sum -c SHA256SUMS
+          mv "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}" "$GITHUB_WORKSPACE/helpenx-community-contracts"
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: neoflow/go.mod
+          cache-dependency-path: neoflow/go.sum
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: neotask/pyproject.toml
+
+      - name: Install NeoTask flow package
+        working-directory: neotask
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[flow]" jsonschema
+
+      - name: Build NeoFlow
+        working-directory: neoflow
+        run: |
+          mkdir -p bin
+          go build -trimpath -o bin/neoflow ./cmd/neoflow
+
+      - name: Run cross-plane fault matrix
+        working-directory: neoflow
+        env:
+          NEOFLOW_BIN: ${{ github.workspace }}/neoflow/bin/neoflow
+          NEOFLOW_DB_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
+          NEOFLOW_REDIS_URL: redis://localhost:6379/0
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-community-contracts/schemas
+          NEOFLOW_E2E_REDIS_CONTAINER: ${{ job.services.redis.id }}
+          NEOFLOW_FAULT_LOG_DIR: ${{ github.workspace }}/fault-matrix-logs
+        run: python scripts/cross_repo_fault_matrix.py
+
+      - name: Upload fault matrix logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-repo-fault-matrix-logs
+          path: fault-matrix-logs
+          retention-days: 7
+          if-no-files-found: warn
