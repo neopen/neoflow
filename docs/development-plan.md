@@ -17,7 +17,7 @@
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
-| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI、5+ 节点多进程 DAG 与故障矩阵、版本兼容矩阵待补；原 v0.2.1 最小闭环并入 v0.3 |
+| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI 工作流与 6 节点双进程 DAG 验收脚本已交付，本地真实 PostgreSQL/Redis 环境通过；故障矩阵、版本兼容矩阵待补；原 v0.2.1 最小闭环并入 v0.3 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行；真实 NeoTask 2.0 已通过取消控制与暂停/恢复（含检查点续跑）闭环联调 |
@@ -26,8 +26,8 @@
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费已接入；真实 NeoTask 2.0 Inventory 上报与消费已联调 |
 | Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面；真实 NeoTask 2.0 续期往返已联调 |
-| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI 与故障矩阵随 v0.3 收口 |
-| v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，剩余跨仓 CI、5+ 节点 DAG 与故障矩阵、版本兼容矩阵待补 |
+| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI 已交付，故障矩阵随 v0.3 收口 |
+| v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，跨仓 CI 与 6 节点双进程 DAG 本地验收通过；剩余故障矩阵、版本兼容矩阵待补 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排、心跳超时与清单对账） | 未开始 | Execution/Lease 深度对账、Human Interaction、HA、生产观测 |
 | NeoTask 2.0 执行面接入（D3/C6） | 已实现未发布 | 四端口、HTTPS Webhook、多目标出站、指标/Prometheus、结构化日志、混沌/性能验收与示例已完成；包版本仍为 1.13.0，待发布 |
 
@@ -1932,7 +1932,8 @@ neoflow/
 - Shared Contracts 0.4.0 已对齐；0.3.0 起已包含 control fencing、checkpoint/recovery、artifact 公告与 worker/task 版本 Schema。
 - NeoTask 2.0 的 `neotask[flow]` 已在 `releases/release_2.x` 实现四端口、Redis Streams 与 HTTPS Webhook 适配器、多目标出站、任务级暂停/恢复、可观测性与混沌/性能验收；NeoTask 2.0.0 尚未发布（版本仍为 1.13.0）。
 - 已在真实 NeoFlow 0.3 上通过 5 例联调（2026-12-22）：成功闭环、取消控制、Lease 续期、Checkpoint/Inventory 上报消费确认、任务级 pause-resume（含检查点续跑）；真实结果同时确认 NeoFlow 心跳续期注册有效期与结果先于确认到达等阻塞点已修复。
-- 尚未完成：跨仓 CI（NF-250）、5+ 节点多进程 DAG 与故障矩阵、版本兼容矩阵、沙箱执行面、Execution/Lease 深度对账与检查点生命周期。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
+- NF-250 跨仓 CI 已交付（2026-12-24）：`.github/workflows/cross-repo-ci.yml` 固定 NeoFlow 当前提交、NeoTask `2c21a7fd` 与 Shared Contracts v0.4.0，启动 PostgreSQL 17、Redis 7 与真实 NeoFlow，再运行 `scripts/cross_repo_e2e.py`；脚本启动两个真实 NeoTask 进程完成 6 节点 fan-out/join DAG，断言 6 节点各执行 1 次且恰好使用两个 worker，并逐条校验跨面 Redis Streams 消息符合 Shared Contracts Schema。本地等价环境（Contracts v0.4.0 Release 包、PostgreSQL 17、Redis 7、干净虚拟环境安装 `neotask[flow]`）验证通过；GitHub Actions 首次远端运行待 NeoTask 固定提交推送后触发。
+- 尚未完成：故障矩阵、版本兼容矩阵、沙箱执行面、Execution/Lease 深度对账与检查点生命周期，以及跨仓 CI 推送后的远端首次通过。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
 
 ---
 

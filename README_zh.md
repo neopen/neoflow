@@ -53,7 +53,7 @@
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
-- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 2.0 的四端口、HTTPS Webhook 与多目标适配已实现，并通过真实成功、取消、Lease 续期、Checkpoint/Inventory 上报与 pause-resume 联调，跨仓 CI 与故障矩阵待补
+- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 2.0 的四端口、HTTPS Webhook 与多目标适配已实现，并通过真实成功、取消、Lease 续期、Checkpoint/Inventory 上报与 pause-resume 联调；跨仓 CI 工作流与 6 节点双进程 DAG 验收脚本已交付并在本地真实依赖环境通过，故障矩阵待补
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
 - **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消/暂停/恢复会下发携带 fencing 的控制指令并跟踪 ACK/结果；支持执行进度、节点超时与基础重试
 - **Lease 续租** — 校验 lease/assignment/fencing/worker，按 renewal_id 幂等延长租约并定向返回 `execution.lease.renew`，单次续期受最大窗口约束

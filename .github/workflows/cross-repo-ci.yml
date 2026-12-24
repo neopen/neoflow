@@ -1,0 +1,174 @@
+name: Cross-Repo Integration CI
+
+on:
+  push:
+    branches: ["main", "dev", "releases/release_*"]
+  pull_request:
+    branches: ["main", "dev", "releases/release_*"]
+  workflow_dispatch:
+    inputs:
+      neotask_ref:
+        description: "NeoTask ref or commit SHA to test (defaults to the pinned commit)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-repo-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CONTRACTS_VERSION: "0.4.0"
+  # Pinned NeoTask 2.0 commit on releases/release_2.x.
+  NEOTASK_REF: "2c21a7fd020928d0f0a0b2a6d4178723d40a9767"
+
+jobs:
+  cross-repo-e2e:
+    name: NeoFlow x NeoTask x Shared Contracts E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: neoflow
+          POSTGRES_PASSWORD: neoflow
+          POSTGRES_DB: neoflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U neoflow -d neoflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout NeoFlow
+        uses: actions/checkout@v7
+        with:
+          path: neoflow
+
+      - name: Checkout pinned NeoTask
+        uses: actions/checkout@v7
+        with:
+          repository: neopen/neotask
+          ref: ${{ inputs.neotask_ref || env.NEOTASK_REF }}
+          path: neotask
+
+      - name: Download pinned community contracts
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
+          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
+          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
+          sha256sum -c SHA256SUMS
+          mv "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}" "$GITHUB_WORKSPACE/helpenx-community-contracts"
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: neoflow/go.mod
+          cache-dependency-path: neoflow/go.sum
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: neotask/pyproject.toml
+
+      - name: Report pinned revisions
+        run: |
+          {
+            echo "### Cross-repo versions"
+            echo "- NeoFlow: \`${{ github.sha }}\`"
+            echo "- NeoTask: \`$(git -C neotask rev-parse HEAD)\`"
+            echo "- Shared Contracts: \`v${CONTRACTS_VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install NeoTask flow package
+        working-directory: neotask
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[flow]" jsonschema
+
+      - name: Build NeoFlow
+        working-directory: neoflow
+        run: |
+          mkdir -p bin
+          go build -trimpath -o bin/neoflow ./cmd/neoflow
+
+      - name: Migrate database
+        working-directory: neoflow
+        env:
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-community-contracts/schemas
+          NEOFLOW_CONTRACTS_PROFILE: neoflow
+          NEOFLOW_DB_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
+          NEOFLOW_REDIS_URL: redis://localhost:6379/0
+        run: ./bin/neoflow migrate
+
+      - name: Start NeoFlow
+        working-directory: neoflow
+        env:
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-community-contracts/schemas
+          NEOFLOW_CONTRACTS_PROFILE: neoflow
+          NEOFLOW_ENV: development
+          NEOFLOW_HTTP_ADDR: 127.0.0.1:8080
+          NEOFLOW_DB_DSN: postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable
+          NEOFLOW_REDIS_URL: redis://localhost:6379/0
+          NEOFLOW_REDIS_PREFIX: neoflow
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/cross-repo-logs"
+          nohup ./bin/neoflow > "$GITHUB_WORKSPACE/cross-repo-logs/neoflow-server.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/cross-repo-logs/neoflow.pid"
+
+      - name: Wait for NeoFlow readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/readyz; then
+              echo
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "NeoFlow did not become ready" >&2
+          cat "$GITHUB_WORKSPACE/cross-repo-logs/neoflow-server.log" >&2 || true
+          exit 1
+
+      - name: Run six-node two-worker cross-repo acceptance
+        working-directory: neoflow
+        env:
+          NEOFLOW_E2E_BASE_URL: http://127.0.0.1:8080
+          NEOFLOW_E2E_REDIS_URL: redis://localhost:6379/0
+          NEOFLOW_REDIS_PREFIX: neoflow
+          NEOFLOW_ENV: development
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-community-contracts/schemas
+          CROSS_REPO_E2E_LOG_DIR: ${{ github.workspace }}/cross-repo-logs
+        run: python scripts/cross_repo_e2e.py
+
+      - name: Upload cross-repo logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-repo-e2e-logs
+          path: cross-repo-logs
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Stop NeoFlow
+        if: always()
+        run: |
+          pid_file="$GITHUB_WORKSPACE/cross-repo-logs/neoflow.pid"
+          if [ -f "$pid_file" ]; then
+            kill "$(cat "$pid_file")" 2>/dev/null || true
+          fi
