@@ -55,11 +55,10 @@ AC: ...
 | Secret / Variable | 范围 | 用途 |
 |---|---|---|
 | `RELEASE_PLEASE_TOKEN` | Actions secret | 创建 release PR 与 Release；使用 PAT 才能触发后续 GoReleaser 工作流 |
-| `DOCKERHUB_USERNAME` | Actions secret | Docker Hub 登录用户名，同时作为默认镜像命名空间 |
-| `DOCKERHUB_TOKEN` | Actions secret | Docker Hub Access Token（需具备推送权限） |
-| `DOCKERHUB_NAMESPACE` | Actions variable（可选） | Docker Hub 镜像命名空间；未设置时使用 `DOCKERHUB_USERNAME` |
+| `DOCKERHUB_USERNAME` | Actions secret | Docker Hub 登录用户名；需对 `neotems` 组织具备推送权限 |
+| `DOCKERHUB_TOKEN` | Actions secret | Docker Hub Access Token（需具备 `neotems` 组织的推送权限） |
 
-`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接下载公开的 Community 契约 Release（并校验内嵌契约包是否一致），无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。镜像发布同时推送 GHCR 与 Docker Hub，缺少 Docker Hub 凭据会使 `Publish Image` 失败。
+`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接下载公开的 Community 契约 Release（并校验内嵌契约包是否一致），无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。镜像发布同时推送 GHCR 与 Docker Hub 固定组织 `neotems`（`docker.io/neotems/neoflow`），缺少 Docker Hub 凭据或无推送权限会使 `Publish Image` 失败。
 
 ## 契约变更流程
 
