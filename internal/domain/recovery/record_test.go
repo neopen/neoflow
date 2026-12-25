@@ -71,3 +71,76 @@ func TestNewRecordRequiresNewGenerationWhenCompleted(t *testing.T) {
 		t.Fatalf("NewRecord() error = %v", err)
 	}
 }
+
+func TestRecordResolveRetryClosesOpenManualRecord(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	item, err := NewRecord(validRecordParams())
+	if err != nil {
+		t.Fatalf("NewRecord() error = %v", err)
+	}
+	if err := item.ResolveRetry("assignment-2", 8, now, "operator confirmed replay"); err != nil {
+		t.Fatalf("ResolveRetry() error = %v", err)
+	}
+	if item.Status != RecordCompleted || item.Decision != DecisionManual ||
+		item.NewAssignmentID != "assignment-2" || item.NewFencingToken != 8 ||
+		item.CompletedAt == nil || !item.CompletedAt.Equal(now) || item.Revision != 2 {
+		t.Fatalf("resolved record = %+v", item)
+	}
+	if item.Message != "lease expired; operator confirmed replay" {
+		t.Fatalf("message = %q", item.Message)
+	}
+
+	invalid := []struct {
+		name         string
+		assignmentID string
+		fencingToken int64
+	}{
+		{name: "missing assignment", assignmentID: "", fencingToken: 8},
+		{name: "same assignment", assignmentID: "assignment-1", fencingToken: 8},
+		{name: "stale fencing token", assignmentID: "assignment-2", fencingToken: 7},
+	}
+	for _, testCase := range invalid {
+		fresh, err := NewRecord(validRecordParams())
+		if err != nil {
+			t.Fatalf("NewRecord() error = %v", err)
+		}
+		if err := fresh.ResolveRetry(testCase.assignmentID, testCase.fencingToken, now, ""); err == nil {
+			t.Fatalf("%s: expected validation error", testCase.name)
+		}
+	}
+	if err := item.ResolveRetry("assignment-3", 9, now, ""); err == nil {
+		t.Fatal("expected error resolving a closed record")
+	}
+}
+
+func TestRecordResolveAbortClosesOpenManualRecord(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	item, err := NewRecord(validRecordParams())
+	if err != nil {
+		t.Fatalf("NewRecord() error = %v", err)
+	}
+	if err := item.ResolveAbort(now, "operator aborted"); err != nil {
+		t.Fatalf("ResolveAbort() error = %v", err)
+	}
+	if item.Status != RecordAborted || item.CompletedAt == nil || !item.CompletedAt.Equal(now) ||
+		item.NewAssignmentID != "" || item.NewFencingToken != 0 || item.Revision != 2 {
+		t.Fatalf("aborted record = %+v", item)
+	}
+
+	params := validRecordParams()
+	params.Decision = DecisionRequeue
+	params.Status = RecordCompleted
+	params.NewAssignmentID = "assignment-2"
+	params.NewFencingToken = 8
+	params.CompletedAt = &now
+	automatic, err := NewRecord(params)
+	if err != nil {
+		t.Fatalf("NewRecord() error = %v", err)
+	}
+	if err := automatic.ResolveAbort(now, ""); err == nil {
+		t.Fatal("expected error aborting a non-manual record")
+	}
+	if err := item.ResolveAbort(now, ""); err == nil {
+		t.Fatal("expected error resolving a closed record")
+	}
+}

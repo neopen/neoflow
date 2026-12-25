@@ -164,6 +164,68 @@ func NewRecord(params NewRecordParams) (*Record, error) {
 	return item, nil
 }
 
+// ResolveRetry 将未完成的人工恢复记录闭环为已重排，并记录新一代授权代际。
+func (r *Record) ResolveRetry(newAssignmentID string, newFencingToken int64, now time.Time, note string) error {
+	if err := r.ensureOpenManual(now); err != nil {
+		return err
+	}
+	newAssignmentID = strings.TrimSpace(newAssignmentID)
+	switch {
+	case newAssignmentID == "":
+		return fmt.Errorf("recovery: record %s requeue resolution requires a new assignment", r.ID)
+	case newAssignmentID == r.AssignmentID:
+		return fmt.Errorf("recovery: record %s requeue resolution requires a different assignment", r.ID)
+	case newFencingToken <= r.PreviousFencingToken:
+		return fmt.Errorf("recovery: record %s requeue resolution requires a newer fencing token than %d", r.ID, r.PreviousFencingToken)
+	}
+	r.NewAssignmentID = newAssignmentID
+	r.NewFencingToken = newFencingToken
+	r.Message = appendNote(r.Message, note)
+	r.Status = RecordCompleted
+	completed := now.UTC()
+	r.CompletedAt = &completed
+	r.Revision++
+	return nil
+}
+
+// ResolveAbort 将未完成的人工恢复记录闭环为已中止。
+func (r *Record) ResolveAbort(now time.Time, note string) error {
+	if err := r.ensureOpenManual(now); err != nil {
+		return err
+	}
+	r.Message = appendNote(r.Message, note)
+	r.Status = RecordAborted
+	completed := now.UTC()
+	r.CompletedAt = &completed
+	r.Revision++
+	return nil
+}
+
+func (r *Record) ensureOpenManual(now time.Time) error {
+	if now.IsZero() {
+		return fmt.Errorf("recovery: resolution time must not be zero")
+	}
+	if r.Decision != DecisionManual {
+		return fmt.Errorf("recovery: record %s is not a manual recovery", r.ID)
+	}
+	if r.Status != RecordInProgress {
+		return fmt.Errorf("recovery: record %s is not open in status %s", r.ID, r.Status)
+	}
+	return nil
+}
+
+func appendNote(message, note string) string {
+	note = strings.TrimSpace(note)
+	switch {
+	case note == "":
+		return message
+	case message == "":
+		return note
+	default:
+		return message + "; " + note
+	}
+}
+
 // Clone 返回审计记录副本。
 func (r *Record) Clone() *Record {
 	clone := *r

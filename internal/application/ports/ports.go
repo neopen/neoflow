@@ -175,8 +175,11 @@ type CheckpointRepository interface {
 // RecoveryRepository 持久化恢复决策审计记录，按 request_id 幂等。
 type RecoveryRepository interface {
 	Create(ctx context.Context, item *recovery.Record) error
+	Get(ctx context.Context, recoveryID string) (*recovery.Record, error)
 	GetByRequestID(ctx context.Context, requestID string) (*recovery.Record, error)
+	ListByRun(ctx context.Context, runID string) ([]*recovery.Record, error)
 	HasOpenManualByNodeExecution(ctx context.Context, nodeExecutionID string) (bool, error)
+	Update(ctx context.Context, item *recovery.Record, expectedRevision uint64) error
 }
 
 // LeaseRenewalRepository 持久化租约续期请求与响应，按 renewal_id 幂等。

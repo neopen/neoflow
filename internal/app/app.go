@@ -132,6 +132,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				pool.Close()
 				return nil, err
 			}
+			recoveryService = recoveryService.WithRunAborter(executionService)
 			checkers = append(checkers, checker)
 			logger.Info("redis transport enabled",
 				"prefix", cfg.Transport.Redis.Prefix,
@@ -158,6 +159,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		workflowAPI = workflows
 		runAPI = workflows
 	}
+	var recoveryAPI api.RecoveryService
+	if recoveryService != nil {
+		recoveryAPI = recoveryService
+	}
 
 	server := &http.Server{
 		Addr: cfg.Server.Addr,
@@ -168,6 +173,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			ContractCount: registry.SchemaCount(),
 			Workflows:     workflowAPI,
 			Runs:          runAPI,
+			Recoveries:    recoveryAPI,
 			ResolveTenant: api.HeaderTenantResolver(api.TenantHeader),
 			Metrics:       metricsRegistry,
 		}),

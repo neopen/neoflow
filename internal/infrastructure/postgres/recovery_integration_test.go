@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	executionapp "github.com/neopen/neoflow/internal/application/execution"
 	"github.com/neopen/neoflow/internal/application/ports"
 	recoveryapp "github.com/neopen/neoflow/internal/application/recovery"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
@@ -20,10 +21,30 @@ import (
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/registry"
+	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/platform/clock"
 	"github.com/neopen/neoflow/internal/platform/idgen"
 	"github.com/neopen/neoflow/internal/protocol"
 )
+
+const recoveryIntegrationDocument = `apiVersion: neoflow.io/v1alpha1
+kind: Workflow
+metadata:
+  name: recovery-integration
+  version: 1
+spec:
+  nodes:
+    - id: a
+      taskType: %[1]s
+      agent: %[2]s
+      retry:
+        maxAttempts: 3
+  edges:
+    - from: START
+      to: a
+    - from: a
+      to: END
+`
 
 func TestRecoveryRecordIntegration(t *testing.T) {
 	dsn := integrationDSN(t)
@@ -108,6 +129,11 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recovery NewService() error = %v", err)
 	}
+	executionService, err := executionapp.NewService(transactor, idgen.UUIDv7{}, clock.System{})
+	if err != nil {
+		t.Fatalf("execution NewService() error = %v", err)
+	}
+	service = service.WithRunAborter(executionService)
 	requestID := uuid.NewString()
 	result, err := service.HandleRecoveryRequest(ctx, recoveryapp.RecoveryRequestInput{
 		RequestID: requestID, ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
@@ -208,7 +234,7 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 	}
 
 	created2, err := workflowService.Create(ctx, workflowapp.CreateInput{
-		TenantID: tenantID, Document: []byte(fmt.Sprintf(schedulerIntegrationDocument, "noop", "agent-recovery")),
+		TenantID: tenantID, Document: []byte(fmt.Sprintf(recoveryIntegrationDocument, "noop", "agent-recovery")),
 	})
 	if err != nil {
 		t.Fatalf("Create(requeue workflow) error = %v", err)
@@ -300,5 +326,136 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 	if oldStatus != string(assignment.StatusRevoked) || nodeState != string(execution.NodeRunning) ||
 		nodeFencing != requeued.NewFencingToken {
 		t.Fatalf("requeue state = %s/%s/%d", oldStatus, nodeState, nodeFencing)
+	}
+
+	var active *assignment.Assignment
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Assignments().Get(ctx, requeued.NewAssignmentID)
+		active = item
+		return err
+	}); err != nil {
+		t.Fatalf("load requeued assignment error = %v", err)
+	}
+	manualRequestID := uuid.NewString()
+	manualResult, err := service.HandleRecoveryRequest(ctx, recoveryapp.RecoveryRequestInput{
+		RequestID: manualRequestID, ExecutionID: active.ExecutionID, NodeExecutionID: active.NodeExecutionID,
+		AssignmentID: active.ID, WorkerInstanceID: active.WorkerInstanceID,
+		Reason: "OTHER", Message: "operator checkpoint inspection", RequestedAt: now, ForceManual: true,
+	})
+	if err != nil {
+		t.Fatalf("HandleRecoveryRequest(manual) error = %v", err)
+	}
+	if !manualResult.Applied || manualResult.Decision != recovery.DecisionManual ||
+		manualResult.Status != recovery.RecordInProgress {
+		t.Fatalf("manual result = %+v", manualResult)
+	}
+	recoveryIDs = append(recoveryIDs, manualResult.RecoveryID)
+
+	resolvedManual, err := service.ResolveManual(ctx, recoveryapp.ResolveManualInput{
+		TenantID: tenantID, WorkflowID: created2.ID, RunID: run2.Run.ID,
+		RecoveryID: manualResult.RecoveryID, Action: recoveryapp.ManualActionRequeue,
+		Message: "operator approved retry",
+	})
+	if err != nil {
+		t.Fatalf("ResolveManual(REQUEUE) error = %v", err)
+	}
+	if !resolvedManual.Applied || resolvedManual.Recovery == nil ||
+		resolvedManual.Recovery.Status != recovery.RecordCompleted ||
+		resolvedManual.Recovery.NewAssignmentID == "" ||
+		resolvedManual.Recovery.NewAssignmentID == active.ID ||
+		resolvedManual.Recovery.NewFencingToken <= active.FencingToken ||
+		resolvedManual.Recovery.CompletedAt == nil ||
+		resolvedManual.Recovery.Revision != 2 {
+		t.Fatalf("resolvedManual = %+v", resolvedManual)
+	}
+	idempotent, err := service.ResolveManual(ctx, recoveryapp.ResolveManualInput{
+		TenantID: tenantID, WorkflowID: created2.ID, RunID: run2.Run.ID,
+		RecoveryID: manualResult.RecoveryID, Action: recoveryapp.ManualActionRequeue,
+	})
+	if err != nil || idempotent.Applied || idempotent.Recovery.Revision != 2 {
+		t.Fatalf("idempotent resolve = %+v, %v", idempotent, err)
+	}
+	listed, err := service.ListRecoveries(ctx, tenantID, created2.ID, run2.Run.ID)
+	if err != nil {
+		t.Fatalf("ListRecoveries() error = %v", err)
+	}
+	if len(listed) != 2 || listed[0].ID != requeued.RecoveryID || listed[1].ID != manualResult.RecoveryID {
+		t.Fatalf("listed recoveries = %+v", listed)
+	}
+	loadedManual, err := service.GetRecovery(ctx, tenantID, created2.ID, run2.Run.ID, manualResult.RecoveryID)
+	if err != nil {
+		t.Fatalf("GetRecovery() error = %v", err)
+	}
+	if loadedManual.Status != recovery.RecordCompleted ||
+		loadedManual.NewAssignmentID != resolvedManual.Recovery.NewAssignmentID ||
+		loadedManual.NewFencingToken != resolvedManual.Recovery.NewFencingToken ||
+		loadedManual.CompletedAt == nil || loadedManual.Revision != 2 {
+		t.Fatalf("loaded manual recovery = %+v", loadedManual)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state, fencing_token FROM node_executions WHERE id = $1`, node2.ID).
+		Scan(&nodeState, &nodeFencing); err != nil {
+		t.Fatalf("query manual requeue node execution: %v", err)
+	}
+	if nodeState != string(execution.NodeRunning) || nodeFencing != resolvedManual.Recovery.NewFencingToken {
+		t.Fatalf("manual requeue node = %s/%d", nodeState, nodeFencing)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM assignments WHERE id = $1`, active.ID).
+		Scan(&oldStatus); err != nil {
+		t.Fatalf("query manual requeue old assignment: %v", err)
+	}
+	if oldStatus != string(assignment.StatusRevoked) {
+		t.Fatalf("manual requeue old assignment status = %s, want REVOKED", oldStatus)
+	}
+
+	aborted, err := service.ResolveManual(ctx, recoveryapp.ResolveManualInput{
+		TenantID: tenantID, WorkflowID: created.ID, RunID: run.Run.ID,
+		RecoveryID: result.RecoveryID, Action: recoveryapp.ManualActionAbort,
+		Message: "operator aborted run",
+	})
+	if err != nil {
+		t.Fatalf("ResolveManual(ABORT) error = %v", err)
+	}
+	if !aborted.Applied || aborted.Recovery.Decision != recovery.DecisionManual ||
+		aborted.Recovery.Status != recovery.RecordAborted || aborted.Recovery.CompletedAt == nil {
+		t.Fatalf("aborted = %+v", aborted)
+	}
+	for _, recoveryID := range []string{result.RecoveryID, blocked.RecoveryID} {
+		var status, message string
+		var completedAt *time.Time
+		if err := pool.QueryRow(ctx,
+			`SELECT recovery_status, message, completed_at FROM recovery_records WHERE recovery_id = $1`,
+			recoveryID).Scan(&status, &message, &completedAt); err != nil {
+			t.Fatalf("query aborted recovery %s: %v", recoveryID, err)
+		}
+		if status != string(recovery.RecordAborted) || completedAt == nil {
+			t.Fatalf("aborted recovery %s = %s/%v", recoveryID, status, completedAt)
+		}
+	}
+	var runState, workflowState, runNodeState string
+	if err := pool.QueryRow(ctx, `SELECT status FROM workflow_runs WHERE id = $1`, run.Run.ID).
+		Scan(&runState); err != nil {
+		t.Fatalf("query aborted run: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1`, created.ID).
+		Scan(&workflowState); err != nil {
+		t.Fatalf("query aborted workflow: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT state FROM node_executions WHERE id = $1`, node.ID).
+		Scan(&runNodeState); err != nil {
+		t.Fatalf("query aborted node: %v", err)
+	}
+	if runState != string(execution.RunFailed) || workflowState != string(workflow.StatusFailed) ||
+		runNodeState != string(execution.NodeCancelled) {
+		t.Fatalf("aborted state = run %s workflow %s node %s", runState, workflowState, runNodeState)
+	}
+	var failedCode, failedReason string
+	if err := pool.QueryRow(ctx,
+		`SELECT payload->>'rejection_code', payload->>'reason'
+		 FROM outbox_messages WHERE subject_id = $1 AND type = 'workflow.failed'
+		 ORDER BY occurred_at DESC LIMIT 1`, created.ID).Scan(&failedCode, &failedReason); err != nil {
+		t.Fatalf("query workflow.failed event: %v", err)
+	}
+	if failedCode != "MANUAL_RECOVERY_ABORT" || failedReason != "operator aborted run" {
+		t.Fatalf("workflow.failed event = %s/%s", failedCode, failedReason)
 	}
 }

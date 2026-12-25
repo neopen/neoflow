@@ -60,7 +60,7 @@
 - **控制失败收口** — PAUSE/RESUME 携带生效截止时间；被拒绝、失败或超时后按 fail-closed 终止运行，避免停留在中间状态
 - **执行超时兜底** — 运行节点超过节点超时或默认超时后置为 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新开始计时
 - **检查点生命周期** — 校验授权、租约、运行代际与单调序号，状态版本禁止回退；新检查点取代同节点旧 ACTIVE 检查点，终态运行检查点由后台对账过期；重排派发仅携带最近 ACTIVE 检查点恢复上下文
-- **恢复决策与深度对账** — 幂等记录恢复请求、ReplaySafety 与审计；终态执行返回 `ABORT`；仅 `SAFE`、无未完成人工恢复且检查点兼容时自动重排；Lease 过期按 ReplaySafety fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权，代际/终态/检查点冲突只转 `MANUAL`
+- **恢复决策与深度对账** — 幂等记录恢复请求、ReplaySafety 与审计；终态执行返回 `ABORT`；仅 `SAFE`、无未完成人工恢复且检查点兼容时自动重排；Lease 过期按 ReplaySafety fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权，代际/终态/检查点冲突只转 `MANUAL`；支持查询恢复记录，并通过 `REQUEUE`（签发新授权与 FencingToken）或 `ABORT`（fail-closed 终止运行）闭环未完成的人工恢复
 - **版本兼容矩阵与发布门禁（NF-252）** — 固定 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵；兼容门禁验证 NeoTask 1.x 独立基线、2.0 契约与消息 Schema、无 `FlowIntegration` 时的回退路径及迁移/回退文档，详见[版本兼容矩阵](docs/compatibility-matrix.md)
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **实例健康** — 心跳过期后实例标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复
@@ -354,6 +354,9 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | 请求暂停；执行面确认后进入 PAUSED |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | 恢复 PAUSED 运行并下发 RESUME |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries` | 查询运行内的恢复审计记录，包含决策、状态与闭环后的新代际 |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}` | 查询单条恢复审计记录 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}/resolve` | 以 `REQUEUE` 或 `ABORT` 闭环未完成的 `MANUAL` 恢复；重复提交相同动作幂等 |
 
 错误响应结构固定：
 

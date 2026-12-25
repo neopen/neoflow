@@ -22,13 +22,13 @@
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度且 ReplaySafety 为 `SAFE`、无未完成人工恢复时退回 READY；不安全/未知安全级别或额度耗尽 fail-closed 终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行；真实 NeoTask 2.0 已通过取消控制与暂停/恢复（含检查点续跑）闭环联调 |
 | Checkpoint 生命周期与恢复（Phase 10） | 已实现 | 迁移 0010/0016；引用注册/校验/Outbox ACK；`ACTIVE`/`SUPERSEDED`/`EXPIRED` 生命周期、同节点取代、`StateVersion` 防回退、终态后台过期与检查点兼容性校验已交付；真实 NeoTask 2.0 上报/确认已联调 |
-| Recovery 记录与深度对账（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT；仅 `SAFE`、无未完成 `MANUAL` 且检查点兼容时自动重排；心跳超时与清单对账支持 `PENDING` 丢失 ACK 补认领、Lease 过期安全判级与检查点引用校验；人工恢复结果闭环与剩余 HA 项待补 |
+| Recovery 记录与深度对账（Phase 9） | 已实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT；仅 `SAFE`、无未完成 `MANUAL` 且检查点兼容时自动重排；心跳超时与清单对账支持 `PENDING` 丢失 ACK 补认领、Lease 过期安全判级与检查点引用校验；支持恢复记录查询与 `MANUAL` 人工闭环（`REQUEUE`/`ABORT`，幂等与状态冲突保护） |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费与 `PENDING` 补认领已接入；真实 NeoTask 2.0 Inventory 上报与消费已联调 |
 | Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面；真实 NeoTask 2.0 续期往返已联调 |
 | v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI、故障矩阵与版本兼容门禁已交付 |
 | v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，跨仓 CI、6 节点双进程 DAG、6 类故障矩阵与版本兼容矩阵本地验收通过；剩余沙箱执行面与正式发布待补 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排、心跳超时与清单对账、检查点生命周期） | 未开始 | 人工恢复结果闭环、Human Interaction、HA、生产观测 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 全链路、自动重排、心跳超时与清单对账、检查点生命周期） | 未开始 | Human Interaction、HA、生产观测 |
 | NeoTask 2.0 执行面接入（D3/C6） | 已实现未发布 | 四端口、HTTPS Webhook、多目标出站、指标/Prometheus、结构化日志、混沌/性能验收与示例已完成；包版本仍为 1.13.0，待发布 |
 
 ---
@@ -1105,6 +1105,7 @@ Agent 发起 Human Interaction Request 后：
 - 查询健康状态。
 - 查询调度状态。
 - 查询恢复记录。
+- 闭环人工恢复记录。
 - 查询系统运行状态。
 
 所有 API 必须进行身份验证、授权和租户隔离。
@@ -1499,7 +1500,7 @@ neoflow/
 
 ## Phase 9：Recovery Manager
 
-**状态**：部分实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-094/NF-095 核心路径（执行清单补认领与 Lease 过期 ReplaySafety/未完成 MANUAL 防护）、NF-096/NF-107/NF-108 恢复前检查点兼容性校验、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）、NF-101（Recovery Scheduling）与 NF-103（实例恢复清单对账）已交付；NF-102 人工恢复结果闭环待补。
+**状态**：已实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-094/NF-095 核心路径（执行清单补认领与 Lease 过期 ReplaySafety/未完成 MANUAL 防护）、NF-096/NF-107/NF-108 恢复前检查点兼容性校验、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）、NF-101（Recovery Scheduling）、NF-102（Recovery Result Tracking 与人工恢复闭环）与 NF-103（实例恢复清单对账）均已交付。
 
 目标：实现执行故障检测、状态对账和恢复决策。
 
@@ -1937,7 +1938,8 @@ neoflow/
 - NF-251 跨面故障矩阵已交付（2026-12-24）：新增 `scripts/cross_repo_fault_matrix.py`，真实启动 NeoFlow、PostgreSQL 17、Redis 7 与 NeoTask 进程，覆盖重复 assignment/ACK/result、assignment 丢失后的接受超时重排、杀死 Worker 后的心跳过期自动重排与旧 FencingToken 结果拒绝、控制面重启、Redis 重启及契约版本不匹配；runtime.register 的 `contract_version` 与当前契约画像不一致时由 NeoFlow 拒绝并转入死信，不参与调度。每个场景结束后逐条校验跨面消息符合 Shared Contracts Schema；本地 6 个场景、完整顺序执行与远端跨仓 CI 故障矩阵作业均通过。
 - 恢复重排深度对账与检查点生命周期已交付（2026-12-25）：迁移 0016 引入 `ACTIVE`/`SUPERSEDED`/`EXPIRED` 检查点生命周期、同节点取代、`StateVersion` 防回退、终态后台过期与仅 ACTIVE 恢复上下文；恢复决策校验检查点兼容性并由未完成 `MANUAL` 记录阻断后续自动重排；Lease 过期仅对 `SAFE` Agent 自动重排，不安全/未知优先 fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权并校验检查点引用。已通过单元测试、真实 PostgreSQL 迁移/仓储集成测试与本地全量测试验证。
 - NF-252 版本兼容矩阵与发布门禁已交付（2026-12-25）：新增 `docs/compatibility-matrix.md`、`scripts/compatibility_matrix.json`、`scripts/version_compatibility_gate.py` 与 CI `compatibility-gate` 作业；固定 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵，自动验证 NeoTask 1.13.0 独立基线、2.0 契约与消息 Schema、无 `FlowIntegration` 时回退路径、迁移/回退文档以及工作流固定版本一致性。
-- 尚未完成：沙箱执行面、人工恢复结果闭环，以及 NeoFlow v0.3 与 NeoTask 2.0 正式版本发布（版本号、tag 与 Release 需发布时确认）。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
+- NF-102 人工恢复结果闭环已交付（2026-12-25）：新增运行级恢复记录查询与受控闭环接口；未完成 `MANUAL` 记录可按 `REQUEUE` 撤销旧授权并派发新 Assignment/FencingToken，或按 `ABORT` fail-closed 终止运行并中止运行内其他未完成人工恢复；重复相同动作幂等，异动、状态、检查点与无可用 Worker 冲突返回稳定错误码；已通过单元测试与真实 PostgreSQL 集成测试验证。
+- 尚未完成：沙箱执行面，以及 NeoFlow v0.3 与 NeoTask 2.0 正式版本发布（版本号、tag 与 Release 需发布时确认）。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
 
 ---
 

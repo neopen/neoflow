@@ -43,6 +43,38 @@ func (d stubDispatcher) DispatchNodeInStore(context.Context, ports.Store, string
 	return d.assigned, true, nil
 }
 
+type countingDispatcher struct {
+	available     bool
+	assigned      *assignment.Assignment
+	dispatchCalls int
+}
+
+func (d *countingDispatcher) HasDispatchCandidate(context.Context, ports.Store, string, string) (bool, error) {
+	return d.available, nil
+}
+
+func (d *countingDispatcher) DispatchNodeInStore(context.Context, ports.Store, string) (*assignment.Assignment, bool, error) {
+	d.dispatchCalls++
+	if d.assigned == nil {
+		return nil, false, nil
+	}
+	return d.assigned, true, nil
+}
+
+type stubRunAborter struct {
+	calls  int
+	runID  string
+	reason string
+	err    error
+}
+
+func (a *stubRunAborter) FailRunForManualRecovery(_ context.Context, _ ports.Store, runID, reason string) error {
+	a.calls++
+	a.runID = runID
+	a.reason = reason
+	return a.err
+}
+
 type recoveryFixture struct {
 	store          *memory.Store
 	service        *Service
@@ -357,6 +389,42 @@ func loadRecovery(t *testing.T, store *memory.Store, requestID string) *recovery
 		return err
 	}); err != nil {
 		t.Fatalf("load recovery: %v", err)
+	}
+	return item
+}
+
+func loadRecoveryByID(t *testing.T, store *memory.Store, recoveryID string) *recovery.Record {
+	t.Helper()
+	var item *recovery.Record
+	if err := store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		loaded, err := tx.Recoveries().Get(ctx, recoveryID)
+		item = loaded
+		return err
+	}); err != nil {
+		t.Fatalf("load recovery by id: %v", err)
+	}
+	return item
+}
+
+func seedManualRecovery(t *testing.T, fx *recoveryFixture, recoveryID, requestID string) *recovery.Record {
+	t.Helper()
+	now := time.Now().UTC()
+	item, err := recovery.NewRecord(recovery.NewRecordParams{
+		ID: recoveryID, RequestID: requestID, DecisionID: "decision-" + recoveryID,
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		ExecutionID: fx.executionID, NodeExecutionID: "node-exec-1", AssignmentID: fx.assignmentID,
+		WorkerInstanceID: fx.workerInstance, Reason: "MANUAL", Message: "manual inspection",
+		Decision: recovery.DecisionManual, Status: recovery.RecordInProgress,
+		ReplaySafety: registry.ReplaySafe, PreviousFencingToken: fx.fencingToken,
+		CreatedAt: now, DecidedAt: &now,
+	})
+	if err != nil {
+		t.Fatalf("recovery.NewRecord() error = %v", err)
+	}
+	if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+		return tx.Recoveries().Create(ctx, item)
+	}); err != nil {
+		t.Fatalf("seed manual recovery error = %v", err)
 	}
 	return item
 }
@@ -942,5 +1010,319 @@ func TestHandleRecoveryRequestRejectsMismatchedAssignment(t *testing.T) {
 	}
 	if decisions := outboxDecisions(t, fx.store); len(decisions) != 0 {
 		t.Fatalf("decisions = %+v", decisions)
+	}
+}
+
+func TestResolveManualRequeueCompletesRecoveryAndIsIdempotent(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+	dispatcher := &countingDispatcher{
+		available: true,
+		assigned: &assignment.Assignment{
+			ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1",
+		},
+	}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{}, dispatcher)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+
+	input := ResolveManualInput{
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		RecoveryID: "recovery-manual-1", Action: ManualActionRequeue,
+		Message: "operator confirmed safe replay",
+	}
+	result, err := service.ResolveManual(ctx, input)
+	if err != nil {
+		t.Fatalf("ResolveManual() error = %v", err)
+	}
+	if !result.Applied || result.Recovery == nil ||
+		result.Recovery.Status != recovery.RecordCompleted ||
+		result.Recovery.NewAssignmentID != "assignment-2" ||
+		result.Recovery.NewFencingToken != 8 ||
+		result.Recovery.CompletedAt == nil || result.Recovery.Revision != 2 ||
+		!strings.Contains(result.Recovery.Message, "operator confirmed safe replay") {
+		t.Fatalf("result = %+v", result)
+	}
+	if dispatcher.dispatchCalls != 1 {
+		t.Fatalf("dispatch calls = %d, want 1", dispatcher.dispatchCalls)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		old, err := tx.Assignments().Get(ctx, fx.assignmentID)
+		if err != nil {
+			return err
+		}
+		if old.Status != assignment.StatusRevoked {
+			t.Errorf("old assignment status = %s, want REVOKED", old.Status)
+		}
+		node, err := tx.Nodes().Get(ctx, "node-exec-1")
+		if err != nil {
+			return err
+		}
+		if node.State != execution.NodeReady {
+			t.Errorf("node state = %s, want READY", node.State)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("inspect requeue state: %v", err)
+	}
+
+	duplicate, err := service.ResolveManual(ctx, input)
+	if err != nil {
+		t.Fatalf("duplicate ResolveManual() error = %v", err)
+	}
+	if duplicate.Applied || duplicate.Recovery.Revision != 2 {
+		t.Fatalf("duplicate result = %+v", duplicate)
+	}
+	if dispatcher.dispatchCalls != 1 {
+		t.Fatalf("dispatch calls after duplicate = %d, want 1", dispatcher.dispatchCalls)
+	}
+
+	conflict := input
+	conflict.Action = ManualActionAbort
+	if _, err := service.ResolveManual(ctx, conflict); !errors.Is(err, ErrRecoveryClosed) {
+		t.Fatalf("conflict error = %v, want ErrRecoveryClosed", err)
+	}
+}
+
+func TestResolveManualRequeueRollsBackWhenUnavailableOrExhausted(t *testing.T) {
+	tests := []struct {
+		name       string
+		configure  func(t *testing.T, fx *recoveryFixture, dispatcher *countingDispatcher)
+		dispatcher func() *countingDispatcher
+		wantErr    error
+	}{
+		{
+			name: "no dispatch candidate",
+			dispatcher: func() *countingDispatcher {
+				return &countingDispatcher{available: false}
+			},
+			wantErr: ErrRecoveryNoCandidate,
+		},
+		{
+			name: "attempts exhausted",
+			dispatcher: func() *countingDispatcher {
+				return &countingDispatcher{available: true, assigned: &assignment.Assignment{
+					ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1",
+				}}
+			},
+			configure: func(t *testing.T, fx *recoveryFixture, _ *countingDispatcher) {
+				t.Helper()
+				if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+					node, err := tx.Nodes().Get(ctx, "node-exec-1")
+					if err != nil {
+						return err
+					}
+					expected := node.Revision
+					node.Attempt = node.MaxAttempts
+					node.Revision++
+					return tx.Nodes().Update(ctx, node, expected)
+				}); err != nil {
+					t.Fatalf("exhaust attempts error = %v", err)
+				}
+			},
+			wantErr: ErrRecoveryNotActionable,
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			fx := newRecoveryFixture(t)
+			seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+			dispatcher := testCase.dispatcher()
+			if testCase.configure != nil {
+				testCase.configure(t, fx, dispatcher)
+			}
+			service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{}, dispatcher)
+			if err != nil {
+				t.Fatalf("NewService() error = %v", err)
+			}
+			_, err = service.ResolveManual(context.Background(), ResolveManualInput{
+				TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+				RecoveryID: "recovery-manual-1", Action: ManualActionRequeue,
+			})
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("error = %v, want %v", err, testCase.wantErr)
+			}
+			if dispatcher.dispatchCalls != 0 {
+				t.Fatalf("dispatch calls = %d, want 0", dispatcher.dispatchCalls)
+			}
+			saved := loadRecoveryByID(t, fx.store, "recovery-manual-1")
+			if saved.Status != recovery.RecordInProgress || saved.Revision != 1 {
+				t.Fatalf("saved recovery = %+v", saved)
+			}
+			if err := fx.store.WithinTx(context.Background(), func(ctx context.Context, tx ports.Store) error {
+				old, err := tx.Assignments().Get(ctx, fx.assignmentID)
+				if err != nil {
+					return err
+				}
+				if old.Status != assignment.StatusAccepted {
+					t.Errorf("assignment status = %s, want ACCEPTED", old.Status)
+				}
+				node, err := tx.Nodes().Get(ctx, "node-exec-1")
+				if err != nil {
+					return err
+				}
+				if node.State != execution.NodeRunning {
+					t.Errorf("node state = %s, want RUNNING", node.State)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("inspect rolled back state: %v", err)
+			}
+		})
+	}
+}
+
+func TestResolveManualRequeueRejectsIncompatibleCheckpoint(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+	now := time.Now().UTC()
+	foreign, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
+		ID: "checkpoint-foreign", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+		NodeExecutionID: "node-exec-1", RunID: "other-run", TenantID: "tenant-1",
+		WorkflowID: "workflow-1", FencingToken: fx.fencingToken, Sequence: 1, StateVersion: 2,
+		Resource:  json.RawMessage(`{"resource_id":"resource-foreign","resource_type":"OTHER"}`),
+		CreatedAt: now, ReceivedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("recovery.NewCheckpoint() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Checkpoints().Create(ctx, foreign)
+	}); err != nil {
+		t.Fatalf("create checkpoint error = %v", err)
+	}
+	dispatcher := &countingDispatcher{
+		available: true,
+		assigned: &assignment.Assignment{
+			ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1",
+		},
+	}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{}, dispatcher)
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	_, err = service.ResolveManual(ctx, ResolveManualInput{
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		RecoveryID: "recovery-manual-1", Action: ManualActionRequeue,
+	})
+	if !errors.Is(err, ErrRecoveryCheckpointIncompatible) {
+		t.Fatalf("error = %v, want ErrRecoveryCheckpointIncompatible", err)
+	}
+	if dispatcher.dispatchCalls != 0 {
+		t.Fatalf("dispatch calls = %d, want 0", dispatcher.dispatchCalls)
+	}
+}
+
+func TestResolveManualAbortClosesRunRecoveriesAndIsIdempotent(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+	seedManualRecovery(t, fx, "recovery-manual-2", "request-manual-2")
+	aborter := &stubRunAborter{}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{}, stubDispatcher{})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	service = service.WithRunAborter(aborter)
+
+	input := ResolveManualInput{
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		RecoveryID: "recovery-manual-1", Action: ManualActionAbort,
+		Message: "operator aborted run",
+	}
+	result, err := service.ResolveManual(ctx, input)
+	if err != nil {
+		t.Fatalf("ResolveManual() error = %v", err)
+	}
+	if !result.Applied || result.Recovery.Status != recovery.RecordAborted ||
+		result.Recovery.CompletedAt == nil || result.Recovery.Revision != 2 {
+		t.Fatalf("result = %+v", result)
+	}
+	if aborter.calls != 1 || aborter.runID != "run-1" || aborter.reason != "operator aborted run" {
+		t.Fatalf("aborter = %+v", aborter)
+	}
+	other := loadRecoveryByID(t, fx.store, "recovery-manual-2")
+	if other.Status != recovery.RecordAborted || other.CompletedAt == nil ||
+		!strings.Contains(other.Message, "run terminated by manual recovery recovery-manual-1") {
+		t.Fatalf("other recovery = %+v", other)
+	}
+
+	duplicate, err := service.ResolveManual(ctx, input)
+	if err != nil {
+		t.Fatalf("duplicate ResolveManual() error = %v", err)
+	}
+	if duplicate.Applied || duplicate.Recovery.Revision != 2 {
+		t.Fatalf("duplicate result = %+v", duplicate)
+	}
+	if aborter.calls != 1 {
+		t.Fatalf("aborter calls = %d, want 1", aborter.calls)
+	}
+}
+
+func TestResolveManualRejectsNonManualAndForeignScope(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	automatic, err := recovery.NewRecord(recovery.NewRecordParams{
+		ID: "recovery-auto-1", RequestID: "request-auto-1", DecisionID: "decision-auto-1",
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		ExecutionID: fx.executionID, NodeExecutionID: "node-exec-1", AssignmentID: fx.assignmentID,
+		WorkerInstanceID: fx.workerInstance, Reason: "LEASE_EXPIRED", Message: "requeued",
+		Decision: recovery.DecisionRequeue, Status: recovery.RecordCompleted,
+		ReplaySafety: registry.ReplaySafe, PreviousFencingToken: fx.fencingToken,
+		NewAssignmentID: "assignment-2", NewFencingToken: 8,
+		CreatedAt: now, DecidedAt: &now, CompletedAt: &now,
+	})
+	if err != nil {
+		t.Fatalf("recovery.NewRecord() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Recoveries().Create(ctx, automatic)
+	}); err != nil {
+		t.Fatalf("seed automatic recovery error = %v", err)
+	}
+	if _, err := fx.service.ResolveManual(ctx, ResolveManualInput{
+		TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		RecoveryID: "recovery-auto-1", Action: ManualActionAbort,
+	}); !errors.Is(err, ErrRecoveryNotManual) {
+		t.Fatalf("error = %v, want ErrRecoveryNotManual", err)
+	}
+	seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+	if _, err := fx.service.ResolveManual(ctx, ResolveManualInput{
+		TenantID: "tenant-2", WorkflowID: "workflow-1", RunID: "run-1",
+		RecoveryID: "recovery-manual-1", Action: ManualActionAbort,
+	}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("foreign scope error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestListAndGetRecoveriesScopedToRun(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedManualRecovery(t, fx, "recovery-manual-1", "request-manual-1")
+	seedManualRecovery(t, fx, "recovery-manual-2", "request-manual-2")
+
+	items, err := fx.service.ListRecoveries(ctx, "tenant-1", "workflow-1", "run-1")
+	if err != nil {
+		t.Fatalf("ListRecoveries() error = %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("recoveries = %d, want 2", len(items))
+	}
+	item, err := fx.service.GetRecovery(ctx, "tenant-1", "workflow-1", "run-1", "recovery-manual-2")
+	if err != nil {
+		t.Fatalf("GetRecovery() error = %v", err)
+	}
+	if item.ID != "recovery-manual-2" {
+		t.Fatalf("recovery = %+v", item)
+	}
+	if _, err := fx.service.GetRecovery(ctx, "tenant-1", "workflow-1", "run-1", "missing"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("missing recovery error = %v, want ErrNotFound", err)
+	}
+	if _, err := fx.service.ListRecoveries(ctx, "tenant-2", "workflow-1", "run-1"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("foreign run error = %v, want ErrNotFound", err)
 	}
 }

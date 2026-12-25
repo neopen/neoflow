@@ -961,6 +961,14 @@ func (r recoveryRepository) Create(_ context.Context, item *recovery.Record) err
 	return nil
 }
 
+func (r recoveryRepository) Get(_ context.Context, recoveryID string) (*recovery.Record, error) {
+	item, exists := r.state.recoveries[recoveryID]
+	if !exists {
+		return nil, fmt.Errorf("%w: recovery record %s", ports.ErrNotFound, recoveryID)
+	}
+	return item.Clone(), nil
+}
+
 func (r recoveryRepository) GetByRequestID(_ context.Context, requestID string) (*recovery.Record, error) {
 	for _, item := range r.state.recoveries {
 		if item.RequestID == requestID {
@@ -968,6 +976,22 @@ func (r recoveryRepository) GetByRequestID(_ context.Context, requestID string) 
 		}
 	}
 	return nil, fmt.Errorf("%w: recovery request %s", ports.ErrNotFound, requestID)
+}
+
+func (r recoveryRepository) ListByRun(_ context.Context, runID string) ([]*recovery.Record, error) {
+	items := make([]*recovery.Record, 0)
+	for _, item := range r.state.recoveries {
+		if item.RunID == runID {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	return items, nil
 }
 
 func (r recoveryRepository) HasOpenManualByNodeExecution(_ context.Context, nodeExecutionID string) (bool, error) {
@@ -978,6 +1002,19 @@ func (r recoveryRepository) HasOpenManualByNodeExecution(_ context.Context, node
 		}
 	}
 	return false, nil
+}
+
+func (r recoveryRepository) Update(_ context.Context, item *recovery.Record, expectedRevision uint64) error {
+	existing, exists := r.state.recoveries[item.ID]
+	if !exists {
+		return fmt.Errorf("%w: recovery record %s", ports.ErrNotFound, item.ID)
+	}
+	if existing.Revision != expectedRevision {
+		return fmt.Errorf("%w: recovery record %s expected revision %d, current %d",
+			ports.ErrRevisionConflict, item.ID, expectedRevision, existing.Revision)
+	}
+	r.state.recoveries[item.ID] = item.Clone()
+	return nil
 }
 
 type leaseRenewalRepository struct {

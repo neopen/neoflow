@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
@@ -980,6 +981,36 @@ func (s *Service) FailRunForControl(ctx context.Context, store ports.Store, runI
 		"code", code,
 		"reason", reason)
 	return s.failRunWithReason(ctx, store, run, item, s.clock.Now(), FailureInfo{Code: code, Reason: reason})
+}
+
+// FailRunForManualRecovery 在人工恢复被中止后 fail-closed 终止仍活动的运行。
+// 调用方必须已在同一事务中读取并校验待闭环的人工恢复记录。
+func (s *Service) FailRunForManualRecovery(ctx context.Context, store ports.Store, runID, reason string) error {
+	run, err := store.Runs().GetByID(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if run.State.Terminal() {
+		return nil
+	}
+	item, err := store.Workflows().Get(ctx, run.TenantID, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "manual recovery aborted"
+	}
+	s.logger.Warn("manual recovery aborted; terminating run",
+		"run_id", run.ID,
+		"reason", reason)
+	return s.failRunWithReason(ctx, store, run, item, s.clock.Now(), FailureInfo{
+		Code:   "MANUAL_RECOVERY_ABORT",
+		Reason: reason,
+	})
 }
 
 func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, now time.Time, failure FailureInfo) error {

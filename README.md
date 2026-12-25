@@ -56,7 +56,7 @@ Modern AI and media pipelines are long-running, fan out across many workers, and
 - **Control failure containment** — pause/resume commands carry an apply deadline; rejection, failure, or timeout terminates the run fail-closed instead of leaving it stuck between states
 - **Execution timeout backstop** — running nodes are terminated as `TIMED_OUT` after their configured or default timeout; late results are rejected, and resuming a paused run restarts the timeout clock
 - **Checkpoint lifecycle** — checkpoint references are validated against the active assignment, lease, running generation, and monotonic sequence, and state versions cannot regress; newer checkpoints supersede the previous `ACTIVE` one for the same node, terminal-run checkpoints are expired by background reconciliation, and only the latest `ACTIVE` checkpoint is dispatched as recovery context
-- **Recovery decisions and deep reconciliation** — recovery requests are recorded idempotently with replay safety and audit records; terminal executions return `ABORT`, automatic requeue requires `SAFE` replay safety, no open manual recovery, a compatible checkpoint, and remaining attempts; expired leases fail closed for non-`SAFE` agents; worker inventory can acknowledge `PENDING` assignments whose ACK was lost, while generation/terminal/checkpoint conflicts go to `MANUAL`
+- **Recovery decisions and deep reconciliation** — recovery requests are recorded idempotently with replay safety and audit records; terminal executions return `ABORT`, automatic requeue requires `SAFE` replay safety, no open manual recovery, a compatible checkpoint, and remaining attempts; expired leases fail closed for non-`SAFE` agents; worker inventory can acknowledge `PENDING` assignments whose ACK was lost, while generation/terminal/checkpoint conflicts go to `MANUAL`; operators can inspect recovery records and close open `MANUAL` records with `REQUEUE` (new assignment and fencing token) or `ABORT` (fail-closed run termination)
 - **Version compatibility matrix and release gate (NF-252)** — pins the supported NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 matrix; the gate validates the NeoTask 1.x standalone baseline, 2.0 contract/schema compatibility, rollback without `FlowIntegration`, and migration/rollback documentation; see the [compatibility matrix](docs/compatibility-matrix.md)
 - **Sandbox admission** — trust levels and sandbox policies are propagated, unsupported instances are filtered out, and execution attestations are verified and audited
 - **Instance health** — expired heartbeats mark a worker `UNAVAILABLE` and stop new dispatch; re-registration and a fresh heartbeat restore availability
@@ -351,6 +351,9 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | Cancel a run; repeated cancels are idempotent |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | Request pause; PAUSED after execution-plane confirmation |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | Resume a PAUSED run and dispatch RESUME |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries` | List recovery audit records for a run, including decision, status, and resolved generation |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}` | Get one recovery audit record |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}/resolve` | Close an open `MANUAL` recovery with `REQUEUE` or `ABORT`; same-action retries are idempotent |
 
 Errors use a fixed shape:
 

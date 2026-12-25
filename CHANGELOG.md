@@ -59,6 +59,7 @@
 - 跨面故障矩阵（NF-251）：新增 `scripts/cross_repo_fault_matrix.py` 与 CI 故障矩阵作业，以真实 NeoFlow/PostgreSQL 17/Redis 7/NeoTask 进程覆盖重复 assignment/ACK/result、assignment 消息丢失、Worker 崩溃与旧 FencingToken 复活、控制面重启、Redis 重启与契约版本不匹配，并逐条校验跨面消息 Schema。
 - 运行时注册版本校验：NeoFlow 拒绝 `contract_version` 与当前 Shared Contracts 画像不一致的 `runtime.register`，消息转入死信且不参与调度。
 - 版本兼容矩阵与发布门禁（NF-252）：新增 `docs/compatibility-matrix.md`、`scripts/compatibility_matrix.json`、`scripts/version_compatibility_gate.py` 与 CI `compatibility-gate` 作业；校验 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵、NeoTask 1.13.0 独立基线、2.0 契约版本与消息 Schema、无 `FlowIntegration` 时的回退路径，以及迁移/回退文档；工作流固定 NeoTask 1.x tag 并校验契约版本一致性。
+- 人工恢复结果闭环（NF-102）：新增运行级恢复记录查询与受控闭环 API；未完成 `MANUAL` 记录可按 `REQUEUE` 撤销旧授权并签发新 Assignment/FencingToken，或按 `ABORT` fail-closed 终止运行并中止运行内其他未完成人工恢复；重复提交相同动作幂等，异动与状态冲突返回稳定错误码，闭环结果写入 `recovery_records` 的 `recovery_status`、`new_assignment_id`、`new_fencing_token` 与 `completed_at`。
 
 ### Changed
 
