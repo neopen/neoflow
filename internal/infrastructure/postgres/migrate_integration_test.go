@@ -102,6 +102,21 @@ func TestMigrateIntegration(t *testing.T) {
 	if !controlDeadlineExists {
 		t.Fatal("control_requests column apply_deadline_at does not exist after migration")
 	}
+
+	for _, column := range []string{"status", "superseded_by", "updated_at"} {
+		var exists bool
+		err := pool.QueryRow(ctx,
+			`SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = 'execution_checkpoints' AND column_name = $1
+			)`, column).Scan(&exists)
+		if err != nil {
+			t.Fatalf("check execution_checkpoints column %s: %v", column, err)
+		}
+		if !exists {
+			t.Fatalf("execution_checkpoints column %s does not exist after migration", column)
+		}
+	}
 }
 
 func TestSchemaConstraintsIntegration(t *testing.T) {

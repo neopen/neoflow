@@ -40,13 +40,15 @@
 - Assignment 接受超时扫描：超过 `accept_deadline_at` 未确认的授权置为 EXPIRED，节点退回 READY 重新匹配。
 - 执行进度：消费 `in:execution.progress`，运行视图返回百分比、阶段、消息与序号。
 - Checkpoint 上报/确认：消费 `in:execution.checkpoint`，校验授权、租约、运行代际与单调序号；`execution_checkpoints` 持久化引用，确认经 Outbox 定向回执，重复上报返回相同结论或稳定拒绝错误码。
-- 检查点恢复上下文：重排派发携带最近检查点引用（`task.recovery_context`），包含上一代执行/授权、代际、序号与资源引用，执行面据此恢复。
+- 检查点生命周期：迁移 0016 为 `execution_checkpoints` 增加 `status`、`superseded_by` 与 `updated_at`；新检查点接受时取代同节点旧 `ACTIVE` 检查点，`StateVersion` 禁止回退，终态运行的检查点由后台对账标记 `EXPIRED`，恢复上下文只查询 `ACTIVE` 检查点。
+- 检查点恢复上下文：重排派发携带最近 ACTIVE 检查点引用（`task.recovery_context`），包含上一代执行/授权、代际、序号与资源引用；恢复前校验检查点归属、代际与生命周期，不兼容时强制转 `MANUAL` 并记录原因。
 - 恢复请求/决策：消费 `in:execution.recovery`，`recovery_records` 幂等记录请求、ReplaySafety 与审计；已终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时自动撤销旧授权、退回 READY 并创建新 Assignment/FencingToken，返回携带新代际的 `REQUEUE`，否则安全转 `MANUAL`，决策经 Outbox 定向下发。
 - 执行超时最终化：`node_executions.started_at` 记录开始时间；RUNNING 节点超过节点超时或默认超时后进入 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新计时。
 - 控制失败收口：control-request 携带 `apply_deadline_at`；PAUSE/RESUME 被拒绝、结果 FAILED 或超过生效截止时 fail-closed 终止运行并过期同运行的未终结控制请求。
 - 实例心跳过期：Worker 心跳过期后标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复。
 - 心跳超时对账：实例标记不可用后，对其仍处于 `ACCEPTED` 的授权逐条生成 `WORKER_UNREACHABLE` 恢复记录；Agent 声明 `SAFE` 且存在可用 Worker 时自动撤销旧授权并重排，否则转人工，重复对账幂等。
-- 执行状态清单对账：消费 `in:runtime.inventory`，比对 Worker 本地在途/未确认终态执行与活动授权；缺失授权按 ReplaySafety 重排或转人工，终态或代际冲突只转人工，重复清单幂等。
+- 执行状态清单对账：消费 `in:runtime.inventory`，比对 Worker 本地在途/未确认终态执行与活动授权；缺失授权按 ReplaySafety 重排或转人工，终态、代际或检查点冲突只转人工，重复清单幂等。
+- 恢复重排与深度对账：存在未完成 `MANUAL` 恢复时阻断后续自动重排与授权超时回收；Lease 过期按 Agent `ReplaySafety` 判断，不安全或未知时 fail-closed 终止运行；清单对账可补认领丢失 ACK 的 `PENDING` 授权并校验检查点引用。
 - Lease 续租：消费 `in:execution.lease.renewal`，校验 lease、assignment、FencingToken 与 Worker；按 `renewal_id` 幂等延长租约，单次续期受最大窗口约束，`execution.lease.renew` 经 Outbox 定向回执。
 - 控制请求 ACK/结果跟踪与取消/暂停/恢复控制闭环；活动 Lease 过期回收与 Outbox 重试/死信。
 - Outbox 死信运维：`neoflow outbox list` 查看死信及最后错误，`neoflow outbox replay` 按 ID 或按上限批量把未发布死信重置为立即到期，支持重复执行且不影响已发布消息。
@@ -62,7 +64,7 @@
 - 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，公开内容迁至 `docs/website/docs`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
 - 官网导航重构：新增快速开始与分组侧边栏，文档总览补充能力矩阵、角色阅读路径与文档地图；落地页状态更新到 v0.3 控制面能力。
 - 路线图：取消 v0.2.1 独立版本，将 Phase 25 最小跨面闭环并入 v0.3 发布门槛；README 状态同步到 NeoTask 2.0 真实联调进展。
-- 跨面联调状态同步：NeoTask 2.0 已补齐 HTTPS Webhook/多目标、可观测性、混沌/性能验收，并在真实 NeoFlow 0.3 上通过成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级 pause-resume 共 5 例联调（2026-12-22）；NeoTask 2.0 版本仍为 1.13.0 待发布，NeoFlow v0.3 剩余收口项为版本兼容矩阵、沙箱执行面及 Execution/Lease 深度对账（跨仓 CI、6 节点双进程 DAG 与故障矩阵验收已交付，GitHub Actions 远端首次运行待 NeoTask 固定提交推送后触发）。
+- 跨面联调状态同步：NeoTask 2.0 已补齐 HTTPS Webhook/多目标、可观测性、混沌/性能验收，并在真实 NeoFlow 0.3 上通过成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级 pause-resume 共 5 例联调（2026-12-22）；NeoTask 2.0 版本仍为 1.13.0 待发布，NeoFlow v0.3 剩余收口项为版本兼容矩阵与沙箱执行面（跨仓 CI、6 节点双进程 DAG、6 类故障矩阵、恢复重排深度对账与检查点生命周期已交付；GitHub Actions 远端首次运行待 NeoTask 固定提交推送后触发）。
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
 

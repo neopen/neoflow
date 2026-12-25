@@ -55,6 +55,19 @@ func (r *recoveryRepository) GetByRequestID(ctx context.Context, requestID strin
 		 FROM recovery_records WHERE request_id = $1`, requestID))
 }
 
+func (r *recoveryRepository) HasOpenManualByNodeExecution(ctx context.Context, nodeExecutionID string) (bool, error) {
+	var exists bool
+	if err := r.query.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM recovery_records
+			WHERE node_execution_id = $1 AND decision = $2 AND recovery_status = $3
+		)`,
+		nodeExecutionID, string(recovery.DecisionManual), string(recovery.RecordInProgress)).Scan(&exists); err != nil {
+		return false, fmt.Errorf("query open manual recovery for node execution %s: %w", nodeExecutionID, err)
+	}
+	return exists, nil
+}
+
 func scanRecoveryRecord(row interface{ Scan(dest ...any) error }) (*recovery.Record, error) {
 	var (
 		item         recovery.Record

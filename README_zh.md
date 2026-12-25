@@ -59,8 +59,8 @@
 - **Lease 续租** — 校验 lease/assignment/fencing/worker，按 renewal_id 幂等延长租约并定向返回 `execution.lease.renew`，单次续期受最大窗口约束
 - **控制失败收口** — PAUSE/RESUME 携带生效截止时间；被拒绝、失败或超时后按 fail-closed 终止运行，避免停留在中间状态
 - **执行超时兜底** — 运行节点超过节点超时或默认超时后置为 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新开始计时
-- **检查点上报** — 校验执行面检查点引用的授权、租约、运行代际与单调序号，确认经 Outbox 定向回执；重复上报返回相同结论
-- **恢复决策** — 幂等记录恢复请求、ReplaySafety 与审计记录；终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时自动重排并返回新 Assignment/FencingToken 的 `REQUEUE`，其余安全转 `MANUAL`，决策经 Outbox 定向回执
+- **检查点生命周期** — 校验授权、租约、运行代际与单调序号，状态版本禁止回退；新检查点取代同节点旧 ACTIVE 检查点，终态运行检查点由后台对账过期；重排派发仅携带最近 ACTIVE 检查点恢复上下文
+- **恢复决策与深度对账** — 幂等记录恢复请求、ReplaySafety 与审计；终态执行返回 `ABORT`；仅 `SAFE`、无未完成人工恢复且检查点兼容时自动重排；Lease 过期按 ReplaySafety fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权，代际/终态/检查点冲突只转 `MANUAL`
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **实例健康** — 心跳过期后实例标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理

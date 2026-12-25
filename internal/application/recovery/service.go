@@ -31,6 +31,7 @@ const (
 	codeExecutionNotRunning    = "EXECUTION_NOT_RUNNING"
 	codeCheckpointConflict     = "CHECKPOINT_CONFLICT"
 	codeCheckpointStale        = "CHECKPOINT_STALE"
+	codeCheckpointVersion      = "CHECKPOINT_VERSION_REGRESSION"
 	subjectCheckpoint          = "checkpoint"
 	subjectRecovery            = "recovery"
 	errorCategoryAuthorization = "AUTHORIZATION"
@@ -151,6 +152,10 @@ func (s *Service) HandleCheckpoint(ctx context.Context, input CheckpointInput) (
 			return reject(codeCheckpointStale, errorCategoryPermanent, severityWarning,
 				"checkpoint sequence is not newer than the latest accepted checkpoint")
 		}
+		if latest != nil && input.StateVersion < latest.StateVersion {
+			return reject(codeCheckpointVersion, errorCategoryPermanent, severityWarning,
+				"checkpoint state version regressed below the latest accepted checkpoint")
+		}
 
 		item, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
 			ID:              input.CheckpointID,
@@ -169,6 +174,10 @@ func (s *Service) HandleCheckpoint(ctx context.Context, input CheckpointInput) (
 		})
 		if err != nil {
 			return fmt.Errorf("build checkpoint %s: %w", input.CheckpointID, err)
+		}
+		if err := store.Checkpoints().SupersedeActiveByNodeExecution(
+			ctx, record.NodeExecutionID, item.ID, now); err != nil {
+			return err
 		}
 		if err := store.Checkpoints().Create(ctx, item); err != nil {
 			return err
@@ -230,6 +239,7 @@ type RecoveryResult struct {
 	Status          recovery.RecordStatus
 	RecoveryID      string
 	DecisionID      string
+	CheckpointID    string
 	NewAssignmentID string
 	NewFencingToken int64
 }
@@ -251,6 +261,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			result = RecoveryResult{
 				Decision: existing.Decision, Status: existing.Status,
 				RecoveryID: existing.ID, DecisionID: existing.DecisionID,
+				CheckpointID:    existing.CheckpointID,
 				NewAssignmentID: existing.NewAssignmentID, NewFencingToken: existing.NewFencingToken,
 			}
 			return s.appendRecoveryDecision(ctx, store, existing, now)
@@ -273,6 +284,49 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			return err
 		}
 
+		openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+
+		checkpointID := input.CheckpointID
+		checkpointIncompatible := ""
+		var checkpoint *recovery.Checkpoint
+		if checkpointID != "" {
+			loaded, err := store.Checkpoints().Get(ctx, checkpointID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					checkpointIncompatible = "referenced checkpoint does not exist"
+				} else {
+					return err
+				}
+			} else {
+				checkpoint = loaded
+			}
+		} else {
+			loaded, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+			if err != nil && !errors.Is(err, ports.ErrNotFound) {
+				return err
+			}
+			if loaded != nil {
+				checkpoint = loaded
+				checkpointID = loaded.ID
+			}
+		}
+		if checkpoint != nil {
+			if reason := checkpointIncompatibility(checkpoint, record, node, run); reason != "" {
+				checkpointIncompatible = reason
+			}
+		}
+
+		message := input.Message
+		if checkpointIncompatible != "" {
+			if message != "" {
+				message += "; "
+			}
+			message += "checkpoint incompatible: " + checkpointIncompatible
+		}
+
 		decision := recovery.DecisionManual
 		status := recovery.RecordInProgress
 		var (
@@ -285,7 +339,8 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			decision = recovery.DecisionAbort
 			status = recovery.RecordAborted
 			completedAt = &now
-		case safety.AllowsAutomaticReplay() && !input.ForceManual && canAutoRequeue(record, node, run):
+		case safety.AllowsAutomaticReplay() && !input.ForceManual && !openManual &&
+			checkpointIncompatible == "" && canAutoRequeue(record, node, run):
 			available, err := s.dispatcher.HasDispatchCandidate(ctx, store, node.ID, record.ID)
 			if err != nil {
 				return err
@@ -305,17 +360,6 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			}
 		}
 
-		checkpointID := input.CheckpointID
-		if checkpointID == "" {
-			checkpoint, err := store.Checkpoints().LatestByExecution(ctx, record.ExecutionID)
-			if err != nil && !errors.Is(err, ports.ErrNotFound) {
-				return err
-			}
-			if checkpoint != nil {
-				checkpointID = checkpoint.ID
-			}
-		}
-
 		decidedAt := now
 		recoveryID, err := s.ids.New()
 		if err != nil {
@@ -330,7 +374,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			TenantID: record.TenantID, WorkflowID: record.WorkflowID, RunID: record.RunID,
 			ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
 			AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
-			Reason: input.Reason, Message: input.Message, CheckpointID: checkpointID,
+			Reason: input.Reason, Message: message, CheckpointID: checkpointID,
 			Decision: decision, Status: status, ReplaySafety: safety,
 			PreviousFencingToken: record.FencingToken,
 			NewAssignmentID:      newAssignmentID,
@@ -348,7 +392,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		}
 		result = RecoveryResult{
 			Applied: true, Decision: item.Decision, Status: item.Status,
-			RecoveryID: item.ID, DecisionID: item.DecisionID,
+			RecoveryID: item.ID, DecisionID: item.DecisionID, CheckpointID: item.CheckpointID,
 			NewAssignmentID: item.NewAssignmentID, NewFencingToken: item.NewFencingToken,
 		}
 		return nil
@@ -436,16 +480,17 @@ type InventoryInput struct {
 
 // InventoryResult 汇总清单对账结果。
 type InventoryResult struct {
-	Assignments int
-	Missing     int
-	Terminal    int
-	Mismatched  int
-	Requeued    int
-	Manual      int
-	Aborted     int
-	Existing    int
-	Ignored     int
-	Failed      int
+	Assignments  int
+	Acknowledged int
+	Missing      int
+	Terminal     int
+	Mismatched   int
+	Requeued     int
+	Manual       int
+	Aborted      int
+	Existing     int
+	Ignored      int
+	Failed       int
 }
 
 // ReconcileInventory 将 Worker 本地执行清单与活动授权对账：
@@ -472,7 +517,7 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 		inventory[item.AssignmentID] = item
 	}
 
-	var assignments []*assignment.Assignment
+	var assignments, pending []*assignment.Assignment
 	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 		worker, err := store.Workers().Get(ctx, input.WorkerInstanceID)
 		if err != nil {
@@ -485,14 +530,96 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 			return fmt.Errorf("%w: inventory neotask instance does not match worker", ports.ErrInvalidMessage)
 		}
 		items, err := store.Assignments().ListAcceptedByWorkerInstance(ctx, input.WorkerInstanceID)
+		if err != nil {
+			return err
+		}
 		assignments = items
-		return err
+		pendingItems, err := store.Assignments().ListPendingByWorkerInstance(ctx, input.WorkerInstanceID)
+		if err != nil {
+			return err
+		}
+		pending = pendingItems
+		return nil
 	}); err != nil {
 		return result, fmt.Errorf("load inventory worker %s: %w", input.WorkerInstanceID, err)
 	}
 
 	now := s.clock.Now().UTC()
 	var failures []error
+	for _, record := range pending {
+		if record.DispatchedAt.After(input.ReportedAt) {
+			continue
+		}
+		entry, reported := inventory[record.ID]
+		if !reported {
+			continue
+		}
+		delete(inventory, record.ID)
+		requestID := "inventory-" + record.ID
+		exists, err := s.recoveryExists(ctx, requestID)
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("check recovery for pending assignment %s: %w", record.ID, err))
+			continue
+		}
+		if exists {
+			result.Existing++
+			continue
+		}
+		mismatched := entry.TaskID != record.TaskID || entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken
+		if !mismatched && !terminalInventoryState(entry.State) {
+			applied := false
+			if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+				current, err := store.Assignments().Get(ctx, record.ID)
+				if err != nil {
+					return err
+				}
+				if current.Status != assignment.StatusPending || !current.Active() {
+					return nil
+				}
+				expected := current.Revision
+				if err := current.Accept(now); err != nil {
+					return err
+				}
+				if err := store.Assignments().Update(ctx, current, expected); err != nil {
+					return err
+				}
+				applied = true
+				return nil
+			}); err != nil {
+				result.Failed++
+				failures = append(failures, fmt.Errorf("reconcile pending assignment %s: %w", record.ID, err))
+				continue
+			}
+			if applied {
+				result.Assignments++
+				result.Acknowledged++
+			}
+			continue
+		}
+		result.Assignments++
+		reason := "OTHER"
+		message := "worker inventory reports a pending assignment with mismatched generation"
+		if !mismatched {
+			message = "worker inventory reports a terminal execution for a pending assignment"
+			result.Terminal++
+		} else {
+			result.Mismatched++
+		}
+		recoveryResult, err := s.HandleRecoveryRequest(ctx, RecoveryRequestInput{
+			RequestID: requestID, ExecutionID: record.ExecutionID, TaskID: record.TaskID,
+			NodeExecutionID: record.NodeExecutionID, AssignmentID: record.ID,
+			WorkerInstanceID: input.WorkerInstanceID, Reason: reason, Message: message,
+			ObservedAt: &input.ReportedAt, RequestedAt: now, ForceManual: true,
+		})
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("reconcile pending assignment %s: %w", record.ID, err))
+			continue
+		}
+		applyInventoryDecision(&result, recoveryResult.Decision)
+	}
+
 	for _, record := range assignments {
 		if record.DispatchedAt.After(input.ReportedAt) {
 			continue
@@ -513,14 +640,29 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 
 		entry, reported := inventory[record.ID]
 		delete(inventory, record.ID)
+		checkpointCompatible := true
+		if reported && entry.CheckpointID != "" {
+			compatible, err := s.inventoryCheckpointCompatible(ctx, record, entry.CheckpointID)
+			if err != nil {
+				result.Failed++
+				failures = append(failures, fmt.Errorf("check inventory checkpoint for assignment %s: %w", record.ID, err))
+				continue
+			}
+			checkpointCompatible = compatible
+		}
 		reason := "OTHER"
 		message := "assignment missing from worker inventory"
 		forceManual := false
 		switch {
-		case reported && (entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken):
+		case reported && (entry.TaskID != record.TaskID || entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken):
 			result.Mismatched++
 			reason = "OTHER"
 			message = "worker inventory reports a mismatched execution generation"
+			forceManual = true
+		case reported && !checkpointCompatible:
+			result.Mismatched++
+			reason = "OTHER"
+			message = "worker inventory reports an incompatible checkpoint reference"
 			forceManual = true
 		case reported && terminalInventoryState(entry.State):
 			result.Terminal++
@@ -544,18 +686,44 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 			failures = append(failures, fmt.Errorf("reconcile inventory assignment %s: %w", record.ID, err))
 			continue
 		}
-		switch recoveryResult.Decision {
-		case recovery.DecisionRequeue:
-			result.Requeued++
-		case recovery.DecisionManual:
-			result.Manual++
-		case recovery.DecisionAbort:
-			result.Aborted++
-		case recovery.DecisionRetry, recovery.DecisionFail:
-		}
+		applyInventoryDecision(&result, recoveryResult.Decision)
 	}
 	result.Ignored = len(inventory)
 	return result, errors.Join(failures...)
+}
+
+func applyInventoryDecision(result *InventoryResult, decision recovery.Decision) {
+	switch decision {
+	case recovery.DecisionRequeue:
+		result.Requeued++
+	case recovery.DecisionManual:
+		result.Manual++
+	case recovery.DecisionAbort:
+		result.Aborted++
+	case recovery.DecisionRetry, recovery.DecisionFail:
+	}
+}
+
+func (s *Service) inventoryCheckpointCompatible(ctx context.Context, record *assignment.Assignment, checkpointID string) (bool, error) {
+	compatible := false
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		point, err := store.Checkpoints().Get(ctx, checkpointID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		compatible = point.Status == recovery.CheckpointActive &&
+			point.AssignmentID == record.ID &&
+			point.ExecutionID == record.ExecutionID &&
+			point.NodeExecutionID == record.NodeExecutionID &&
+			point.FencingToken == record.FencingToken
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return compatible, nil
 }
 
 func (s *Service) recoveryExists(ctx context.Context, requestID string) (bool, error) {
@@ -683,6 +851,86 @@ type recoveryDecisionDocument struct {
 	NewAssignmentID string    `json:"new_assignment_id,omitempty"`
 	NewFencingToken int64     `json:"new_fencing_token,omitempty"`
 	DecidedAt       time.Time `json:"decided_at"`
+}
+
+func checkpointIncompatibility(
+	checkpoint *recovery.Checkpoint,
+	record *assignment.Assignment,
+	node *execution.NodeExecution,
+	run *execution.Run,
+) string {
+	switch {
+	case checkpoint.Status != recovery.CheckpointActive:
+		return "checkpoint is not active"
+	case checkpoint.NodeExecutionID != node.ID:
+		return "checkpoint belongs to a different node execution"
+	case checkpoint.RunID != run.ID:
+		return "checkpoint belongs to a different run"
+	case checkpoint.TenantID != record.TenantID || checkpoint.WorkflowID != record.WorkflowID:
+		return "checkpoint scope does not match assignment"
+	case checkpoint.FencingToken > record.FencingToken:
+		return "checkpoint fencing token is newer than current assignment"
+	case checkpoint.Sequence <= 0 || checkpoint.StateVersion < 0:
+		return "checkpoint version metadata is invalid"
+	default:
+		return ""
+	}
+}
+
+// CheckpointReconciliationSummary 汇总检查点生命周期对账结果。
+type CheckpointReconciliationSummary struct {
+	Active  int
+	Expired int
+	Failed  int
+}
+
+// ReconcileCheckpoints 将终态运行的 ACTIVE 检查点标记为 EXPIRED，避免被后续恢复误用。
+func (s *Service) ReconcileCheckpoints(ctx context.Context, limit int) (CheckpointReconciliationSummary, error) {
+	summary := CheckpointReconciliationSummary{}
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now().UTC()
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Checkpoints().ListActive(ctx, limit)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			node, err := store.Nodes().Get(ctx, item.NodeExecutionID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					if expireErr := store.Checkpoints().Expire(ctx, item.ID, now); expireErr != nil {
+						return expireErr
+					}
+					summary.Expired++
+					continue
+				}
+				return err
+			}
+			terminal := node.State.Terminal()
+			if !terminal {
+				run, err := store.Runs().GetByID(ctx, node.RunID)
+				if err != nil {
+					return err
+				}
+				terminal = run.State.Terminal()
+			}
+			if terminal {
+				if err := store.Checkpoints().Expire(ctx, item.ID, now); err != nil {
+					return err
+				}
+				summary.Expired++
+				continue
+			}
+			summary.Active++
+		}
+		return nil
+	})
+	if err != nil {
+		return CheckpointReconciliationSummary{}, fmt.Errorf("reconcile checkpoints: %w", err)
+	}
+	return summary, nil
 }
 
 func (s *Service) appendRecoveryDecision(ctx context.Context, store ports.Store, item *recovery.Record, now time.Time) error {

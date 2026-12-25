@@ -13,6 +13,16 @@ import (
 	"time"
 )
 
+// CheckpointStatus 是检查点引用的生命周期状态。
+type CheckpointStatus string
+
+// 检查点生命周期状态。
+const (
+	CheckpointActive     CheckpointStatus = "ACTIVE"
+	CheckpointSuperseded CheckpointStatus = "SUPERSEDED"
+	CheckpointExpired    CheckpointStatus = "EXPIRED"
+)
+
 // Checkpoint 是执行面持久化状态的受控引用，不承载检查点内容。
 type Checkpoint struct {
 	ID              string
@@ -28,6 +38,9 @@ type Checkpoint struct {
 	Resource        json.RawMessage
 	CreatedAt       time.Time
 	ReceivedAt      time.Time
+	Status          CheckpointStatus
+	SupersededBy    string
+	UpdatedAt       time.Time
 }
 
 // NewCheckpointParams 是注册检查点引用的输入。
@@ -93,6 +106,8 @@ func NewCheckpoint(params NewCheckpointParams) (*Checkpoint, error) {
 		Resource:        resource,
 		CreatedAt:       params.CreatedAt.UTC(),
 		ReceivedAt:      params.ReceivedAt.UTC(),
+		Status:          CheckpointActive,
+		UpdatedAt:       params.ReceivedAt.UTC(),
 	}, nil
 }
 
@@ -103,6 +118,36 @@ func (c *Checkpoint) SameReport(executionID, assignmentID string, fencingToken, 
 		return false
 	}
 	return sameJSON(c.Resource, resource)
+}
+
+// Supersede 将当前检查点标记为被更新的检查点取代。
+func (c *Checkpoint) Supersede(supersededBy string, now time.Time) error {
+	if c.Status != CheckpointActive {
+		return fmt.Errorf("recovery: checkpoint %s cannot be superseded in status %s", c.ID, c.Status)
+	}
+	if strings.TrimSpace(supersededBy) == "" {
+		return fmt.Errorf("recovery: superseded_by must not be empty")
+	}
+	if now.IsZero() {
+		return fmt.Errorf("recovery: supersede time must not be zero")
+	}
+	c.Status = CheckpointSuperseded
+	c.SupersededBy = strings.TrimSpace(supersededBy)
+	c.UpdatedAt = now.UTC()
+	return nil
+}
+
+// Expire 将当前检查点标记为过期，终态运行不再用于恢复。
+func (c *Checkpoint) Expire(now time.Time) error {
+	if c.Status != CheckpointActive {
+		return fmt.Errorf("recovery: checkpoint %s cannot expire in status %s", c.ID, c.Status)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("recovery: expire time must not be zero")
+	}
+	c.Status = CheckpointExpired
+	c.UpdatedAt = now.UTC()
+	return nil
 }
 
 // Clone 返回聚合副本。

@@ -19,6 +19,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/protocol"
@@ -215,6 +216,20 @@ func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int,
 			if record.Status != assignment.StatusPending {
 				continue
 			}
+			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+			if err != nil {
+				return err
+			}
+			openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+			if err != nil {
+				return err
+			}
+			if openManual {
+				s.logger.Warn("pending assignment kept while manual recovery is open",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID)
+				continue
+			}
 			expectedAssignment := record.Revision
 			if err := record.Expire(now); err != nil {
 				return err
@@ -223,10 +238,6 @@ func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int,
 				return err
 			}
 
-			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
-			if err != nil {
-				return err
-			}
 			if node.State == execution.NodeRunning && node.FencingToken == record.FencingToken {
 				expectedNode := node.Revision
 				if err := node.TransitionTo(execution.NodeReady, now); err != nil {
@@ -297,20 +308,49 @@ func (s *Service) ExpireStaleLeases(ctx context.Context, limit int) (int, error)
 				expired++
 				continue
 			}
+			openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+			if err != nil {
+				return err
+			}
+			if openManual {
+				s.logger.Warn("lease expired while manual recovery is open",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID)
+				expired++
+				continue
+			}
 
 			if node.Attempt < node.MaxAttempts {
-				expectedNode := node.Revision
-				if err := node.ScheduleRetry(now, 0); err != nil {
+				safety, err := s.leaseReplaySafety(ctx, store, record)
+				if err != nil {
 					return err
 				}
-				if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
-					return err
+				if safety.AllowsAutomaticReplay() {
+					expectedNode := node.Revision
+					if err := node.ScheduleRetry(now, 0); err != nil {
+						return err
+					}
+					if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+						return err
+					}
+					s.logger.Warn("lease expired; node requeued",
+						"assignment_id", record.ID,
+						"node_execution_id", record.NodeExecutionID,
+						"attempt", node.Attempt,
+						"max_attempts", node.MaxAttempts)
+					expired++
+					continue
 				}
-				s.logger.Warn("lease expired; node requeued",
+				s.logger.Warn("lease expired; automatic replay is not safe",
 					"assignment_id", record.ID,
 					"node_execution_id", record.NodeExecutionID,
-					"attempt", node.Attempt,
-					"max_attempts", node.MaxAttempts)
+					"replay_safety", safety)
+				if err := s.failRun(ctx, store, record, now, FailureInfo{
+					Code:   "LEASE_EXPIRED",
+					Reason: "execution lease expired; replay safety " + string(safety),
+				}); err != nil {
+					return err
+				}
 				expired++
 				continue
 			}
@@ -830,6 +870,17 @@ func (s *Service) advance(ctx context.Context, store ports.Store, run *execution
 		}
 	}
 	return s.appendWorkflowEvent(ctx, store, EventWorkflowSucceeded, item, run, now, nil)
+}
+
+func (s *Service) leaseReplaySafety(ctx context.Context, store ports.Store, record *assignment.Assignment) (registry.ReplaySafety, error) {
+	worker, err := store.Workers().Get(ctx, record.WorkerInstanceID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return registry.ReplayUnknown, nil
+		}
+		return registry.ReplayUnknown, err
+	}
+	return registry.EvaluateReplaySafety(worker.Advertisements, record.AgentID, record.AgentVersion), nil
 }
 
 func (s *Service) failRun(ctx context.Context, store ports.Store, record *assignment.Assignment, now time.Time, failure FailureInfo) error {

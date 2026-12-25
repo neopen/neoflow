@@ -719,6 +719,22 @@ func (r assignmentRepository) ListAcceptedByWorkerInstance(_ context.Context, wo
 	return items, nil
 }
 
+func (r assignmentRepository) ListPendingByWorkerInstance(_ context.Context, workerInstanceID string) ([]*assignment.Assignment, error) {
+	items := make([]*assignment.Assignment, 0)
+	for _, item := range r.state.assignments {
+		if item.WorkerInstanceID == workerInstanceID && item.Status == assignment.StatusPending {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].CreatedAt.Before(items[j].CreatedAt)
+	})
+	return items, nil
+}
+
 func (r assignmentRepository) CountActiveByWorker(_ context.Context, workerInstanceID string) (int, error) {
 	count := 0
 	for _, item := range r.state.assignments {
@@ -849,10 +865,11 @@ func (r checkpointRepository) Get(_ context.Context, checkpointID string) (*reco
 func (r checkpointRepository) LatestByNodeExecution(_ context.Context, nodeExecutionID string) (*recovery.Checkpoint, error) {
 	var latest *recovery.Checkpoint
 	for _, item := range r.state.checkpoints {
-		if item.NodeExecutionID != nodeExecutionID {
+		if item.NodeExecutionID != nodeExecutionID || item.Status != recovery.CheckpointActive {
 			continue
 		}
-		if latest == nil || item.Sequence > latest.Sequence {
+		if latest == nil || item.ReceivedAt.After(latest.ReceivedAt) ||
+			(item.ReceivedAt.Equal(latest.ReceivedAt) && item.Sequence > latest.Sequence) {
 			latest = item
 		}
 	}
@@ -865,7 +882,7 @@ func (r checkpointRepository) LatestByNodeExecution(_ context.Context, nodeExecu
 func (r checkpointRepository) LatestByExecution(_ context.Context, executionID string) (*recovery.Checkpoint, error) {
 	var latest *recovery.Checkpoint
 	for _, item := range r.state.checkpoints {
-		if item.ExecutionID != executionID {
+		if item.ExecutionID != executionID || item.Status != recovery.CheckpointActive {
 			continue
 		}
 		if latest == nil || item.Sequence > latest.Sequence {
@@ -876,6 +893,55 @@ func (r checkpointRepository) LatestByExecution(_ context.Context, executionID s
 		return nil, fmt.Errorf("%w: checkpoint for execution %s", ports.ErrNotFound, executionID)
 	}
 	return latest.Clone(), nil
+}
+
+func (r checkpointRepository) ListActive(_ context.Context, limit int) ([]*recovery.Checkpoint, error) {
+	items := make([]*recovery.Checkpoint, 0)
+	for _, item := range r.state.checkpoints {
+		if item.Status == recovery.CheckpointActive {
+			items = append(items, item.Clone())
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ReceivedAt.Equal(items[j].ReceivedAt) {
+			return items[i].Sequence > items[j].Sequence
+		}
+		return items[i].ReceivedAt.Before(items[j].ReceivedAt)
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (r checkpointRepository) SupersedeActiveByNodeExecution(_ context.Context, nodeExecutionID, supersededBy string, now time.Time) error {
+	for _, item := range r.state.checkpoints {
+		if item.NodeExecutionID != nodeExecutionID || item.Status != recovery.CheckpointActive {
+			continue
+		}
+		updated := item.Clone()
+		if err := updated.Supersede(supersededBy, now); err != nil {
+			return err
+		}
+		r.state.checkpoints[item.ID] = updated
+	}
+	return nil
+}
+
+func (r checkpointRepository) Expire(_ context.Context, checkpointID string, now time.Time) error {
+	item, exists := r.state.checkpoints[checkpointID]
+	if !exists {
+		return fmt.Errorf("%w: checkpoint %s", ports.ErrNotFound, checkpointID)
+	}
+	if item.Status != recovery.CheckpointActive {
+		return nil
+	}
+	updated := item.Clone()
+	if err := updated.Expire(now); err != nil {
+		return err
+	}
+	r.state.checkpoints[checkpointID] = updated
+	return nil
 }
 
 type recoveryRepository struct {
@@ -902,6 +968,16 @@ func (r recoveryRepository) GetByRequestID(_ context.Context, requestID string) 
 		}
 	}
 	return nil, fmt.Errorf("%w: recovery request %s", ports.ErrNotFound, requestID)
+}
+
+func (r recoveryRepository) HasOpenManualByNodeExecution(_ context.Context, nodeExecutionID string) (bool, error) {
+	for _, item := range r.state.recoveries {
+		if item.NodeExecutionID == nodeExecutionID && item.Decision == recovery.DecisionManual &&
+			item.Status == recovery.RecordInProgress {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type leaseRenewalRepository struct {

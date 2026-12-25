@@ -142,6 +142,7 @@ type AssignmentRepository interface {
 	ListPendingExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error)
 	ListAcceptedLeaseExpired(ctx context.Context, now time.Time, limit int) ([]*assignment.Assignment, error)
 	ListAcceptedByWorkerInstance(ctx context.Context, workerInstanceID string) ([]*assignment.Assignment, error)
+	ListPendingByWorkerInstance(ctx context.Context, workerInstanceID string) ([]*assignment.Assignment, error)
 	CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error)
 	Update(ctx context.Context, item *assignment.Assignment, expectedRevision uint64) error
 }
@@ -160,18 +161,22 @@ type ControlRepository interface {
 	Update(ctx context.Context, item *control.Request, expectedRevision uint64) error
 }
 
-// CheckpointRepository 持久化执行面检查点引用，只追加不修改。
+// CheckpointRepository 持久化执行面检查点引用及其生命周期状态。
 type CheckpointRepository interface {
 	Create(ctx context.Context, item *recovery.Checkpoint) error
 	Get(ctx context.Context, checkpointID string) (*recovery.Checkpoint, error)
 	LatestByExecution(ctx context.Context, executionID string) (*recovery.Checkpoint, error)
 	LatestByNodeExecution(ctx context.Context, nodeExecutionID string) (*recovery.Checkpoint, error)
+	ListActive(ctx context.Context, limit int) ([]*recovery.Checkpoint, error)
+	SupersedeActiveByNodeExecution(ctx context.Context, nodeExecutionID, supersededBy string, now time.Time) error
+	Expire(ctx context.Context, checkpointID string, now time.Time) error
 }
 
 // RecoveryRepository 持久化恢复决策审计记录，按 request_id 幂等。
 type RecoveryRepository interface {
 	Create(ctx context.Context, item *recovery.Record) error
 	GetByRequestID(ctx context.Context, requestID string) (*recovery.Record, error)
+	HasOpenManualByNodeExecution(ctx context.Context, nodeExecutionID string) (bool, error)
 }
 
 // LeaseRenewalRepository 持久化租约续期请求与响应，按 renewal_id 幂等。

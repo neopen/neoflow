@@ -119,7 +119,8 @@ func TestCheckpointRepositoryIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if loaded.Sequence != 1 || loaded.FencingToken != 7 || loaded.NodeExecutionID != node.ID {
+	if loaded.Sequence != 1 || loaded.FencingToken != 7 || loaded.NodeExecutionID != node.ID ||
+		loaded.Status != recovery.CheckpointActive || loaded.UpdatedAt.IsZero() {
 		t.Fatalf("loaded checkpoint = %+v", loaded)
 	}
 	var latest *recovery.Checkpoint
@@ -132,6 +133,65 @@ func TestCheckpointRepositoryIntegration(t *testing.T) {
 	}
 	if latest.ID != checkpointID || latest.Sequence != 1 {
 		t.Fatalf("latest checkpoint = %+v", latest)
+	}
+
+	secondID := "checkpoint-" + created.ID + "-2"
+	result, err = service.HandleCheckpoint(ctx, recoveryapp.CheckpointInput{
+		ReportID: uuid.NewString(), CheckpointID: secondID, ExecutionID: record.ExecutionID,
+		AssignmentID: record.ID, FencingToken: record.FencingToken, Sequence: 2, StateVersion: 4,
+		Resource:  json.RawMessage(`{"resource_id":"` + secondID + `","resource_type":"OTHER"}`),
+		CreatedAt: now.Add(time.Second),
+	})
+	if err != nil || !result.Applied || result.Status != "ACCEPTED" {
+		t.Fatalf("second HandleCheckpoint() = %+v, %v", result, err)
+	}
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Checkpoints().Get(ctx, checkpointID)
+		if err != nil {
+			return err
+		}
+		if item.Status != recovery.CheckpointSuperseded || item.SupersededBy != secondID {
+			t.Fatalf("superseded checkpoint = %+v", item)
+		}
+		active, err := store.Checkpoints().ListActive(ctx, 100)
+		if err != nil {
+			return err
+		}
+		foundSecond, foundFirst := false, false
+		for _, entry := range active {
+			if entry.ID == secondID {
+				foundSecond = true
+			}
+			if entry.ID == checkpointID {
+				foundFirst = true
+			}
+		}
+		if !foundSecond || foundFirst {
+			t.Fatalf("active checkpoints = %+v", active)
+		}
+		latest, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+		if latest.ID != secondID || latest.Status != recovery.CheckpointActive {
+			t.Fatalf("latest checkpoint = %+v", latest)
+		}
+		if err := store.Checkpoints().Expire(ctx, secondID, now.Add(2*time.Second)); err != nil {
+			return err
+		}
+		expired, err := store.Checkpoints().Get(ctx, secondID)
+		if err != nil {
+			return err
+		}
+		if expired.Status != recovery.CheckpointExpired {
+			t.Fatalf("expired checkpoint = %+v", expired)
+		}
+		if _, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID); err == nil {
+			t.Fatal("LatestByNodeExecution() should ignore expired checkpoints")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("checkpoint lifecycle error = %v", err)
 	}
 
 	var ackType, ackTopic string

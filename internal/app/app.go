@@ -351,6 +351,9 @@ func (a *App) Run(ctx context.Context) error {
 		go a.runControlExpiry(runCtx)
 		go a.runWorkerExpiry(runCtx)
 	}
+	if a.recovery != nil {
+		go a.runCheckpointReconciliation(runCtx)
+	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
 	}
@@ -508,6 +511,27 @@ func (a *App) runWorkerExpiry(ctx context.Context) {
 					"manual", summary.Manual,
 					"aborted", summary.Aborted,
 					"failed", summary.Failed)
+			}
+		}
+	}
+}
+
+func (a *App) runCheckpointReconciliation(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			summary, err := a.recovery.ReconcileCheckpoints(ctx, 100)
+			if err != nil {
+				a.logger.Warn("checkpoint reconciliation failed", "error", err)
+				continue
+			}
+			if summary.Expired > 0 {
+				a.logger.Warn("terminal checkpoints expired",
+					"expired", summary.Expired, "active", summary.Active)
 			}
 		}
 	}

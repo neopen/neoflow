@@ -180,10 +180,88 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 			`DELETE FROM worker_instances WHERE worker_instance_id = $1`, instance.WorkerInstanceID)
 	})
 
+	blockedRequestID := uuid.NewString()
+	blocked, err := service.HandleRecoveryRequest(ctx, recoveryapp.RecoveryRequestInput{
+		RequestID: blockedRequestID, ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
+		AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
+		Reason: "LEASE_EXPIRED", Message: "lease expired", RequestedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("HandleRecoveryRequest(blocked) error = %v", err)
+	}
+	if !blocked.Applied || blocked.Decision != recovery.DecisionManual || blocked.Status != recovery.RecordInProgress {
+		t.Fatalf("open manual should block automatic requeue: %+v", blocked)
+	}
+	recoveryIDs = append(recoveryIDs, blocked.RecoveryID)
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		item, err := store.Assignments().Get(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		expected := item.Revision
+		if err := item.Revoke(now); err != nil {
+			return err
+		}
+		return store.Assignments().Update(ctx, item, expected)
+	}); err != nil {
+		t.Fatalf("release blocked worker capacity error = %v", err)
+	}
+
+	created2, err := workflowService.Create(ctx, workflowapp.CreateInput{
+		TenantID: tenantID, Document: []byte(fmt.Sprintf(schedulerIntegrationDocument, "noop", "agent-recovery")),
+	})
+	if err != nil {
+		t.Fatalf("Create(requeue workflow) error = %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM workflows WHERE id = $1`, created2.ID)
+	})
+	run2, err := workflowService.StartRun(ctx, tenantID, created2.ID)
+	if err != nil {
+		t.Fatalf("StartRun(requeue workflow) error = %v", err)
+	}
+	node2 := run2.Nodes[0]
+	expectedNode2 := node2.Revision
+	if err := node2.TransitionTo(execution.NodeRunning, now); err != nil {
+		t.Fatalf("node2 transition error = %v", err)
+	}
+	node2.FencingToken = 9
+	record2, err := assignment.New(assignment.NewParams{
+		ID: uuid.NewString(), TenantID: tenantID, WorkflowID: created2.ID, RunID: run2.Run.ID,
+		NodeExecutionID: node2.ID, NodeID: node2.NodeID, TaskID: uuid.NewString(), ExecutionID: uuid.NewString(),
+		AgentID: "agent-recovery", AgentVersion: "1.0.0", WorkerID: "worker-recovery",
+		WorkerInstanceID: workerInstanceID, NeoTaskInstanceID: "neotask-recovery",
+		Attempt: 1, FencingToken: 9, LeaseID: uuid.NewString(), DispatchedAt: now,
+		AcceptDeadlineAt: now.Add(time.Minute), LeaseExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("assignment.New(requeue) error = %v", err)
+	}
+	if err := record2.Accept(now); err != nil {
+		t.Fatalf("assignment.Accept(requeue) error = %v", err)
+	}
+	if err := transactor.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		if err := store.Nodes().Update(ctx, node2, expectedNode2); err != nil {
+			return err
+		}
+		return store.Assignments().Create(ctx, record2)
+	}); err != nil {
+		t.Fatalf("seed requeue assignment error = %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fencing_counters (scope_id, value) VALUES ($1, $2)
+		 ON CONFLICT (scope_id) DO UPDATE SET value = GREATEST(fencing_counters.value, $2)`,
+		node2.ID, record2.FencingToken); err != nil {
+		t.Fatalf("seed fencing counter(requeue) error = %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM fencing_counters WHERE scope_id = $1`, node2.ID)
+	})
+
 	requeueRequestID := uuid.NewString()
 	requeued, err := service.HandleRecoveryRequest(ctx, recoveryapp.RecoveryRequestInput{
-		RequestID: requeueRequestID, ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
-		AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
+		RequestID: requeueRequestID, ExecutionID: record2.ExecutionID, NodeExecutionID: record2.NodeExecutionID,
+		AssignmentID: record2.ID, WorkerInstanceID: record2.WorkerInstanceID,
 		Reason: "LEASE_EXPIRED", Message: "lease expired", RequestedAt: now,
 	})
 	if err != nil {
@@ -191,7 +269,7 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 	}
 	if !requeued.Applied || requeued.Decision != recovery.DecisionRequeue ||
 		requeued.Status != recovery.RecordCompleted || requeued.NewAssignmentID == "" ||
-		requeued.NewFencingToken <= record.FencingToken {
+		requeued.NewFencingToken <= record2.FencingToken {
 		t.Fatalf("requeue result = %+v", requeued)
 	}
 	recoveryIDs = append(recoveryIDs, requeued.RecoveryID)
@@ -211,11 +289,11 @@ func TestRecoveryRecordIntegration(t *testing.T) {
 
 	var oldStatus, nodeState string
 	var nodeFencing int64
-	if err := pool.QueryRow(ctx, `SELECT status FROM assignments WHERE id = $1`, record.ID).
+	if err := pool.QueryRow(ctx, `SELECT status FROM assignments WHERE id = $1`, record2.ID).
 		Scan(&oldStatus); err != nil {
 		t.Fatalf("query old assignment: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT state, fencing_token FROM node_executions WHERE id = $1`, node.ID).
+	if err := pool.QueryRow(ctx, `SELECT state, fencing_token FROM node_executions WHERE id = $1`, node2.ID).
 		Scan(&nodeState, &nodeFencing); err != nil {
 		t.Fatalf("query node execution: %v", err)
 	}

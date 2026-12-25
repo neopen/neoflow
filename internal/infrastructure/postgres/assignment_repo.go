@@ -277,6 +277,45 @@ func (r *assignmentRepository) ListAcceptedByWorkerInstance(ctx context.Context,
 	return items, nil
 }
 
+func (r *assignmentRepository) ListPendingByWorkerInstance(ctx context.Context, workerInstanceID string) ([]*assignment.Assignment, error) {
+	rows, err := r.query.Query(ctx,
+		`SELECT id, tenant_id, workflow_id, run_id, node_execution_id, node_id, task_id, execution_id,
+		        agent_id, agent_version, worker_id, worker_instance_id, neotask_instance_id,
+		        execution_trust, sandbox_policy, status, attempt, fencing_token, dispatched_at,
+		        accept_deadline_at, revision, created_at, updated_at
+		 FROM assignments
+		 WHERE worker_instance_id = $1 AND status = 'PENDING'
+		 ORDER BY created_at, id`,
+		workerInstanceID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending assignments for worker %s: %w", workerInstanceID, err)
+	}
+
+	var items []*assignment.Assignment
+	for rows.Next() {
+		item, err := scanAssignment(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("list pending assignments for worker %s: %w", workerInstanceID, err)
+	}
+	rows.Close()
+
+	for _, item := range items {
+		lease, err := r.getLease(ctx, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		item.Lease = lease
+	}
+	return items, nil
+}
+
 func (r *assignmentRepository) CountActiveByWorker(ctx context.Context, workerInstanceID string) (int, error) {
 	var count int
 	if err := r.query.QueryRow(ctx,

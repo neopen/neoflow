@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -633,6 +634,247 @@ func TestReconcileInventoryRejectsUnknownWorker(t *testing.T) {
 	})
 	if !errors.Is(err, ports.ErrInvalidMessage) {
 		t.Fatalf("error = %v, want ErrInvalidMessage", err)
+	}
+}
+
+func TestHandleCheckpointSupersedesPreviousAndRejectsStateVersionRegression(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	if _, err := fx.service.HandleCheckpoint(ctx, checkpointInput(fx, "checkpoint-1", 1, 3)); err != nil {
+		t.Fatalf("first checkpoint error = %v", err)
+	}
+	if _, err := fx.service.HandleCheckpoint(ctx, checkpointInput(fx, "checkpoint-2", 2, 5)); err != nil {
+		t.Fatalf("second checkpoint error = %v", err)
+	}
+	old := loadCheckpoint(t, fx.store, "checkpoint-1")
+	if old.Status != recovery.CheckpointSuperseded || old.SupersededBy != "checkpoint-2" {
+		t.Fatalf("old checkpoint = %+v", old)
+	}
+	var latest *recovery.Checkpoint
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		item, err := tx.Checkpoints().LatestByNodeExecution(ctx, "node-exec-1")
+		latest = item
+		return err
+	}); err != nil {
+		t.Fatalf("LatestByNodeExecution() error = %v", err)
+	}
+	if latest.ID != "checkpoint-2" || latest.Status != recovery.CheckpointActive {
+		t.Fatalf("latest checkpoint = %+v", latest)
+	}
+
+	regressed, err := fx.service.HandleCheckpoint(ctx, checkpointInput(fx, "checkpoint-3", 3, 4))
+	if err != nil {
+		t.Fatalf("regressed checkpoint error = %v", err)
+	}
+	if regressed.Status != checkpointStatusRejected || regressed.ErrorCode != codeCheckpointVersion {
+		t.Fatalf("regressed result = %+v", regressed)
+	}
+}
+
+func TestHandleRecoveryRequestManualWhenCheckpointIncompatible(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+	now := time.Now().UTC()
+	foreign, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
+		ID: "checkpoint-foreign", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+		NodeExecutionID: "node-exec-1", RunID: "other-run", TenantID: "tenant-1",
+		WorkflowID: "workflow-1", FencingToken: fx.fencingToken, Sequence: 1, StateVersion: 2,
+		Resource:  json.RawMessage(`{"resource_id":"resource-foreign","resource_type":"OTHER"}`),
+		CreatedAt: now, ReceivedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("recovery.NewCheckpoint() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Checkpoints().Create(ctx, foreign)
+	}); err != nil {
+		t.Fatalf("create checkpoint error = %v", err)
+	}
+	assigned := &assignment.Assignment{ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1"}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{},
+		stubDispatcher{available: true, assigned: assigned})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	result, err := service.HandleRecoveryRequest(ctx, recoveryInput(fx, "request-checkpoint"))
+	if err != nil {
+		t.Fatalf("HandleRecoveryRequest() error = %v", err)
+	}
+	if result.Decision != recovery.DecisionManual || result.CheckpointID != "checkpoint-foreign" {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "request-checkpoint")
+	if saved.Decision != recovery.DecisionManual ||
+		!strings.Contains(saved.Message, "checkpoint incompatible") {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+}
+
+func TestHandleRecoveryRequestOpenManualBlocksAutoRequeue(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+	assigned := &assignment.Assignment{ID: "assignment-2", FencingToken: 8, NodeExecutionID: "node-exec-1"}
+	service, err := NewService(fx.store, idgen.UUIDv7{}, clock.System{},
+		stubDispatcher{available: true, assigned: assigned})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	first := recoveryInput(fx, "request-manual")
+	first.ForceManual = true
+	if result, err := service.HandleRecoveryRequest(ctx, first); err != nil ||
+		result.Decision != recovery.DecisionManual {
+		t.Fatalf("first result = %+v, %v", result, err)
+	}
+	second, err := service.HandleRecoveryRequest(ctx, recoveryInput(fx, "request-auto"))
+	if err != nil {
+		t.Fatalf("second HandleRecoveryRequest() error = %v", err)
+	}
+	if second.Decision != recovery.DecisionManual {
+		t.Fatalf("second result = %+v, want MANUAL", second)
+	}
+	saved := loadRecovery(t, fx.store, "request-auto")
+	if saved.Decision != recovery.DecisionManual || saved.Status != recovery.RecordInProgress {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+}
+
+func TestReconcileInventoryAcknowledgesPendingAssignmentFromInventory(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+	now := time.Now().UTC()
+	pending, err := assignment.New(assignment.NewParams{
+		ID: "assignment-pending", TenantID: "tenant-1", WorkflowID: "workflow-1", RunID: "run-1",
+		NodeExecutionID: "node-exec-pending", NodeID: "b", TaskID: "task-pending", ExecutionID: "exec-pending",
+		AgentID: "agent-1", AgentVersion: "1.0.0", WorkerID: "worker-1",
+		WorkerInstanceID: fx.workerInstance, NeoTaskInstanceID: "neotask-1",
+		Attempt: 2, FencingToken: 8, LeaseID: "lease-pending", DispatchedAt: now,
+		AcceptDeadlineAt: now.Add(time.Minute), LeaseExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("assignment.New() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Assignments().Create(ctx, pending)
+	}); err != nil {
+		t.Fatalf("create pending assignment error = %v", err)
+	}
+	result, err := fx.service.ReconcileInventory(ctx, InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: fx.workerInstance,
+		ReportedAt: now.Add(time.Second),
+		Executions: []InventoryExecution{
+			{
+				TaskID: "task-1", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+				FencingToken: fx.fencingToken, State: "RUNNING",
+			},
+			{
+				TaskID: "task-pending", ExecutionID: "exec-pending", AssignmentID: "assignment-pending",
+				FencingToken: 8, State: "RUNNING",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileInventory() error = %v", err)
+	}
+	if result.Acknowledged != 1 || result.Assignments != 2 || result.Missing != 0 ||
+		result.Requeued != 0 || result.Failed != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	var status assignment.Status
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		record, err := tx.Assignments().Get(ctx, "assignment-pending")
+		if err != nil {
+			return err
+		}
+		status = record.Status
+		return nil
+	}); err != nil {
+		t.Fatalf("load pending assignment: %v", err)
+	}
+	if status != assignment.StatusAccepted {
+		t.Fatalf("pending assignment status = %s, want ACCEPTED", status)
+	}
+}
+
+func TestReconcileInventoryManualWhenCheckpointIncompatible(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	seedSafeWorker(t, fx, registry.StatusReady)
+	now := time.Now().UTC()
+	foreign, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
+		ID: "checkpoint-foreign", ExecutionID: fx.executionID, AssignmentID: "other-assignment",
+		NodeExecutionID: "node-exec-1", RunID: "run-1", TenantID: "tenant-1",
+		WorkflowID: "workflow-1", FencingToken: fx.fencingToken, Sequence: 1, StateVersion: 2,
+		Resource:  json.RawMessage(`{"resource_id":"resource-foreign","resource_type":"OTHER"}`),
+		CreatedAt: now, ReceivedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("recovery.NewCheckpoint() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		return tx.Checkpoints().Create(ctx, foreign)
+	}); err != nil {
+		t.Fatalf("create checkpoint error = %v", err)
+	}
+	result, err := fx.service.ReconcileInventory(ctx, InventoryInput{
+		InventoryID: "inventory-1", WorkerInstanceID: fx.workerInstance,
+		ReportedAt: now,
+		Executions: []InventoryExecution{{
+			TaskID: "task-1", ExecutionID: fx.executionID, AssignmentID: fx.assignmentID,
+			FencingToken: fx.fencingToken, State: "RUNNING", CheckpointID: "checkpoint-foreign",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileInventory() error = %v", err)
+	}
+	if result.Mismatched != 1 || result.Manual != 1 || result.Requeued != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	saved := loadRecovery(t, fx.store, "inventory-"+fx.assignmentID)
+	if saved.Decision != recovery.DecisionManual ||
+		!strings.Contains(saved.Message, "incompatible checkpoint") {
+		t.Fatalf("saved recovery = %+v", saved)
+	}
+}
+
+func TestReconcileCheckpointsExpiresTerminalRunCheckpoints(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := context.Background()
+	if _, err := fx.service.HandleCheckpoint(ctx, checkpointInput(fx, "checkpoint-1", 1, 3)); err != nil {
+		t.Fatalf("HandleCheckpoint() error = %v", err)
+	}
+	now := time.Now().UTC()
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		run, err := tx.Runs().Get(ctx, "tenant-1", "workflow-1", "run-1")
+		if err != nil {
+			return err
+		}
+		expected := run.Revision
+		if err := run.Finish(execution.RunFailed, now); err != nil {
+			return err
+		}
+		return tx.Runs().Update(ctx, run, expected)
+	}); err != nil {
+		t.Fatalf("finish run error = %v", err)
+	}
+	summary, err := fx.service.ReconcileCheckpoints(ctx, 100)
+	if err != nil {
+		t.Fatalf("ReconcileCheckpoints() error = %v", err)
+	}
+	if summary.Expired != 1 || summary.Active != 0 {
+		t.Fatalf("summary = %+v", summary)
+	}
+	expired := loadCheckpoint(t, fx.store, "checkpoint-1")
+	if expired.Status != recovery.CheckpointExpired {
+		t.Fatalf("checkpoint = %+v", expired)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, tx ports.Store) error {
+		_, err := tx.Checkpoints().LatestByNodeExecution(ctx, "node-exec-1")
+		return err
+	}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("LatestByNodeExecution() error = %v, want ErrNotFound", err)
 	}
 }
 
