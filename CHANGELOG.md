@@ -3,6 +3,69 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0](https://github.com/neopen/neoflow/compare/v0.2.0...v0.3.0) (2026-12-25)
+
+
+### ✨ Features (新功能)
+
+* **checkpoint:** 重排派发携带检查点恢复上下文 ([21df09a](https://github.com/neopen/neoflow/commit/21df09a6e13fab3785678b512b82d3d74bce09ea))
+* **ci:** 新增六类跨面故障矩阵与契约版本准入校验 ([6811806](https://github.com/neopen/neoflow/commit/68118064659fea6d69bd2776e2df037c335b257a))
+* **ci:** 新增固定三仓版本的跨仓 CI 与六节点双进程验收 ([7c4006c](https://github.com/neopen/neoflow/commit/7c4006ceac235d6266d4205eccfdca330fac0c48))
+* **ci:** 新增版本兼容矩阵与发布兼容门禁 ([1e1a9f1](https://github.com/neopen/neoflow/commit/1e1a9f18a667448e6091dd741b8bbf7f9acf34b6))
+* **cli:** CLI help 与入口展示官网和仓库地址 ([d3d569e](https://github.com/neopen/neoflow/commit/d3d569ea575c1f659ff2d08db564f40f9a75e021))
+* **contracts:** 对齐共享契约 0.4.0 并标记 NEOFLOW 来源 ([5ac8b81](https://github.com/neopen/neoflow/commit/5ac8b818bf850821b7832508c8add9cee30a5339))
+* **control:** 增加控制生效截止与失败收口 ([4cf820f](https://github.com/neopen/neoflow/commit/4cf820f22104e324493fc9bad51f19a5887051b3))
+* **execution:** 增加租约过期回收与取消控制下发 ([48cbf5f](https://github.com/neopen/neoflow/commit/48cbf5fc23e4440cdda4bfdb4eab2bcaf3e3ccaf))
+* **execution:** 完成 v0.2 执行面收尾与沙箱准入 ([b3a9f93](https://github.com/neopen/neoflow/commit/b3a9f939c758cdaabf6e7e45be801f4011044e24))
+* **execution:** 实现执行超时扫描与最终化 ([f671825](https://github.com/neopen/neoflow/commit/f6718252c38d0ff8a896a78c37593306a29a33ca))
+* **execution:** 实现暂停恢复控制闭环 ([bedd7f4](https://github.com/neopen/neoflow/commit/bedd7f4bc6ca4c5846018dba270dd3468007093a))
+* **execution:** 跟踪控制请求 ACK 与结果 ([5a5e359](https://github.com/neopen/neoflow/commit/5a5e359fb508c567b8e601baa4166a91a9763167))
+* **lease:** 实现租约续期与定向响应 ([f2bd732](https://github.com/neopen/neoflow/commit/f2bd7329ea93d1474e03594639f1c970be5338d6))
+* **metrics:** 增加 Outbox 投递指标与 Prometheus 端点 ([0fb27a4](https://github.com/neopen/neoflow/commit/0fb27a48dd7d52710e68635acae032ada6c389de))
+* **outbox:** 增加死信查询与人工重放 CLI ([5a1fe6e](https://github.com/neopen/neoflow/commit/5a1fe6e3ff0a61f81415cb312862cd11fb7eb4c2))
+* **outbox:** 增加重试退避与死信 ([8d352d7](https://github.com/neopen/neoflow/commit/8d352d70e83f5f626219bbbd8d828cc80f55ac7d))
+* **recovery:** 增加心跳超时授权对账 ([52e25a6](https://github.com/neopen/neoflow/commit/52e25a6b07fbfed939f5e589e9bcf17f48525e15))
+* **recovery:** 实现 ReplaySafety 评估与自动恢复重排 ([38def59](https://github.com/neopen/neoflow/commit/38def598ea6ea5e6c89595c79673d6a1d6d8f503))
+* **recovery:** 实现恢复请求记录与安全决策 ([9998050](https://github.com/neopen/neoflow/commit/9998050487bd5c1717ccc095150214ec34c8457d))
+* **recovery:** 实现检查点上报与确认闭环 ([cf61eb7](https://github.com/neopen/neoflow/commit/cf61eb7976ff743fa4b8f2a01651e657604c1e59))
+* **recovery:** 接入执行状态清单对账 ([155e96e](https://github.com/neopen/neoflow/commit/155e96e605ff0923c479fd343266656b49c1d2a7))
+* **recovery:** 补齐人工恢复结果闭环 ([8aa05b2](https://github.com/neopen/neoflow/commit/8aa05b281a04b9f6bd5472e05f908477c806f446))
+* **recovery:** 补齐恢复重排深度对账与检查点生命周期 ([e507e39](https://github.com/neopen/neoflow/commit/e507e39e26dc8d89075039c6a7a88b29aaa3fe40))
+* **registry:** 标记心跳过期实例不可用 ([c6cd8c6](https://github.com/neopen/neoflow/commit/c6cd8c67ad6c47835f9af4a4b45f601574f878d9))
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* **ci:** 修正跨仓 CI 契约包解压目录嵌套 ([ecc0e10](https://github.com/neopen/neoflow/commit/ecc0e106fa23301dcbb7a2c5b55d3edc1fa8521e))
+* **cli:** 修复 outbox 子命令切片边界 lint ([639548c](https://github.com/neopen/neoflow/commit/639548c79458ca60aae02ecf2036023f9d77aa9d))
+* **execution:** 修复 NeoTask 联调中的注册过期与结果早到问题 ([a553fa4](https://github.com/neopen/neoflow/commit/a553fa4704867aef344cfcd81ec8e9d28e83665b))
+* **recovery:** 修复人工恢复闭环错误包装 lint ([bfd0f95](https://github.com/neopen/neoflow/commit/bfd0f954bc8de9af8e798ee272925223b59bae91))
+
+
+### 📝 Documentation (文档更新)
+
+* **contracts:** 同步当前契约基线到 0.2.0 ([9deb524](https://github.com/neopen/neoflow/commit/9deb524f40e812d77701936ac4fd6f516504ea4f))
+* **development-plan:** 同步 Lease 续租与恢复重排状态 ([2d50b3f](https://github.com/neopen/neoflow/commit/2d50b3f9414da59c0c2682e4292fd38eaab22191))
+* **development-plan:** 同步 Outbox 死信重放状态 ([5b85d10](https://github.com/neopen/neoflow/commit/5b85d1071044b1c6295c2973fa373c0b7f12c604))
+* **integration:** 明确 NeoTask 跨面闭环缺口与 v0.2.1 门禁 ([9114b81](https://github.com/neopen/neoflow/commit/9114b81817e0f4661f80143405b105f41fbed20b))
+* Roadmap 优化 ([958dd0b](https://github.com/neopen/neoflow/commit/958dd0b0a7b4d79e181f735f1528a61e7ebe5397))
+* **roadmap:** 同步 NeoTask 2.0 真实联调与 v0.3 收口状态 ([b7e76d8](https://github.com/neopen/neoflow/commit/b7e76d82e1075cbd98e9ea1c0eb0f9eedc230272))
+* **roadmap:** 增补 v0.4 执行语义与生产门槛 ([3d20e27](https://github.com/neopen/neoflow/commit/3d20e274dd7c8a2bf4907987ef305efa8e1db2dd))
+* **roadmap:** 将 v0.2.1 并入 v0.3 并同步执行面联调状态 ([5024398](https://github.com/neopen/neoflow/commit/502439885dbf2be1242b579d88122a5056c879fc))
+* **website:** 细化官网功能文档并升级首页 ([c7d7f99](https://github.com/neopen/neoflow/commit/c7d7f99567b440544923ce7e7671fd37077f9f80))
+* **website:** 迁移站点到 docs/website 并重构官网文档 ([bc179b8](https://github.com/neopen/neoflow/commit/bc179b8fda2a604936c00610938fa5ad16e3f5e9))
+* 修复 README 断链并同步 v0.3.0 发布状态 ([9b67fa4](https://github.com/neopen/neoflow/commit/9b67fa47c250b55b2df9c7964fdaaf5a4a19fff7))
+* 同步 v0.2 状态、运行 API 与沙箱文档 ([2609f93](https://github.com/neopen/neoflow/commit/2609f934f7390506971b4ac6f9a63ec912db2ba5))
+* 文档结构优化 ([93cd527](https://github.com/neopen/neoflow/commit/93cd527da6f9cf46e0af083a2dffa5169db1c483))
+* 架构图优化 ([fb4dc6f](https://github.com/neopen/neoflow/commit/fb4dc6fcbb7b0971787e9d7fc20f283ee6f4a4e5))
+
+
+### 🔧 Other Changes (其他变更)
+
+* **contracts:** 切换到 Shared Contracts 0.3.0 ([6794f06](https://github.com/neopen/neoflow/commit/6794f062ca3614492976d3a39b1fc9fb5dc1479d))
+* **docs:** 文档 ([4eae42b](https://github.com/neopen/neoflow/commit/4eae42bbb3f7e34511d1aa63fac71175f2dc1979))
+* **license:** 优化协议 Copyright 说明 ([9ea5562](https://github.com/neopen/neoflow/commit/9ea55626772c3e5f5bd7805b31dd6af106834e12))
+
 ## [0.2.0](https://github.com/neopen/neoflow/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
