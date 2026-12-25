@@ -26,17 +26,17 @@ const (
 )
 
 func outboxCommand(stdout io.Writer, args []string) error {
-	if len(args) == 0 {
-		return errors.New("outbox requires a subcommand: list, replay")
+	if len(args) > 0 {
+		switch args[0] {
+		case "list":
+			return outboxList(stdout, args[1:])
+		case "replay":
+			return outboxReplay(stdout, args[1:])
+		default:
+			return fmt.Errorf("unknown outbox subcommand %q; supported: list, replay", args[0])
+		}
 	}
-	switch args[0] {
-	case "list":
-		return outboxList(stdout, args[1:])
-	case "replay":
-		return outboxReplay(stdout, args[1:])
-	default:
-		return fmt.Errorf("unknown outbox subcommand %q; supported: list, replay", args[0])
-	}
+	return errors.New("outbox requires a subcommand: list, replay")
 }
 
 func outboxList(stdout io.Writer, args []string) error {
