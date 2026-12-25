@@ -44,8 +44,6 @@ COPY --from=build /out/neoflow /app/neoflow
 USER nonroot:nonroot
 EXPOSE 8080
 
-ENV NEOFLOW_HTTP_ADDR=:8080 \
-    NEOFLOW_CONTRACTS_DIR=/contracts/schemas \
-    NEOFLOW_CONTRACTS_PROFILE=neoflow
+ENV NEOFLOW_HTTP_ADDR=:8080
 
 ENTRYPOINT ["/app/neoflow"]
