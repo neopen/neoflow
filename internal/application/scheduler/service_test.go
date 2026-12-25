@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -46,14 +45,7 @@ spec:
 
 func testRegistry(t *testing.T) *contracts.Registry {
 	t.Helper()
-	dir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
-	if dir == "" {
-		dir = filepath.Join("..", "..", "..", "..", "helpenx-community-contracts", "schemas")
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Skipf("community contracts not available at %s: %v", dir, err)
-	}
-	registry, err := contracts.LoadRegistryWithProfile(dir, "neoflow")
+	registry, err := contracts.LoadRegistryWithProfile(os.Getenv("NEOFLOW_CONTRACTS_DIR"), "neoflow")
 	if err != nil {
 		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
 	}

@@ -116,7 +116,7 @@ func Defaults() Config {
 			ConnectTimeout: Duration(5 * time.Second),
 		},
 		Contracts: ContractConfig{
-			Dir:     "../helpenx-community-contracts/schemas",
+			Dir:     "",
 			Profile: "neoflow",
 		},
 		Transport: TransportConfig{Redis: RedisConfig{
@@ -286,9 +286,6 @@ func (c Config) validate() error {
 	}
 	if c.Database.MaxConns < 1 || c.Database.MaxConns > 1000 {
 		return fmt.Errorf("database.max_conns must be between 1 and 1000")
-	}
-	if strings.TrimSpace(c.Contracts.Dir) == "" {
-		return fmt.Errorf("contracts.dir must not be empty")
 	}
 	if c.Contracts.Profile != "" && !validContractProfile(c.Contracts.Profile) {
 		return fmt.Errorf("contracts.profile must contain only lowercase letters, digits, and hyphens")

@@ -7,15 +7,27 @@ package contracts
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+//go:embed bundle
+var embeddedBundle embed.FS
+
+const (
+	embeddedBundleRoot = "bundle"
+	embeddedSource     = "embedded:helpenx-community-contracts"
+	schemaRoot         = "schemas"
 )
 
 // Registry 保存按 $id 编译后的 Shared Contracts Schema，支持离线校验。
@@ -34,13 +46,22 @@ type contractProfile struct {
 
 // LoadRegistry 递归加载目录下的 *.schema.json，并按各自 $id 注册后统一编译。
 // 使用 $id 注册是为了让相对 $ref 在无网络环境下也能解析。
+// dir 为空时加载二进制内嵌的契约。
 func LoadRegistry(dir string) (*Registry, error) {
 	return LoadRegistryWithProfile(dir, "")
 }
 
 // LoadRegistryWithProfile 只加载指定消费方画像列出的 Schema。
-// profile 为空时加载目录下全部 Schema。
+// dir 为空时加载内置契约；profile 为空时加载目录下全部 Schema。
 func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
+	if strings.TrimSpace(dir) == "" {
+		rootFS, err := fs.Sub(embeddedBundle, embeddedBundleRoot)
+		if err != nil {
+			return nil, fmt.Errorf("open embedded contracts: %w", err)
+		}
+		return loadRegistry(rootFS, schemaRoot, profile, embeddedSource)
+	}
+
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve contracts dir: %w", err)
@@ -52,19 +73,23 @@ func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("contracts dir %q is not a directory", absDir)
 	}
+	return loadRegistry(os.DirFS(filepath.Dir(absDir)), filepath.Base(absDir), profile, absDir)
+}
 
+func loadRegistry(rootFS fs.FS, schemaDir, profile, source string) (*Registry, error) {
 	contractVersion := ""
 	var files []string
+	var err error
 	if profile == "" {
-		files, err = collectSchemaFiles(absDir)
+		files, err = collectSchemaFiles(rootFS, schemaDir)
 	} else {
-		files, contractVersion, err = collectProfileSchemaFiles(absDir, profile)
+		files, contractVersion, err = collectProfileSchemaFiles(rootFS, profile)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("no *.schema.json found under %q", absDir)
+		return nil, fmt.Errorf("no *.schema.json found under %q", source)
 	}
 
 	compiler := jsonschema.NewCompiler()
@@ -75,7 +100,7 @@ func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
 	pending := make([]pendingSchema, 0, len(files))
 
 	for _, file := range files {
-		doc, err := decodeFile(file)
+		doc, err := decodeFSFile(rootFS, file)
 		if err != nil {
 			return nil, err
 		}
@@ -99,14 +124,14 @@ func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
 	}
 
 	return &Registry{
-		dir:             absDir,
+		dir:             source,
 		profile:         profile,
 		contractVersion: contractVersion,
 		schemas:         schemas,
 	}, nil
 }
 
-// Dir 返回加载的契约目录绝对路径。
+// Dir 返回加载的契约来源路径。
 func (r *Registry) Dir() string { return r.dir }
 
 // Profile 返回本次加载使用的消费方画像，未指定时为空。
@@ -160,14 +185,13 @@ func (c *RegistryChecker) Check(_ context.Context) error {
 	return nil
 }
 
-func collectProfileSchemaFiles(schemaDir, name string) ([]string, string, error) {
-	if name != filepath.Base(name) || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+func collectProfileSchemaFiles(rootFS fs.FS, name string) ([]string, string, error) {
+	if name != path.Base(name) || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return nil, "", fmt.Errorf("invalid contracts profile name %q", name)
 	}
 
-	root := filepath.Dir(schemaDir)
-	profilePath := filepath.Join(root, "profiles", name+".profile.json")
-	data, err := os.ReadFile(profilePath) //nolint:gosec // name is restricted to a single path segment
+	profilePath := path.Join("profiles", name+".profile.json")
+	data, err := fs.ReadFile(rootFS, profilePath)
 	if err != nil {
 		return nil, "", fmt.Errorf("read contracts profile %q: %w", name, err)
 	}
@@ -186,36 +210,35 @@ func collectProfileSchemaFiles(schemaDir, name string) ([]string, string, error)
 		return nil, "", fmt.Errorf("contracts profile %q lists no schemas", name)
 	}
 
-	prefix := "schemas" + string(filepath.Separator)
+	prefix := schemaRoot + "/"
 	files := make([]string, 0, len(profile.Schemas))
 	seen := make(map[string]struct{}, len(profile.Schemas))
 	for _, relative := range profile.Schemas {
-		cleaned := filepath.Clean(filepath.FromSlash(relative))
+		cleaned := path.Clean(relative)
 		if !strings.HasPrefix(cleaned, prefix) || !strings.HasSuffix(cleaned, ".schema.json") {
 			return nil, "", fmt.Errorf("contracts profile %q has invalid schema path %q", name, relative)
 		}
-		fullPath := filepath.Join(root, cleaned)
-		info, err := os.Stat(fullPath)
+		info, err := fs.Stat(rootFS, cleaned)
 		if err != nil {
 			return nil, "", fmt.Errorf("contracts profile %q: %w", name, err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil, "", fmt.Errorf("contracts profile %q path %q is not a file", name, relative)
 		}
-		if _, ok := seen[fullPath]; ok {
+		if _, ok := seen[cleaned]; ok {
 			return nil, "", fmt.Errorf("contracts profile %q lists %q more than once", name, relative)
 		}
-		seen[fullPath] = struct{}{}
-		files = append(files, fullPath)
+		seen[cleaned] = struct{}{}
+		files = append(files, cleaned)
 	}
 
 	sort.Strings(files)
 	return files, profile.ContractVersion, nil
 }
 
-func collectSchemaFiles(root string) ([]string, error) {
+func collectSchemaFiles(rootFS fs.FS, schemaDir string) ([]string, error) {
 	var files []string
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	err := fs.WalkDir(rootFS, schemaDir, func(filePath string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -223,7 +246,7 @@ func collectSchemaFiles(root string) ([]string, error) {
 			return nil
 		}
 		if strings.HasSuffix(entry.Name(), ".schema.json") {
-			files = append(files, path)
+			files = append(files, filePath)
 		}
 		return nil
 	})
@@ -234,20 +257,32 @@ func collectSchemaFiles(root string) ([]string, error) {
 	return files, nil
 }
 
+func decodeFSFile(rootFS fs.FS, name string) (map[string]any, error) {
+	file, err := rootFS.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	defer func() { _ = file.Close() }()
+	return decodeJSON(file, name)
+}
+
 func decodeFile(path string) (map[string]any, error) {
 	file, err := os.Open(path) //nolint:gosec // path comes from the operator-configured contracts directory
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer func() { _ = file.Close() }()
+	return decodeJSON(file, path)
+}
 
-	doc, err := jsonschema.UnmarshalJSON(io.Reader(file))
+func decodeJSON(reader io.Reader, source string) (map[string]any, error) {
+	doc, err := jsonschema.UnmarshalJSON(reader)
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+		return nil, fmt.Errorf("decode %s: %w", source, err)
 	}
 	object, ok := doc.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s: root value must be a JSON object", path)
+		return nil, fmt.Errorf("%s: root value must be a JSON object", source)
 	}
 	return object, nil
 }

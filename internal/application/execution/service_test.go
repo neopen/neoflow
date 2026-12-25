@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1116,15 +1115,7 @@ func outboxLeaseRenewals(t *testing.T, store *memory.Store) []map[string]any {
 
 func executionContractRegistry(t *testing.T) *contracts.Registry {
 	t.Helper()
-	dir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
-	if dir == "" {
-		dir = filepath.Join("..", "..", "..", "..", "helpenx-community-contracts", "schemas")
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Logf("community contracts not available at %s: %v", dir, err)
-		return nil
-	}
-	registry, err := contracts.LoadRegistryWithProfile(dir, "neoflow")
+	registry, err := contracts.LoadRegistryWithProfile(os.Getenv("NEOFLOW_CONTRACTS_DIR"), "neoflow")
 	if err != nil {
 		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
 	}

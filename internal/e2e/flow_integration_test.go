@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -108,13 +107,9 @@ func TestFanOutExecutionClosesWithTwoWorkers(t *testing.T) {
 	if dsn == "" || redisURL == "" {
 		t.Skip("NEOFLOW_TEST_DSN and NEOFLOW_TEST_REDIS_URL are required")
 	}
-	contractsDir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
-	if contractsDir == "" {
-		contractsDir = filepath.Join("..", "..", "..", "helpenx-community-contracts", "schemas")
-	}
-	contractRegistry, err := contracts.LoadRegistryWithProfile(contractsDir, "neoflow")
+	contractRegistry, err := contracts.LoadRegistryWithProfile(os.Getenv("NEOFLOW_CONTRACTS_DIR"), "neoflow")
 	if err != nil {
-		t.Skipf("community contracts not available: %v", err)
+		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
 	}
 	if err := postgres.Migrate(dsn); err != nil {
 		t.Fatalf("Migrate() error = %v", err)

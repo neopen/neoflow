@@ -5,8 +5,12 @@
 package contracts
 
 import (
+	"bytes"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,16 +22,16 @@ func testContractsDir(t *testing.T) string {
 	if dir := os.Getenv("NEOFLOW_CONTRACTS_DIR"); dir != "" {
 		return dir
 	}
-	dir := filepath.Join("..", "..", "..", "helpenx-community-contracts", "schemas")
-	if _, err := os.Stat(dir); err != nil {
-		t.Skipf("community contracts not available at %s: %v", dir, err)
-	}
-	return dir
+	return ""
 }
 
 func testRegistry(t *testing.T) *Registry {
 	t.Helper()
-	registry, err := LoadRegistryWithProfile(testContractsDir(t), os.Getenv("NEOFLOW_CONTRACTS_PROFILE"))
+	profile := os.Getenv("NEOFLOW_CONTRACTS_PROFILE")
+	if profile == "" {
+		profile = "neoflow"
+	}
+	registry, err := LoadRegistryWithProfile(testContractsDir(t), profile)
 	if err != nil {
 		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
 	}
@@ -109,4 +113,75 @@ func TestLoadRegistryRequiresSchemaFiles(t *testing.T) {
 	if _, err := LoadRegistry(t.TempDir()); err == nil {
 		t.Fatal("expected error for directory without schemas")
 	}
+}
+
+func TestLoadEmbeddedRegistryUsesNeoFlowProfile(t *testing.T) {
+	registry, err := LoadRegistryWithProfile("", "neoflow")
+	if err != nil {
+		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
+	}
+	if registry.Dir() != embeddedSource {
+		t.Errorf("dir = %q, want %q", registry.Dir(), embeddedSource)
+	}
+	if registry.ContractVersion() != "0.4.0" {
+		t.Errorf("contract version = %q, want 0.4.0", registry.ContractVersion())
+	}
+	if registry.SchemaCount() != 92 {
+		t.Errorf("schema count = %d, want 92", registry.SchemaCount())
+	}
+}
+
+func TestEmbeddedBundleMatchesExternalContracts(t *testing.T) {
+	dir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
+	if dir == "" {
+		t.Skip("NEOFLOW_CONTRACTS_DIR is not set")
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("resolve external contracts dir: %v", err)
+	}
+	externalRoot := filepath.Dir(absDir)
+	rootFS, err := fs.Sub(embeddedBundle, embeddedBundleRoot)
+	if err != nil {
+		t.Fatalf("open embedded bundle: %v", err)
+	}
+	checked := 0
+	err = fs.WalkDir(rootFS, ".", func(p string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(p, "profiles/") {
+			if !strings.HasSuffix(p, ".profile.json") {
+				return nil
+			}
+		} else if !strings.HasPrefix(p, "schemas/") || !strings.HasSuffix(p, ".schema.json") {
+			return nil
+		}
+		embeddedBytes, err := fs.ReadFile(rootFS, p)
+		if err != nil {
+			return err
+		}
+		externalBytes, err := os.ReadFile(filepath.Join(externalRoot, filepath.FromSlash(p)))
+		if err != nil {
+			return fmt.Errorf("read external %s: %w", p, err)
+		}
+		if !bytes.Equal(normalizeLineEndings(embeddedBytes), normalizeLineEndings(externalBytes)) {
+			return fmt.Errorf("embedded bundle differs from external contracts: %s", p)
+		}
+		checked++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked == 0 {
+		t.Fatal("no embedded contract files checked")
+	}
+}
+
+func normalizeLineEndings(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 }
