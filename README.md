@@ -257,6 +257,20 @@ timeline
 
 Shared Contracts `v0.4.0` is embedded in the binary; no contracts checkout or sibling directory is required.
 
+### Install from Docker
+
+```bash
+docker pull neotems/neoflow:latest
+# or
+docker pull ghcr.io/neopen/neoflow:latest
+```
+
+Run the pulled image directly (embedded contracts, no directory mount required):
+
+```bash
+docker run --rm -p 8080:8080 neotems/neoflow:latest
+```
+
 ### Build and run
 
 ```bash
@@ -277,7 +291,7 @@ Use a custom contracts directory only when overriding the built-in bundle:
 export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
 ```
 
-One-command container startup (pulls the public image from GHCR; no contracts checkout required):
+One-command container startup (pulls the public image from Docker Hub or GHCR; no contracts checkout required):
 
 ```bash
 docker compose up -d

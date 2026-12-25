@@ -259,6 +259,20 @@ timeline
 
 Shared Contracts `v0.4.0` 已内嵌进二进制，无需克隆契约仓库或准备同级目录。
 
+### Docker 安装
+
+```bash
+docker pull neotems/neoflow:latest
+# 或
+docker pull ghcr.io/neopen/neoflow:latest
+```
+
+直接运行拉取到的镜像（已内嵌契约，无需挂载目录）：
+
+```bash
+docker run --rm -p 8080:8080 neotems/neoflow:latest
+```
+
 ### 构建与运行
 
 ```bash
@@ -279,7 +293,7 @@ make run
 export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
 ```
 
-容器一键启动（从公开 GHCR 拉取镜像，无需克隆契约仓库）：
+容器一键启动（从公开的 Docker Hub 或 GHCR 拉取镜像，无需克隆契约仓库）：
 
 ```bash
 docker compose up -d
