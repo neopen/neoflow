@@ -1,6 +1,6 @@
 # Embedded HelpenX Shared Contracts
 
-- Source: https://github.com/neotems/helpenx-community-contracts
+- Source: https://contracts.helpenx.com/
 - Version: v0.4.0
 - Default profile: `neoflow`
 - License: Apache-2.0, see `LICENSE`

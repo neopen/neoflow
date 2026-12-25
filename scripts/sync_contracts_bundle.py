@@ -17,7 +17,7 @@ RELEASE_URL = (
     "https://github.com/neotems/helpenx-community-contracts/releases/download/"
     "v{version}/helpenx-community-contracts-{version}.zip"
 )
-SOURCE_URL = "https://github.com/neotems/helpenx-community-contracts"
+SOURCE_URL = "https://contracts.helpenx.com/"
 PROFILE = "neoflow"
 
 

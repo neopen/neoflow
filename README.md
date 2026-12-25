@@ -255,7 +255,7 @@ timeline
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
 
-Shared Contracts `v0.4.0` is embedded in the binary; no contracts checkout or sibling directory is required.
+[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) is embedded in the binary; no contracts checkout or sibling directory is required.
 
 ### Install from Docker
 

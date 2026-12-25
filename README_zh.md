@@ -257,7 +257,7 @@ timeline
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
 
-Shared Contracts `v0.4.0` 已内嵌进二进制，无需克隆契约仓库或准备同级目录。
+[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) 已内嵌进二进制，无需克隆契约仓库或准备同级目录。
 
 ### Docker 安装
 
