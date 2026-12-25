@@ -3,12 +3,16 @@
 // See LICENSE File For Details.
 
 // Package main 启动 NeoFlow 控制面服务，并提供数据库迁移命令。
+//
+// 官网: https://flow.helpenx.com
+// GitHub: https://github.com/neopen/neoflow
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +23,11 @@ import (
 	"github.com/neopen/neoflow/internal/observability"
 )
 
+const (
+	projectWebsite    = "https://flow.helpenx.com"
+	projectRepository = "https://github.com/neopen/neoflow"
+)
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "neoflow:", err)
@@ -27,6 +36,10 @@ func main() {
 }
 
 func run(args []string) error {
+	return runWithOutput(args, os.Stdout)
+}
+
+func runWithOutput(args []string, stdout io.Writer) error {
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -38,12 +51,31 @@ func run(args []string) error {
 	case "migrate":
 		return migrateDatabase()
 	case "validate":
-		return validateDefinition(os.Stdout, args[1:])
+		return validateDefinition(stdout, args[1:])
 	case "outbox":
-		return outboxCommand(os.Stdout, args[1:])
+		return outboxCommand(stdout, args[1:])
+	case "help", "--help", "-h":
+		return printUsage(stdout)
 	default:
-		return fmt.Errorf("unknown command %q; supported commands: serve, migrate, validate, outbox", command)
+		return fmt.Errorf("unknown command %q; run \"neoflow help\" for usage", command)
 	}
+}
+
+func printUsage(w io.Writer) error {
+	_, err := fmt.Fprintf(w, `NeoFlow distributed workflow control plane
+
+Usage:
+  neoflow [serve]          Start the HTTP API and message consumers
+  neoflow migrate          Apply PostgreSQL database migrations
+  neoflow validate         Validate a workflow definition document
+  neoflow outbox           Inspect or replay dead-lettered outbox messages
+  neoflow help             Show this help
+
+Project:
+  Website: %s
+  GitHub:  %s
+`, projectWebsite, projectRepository)
+	return err
 }
 
 func serve() error {
