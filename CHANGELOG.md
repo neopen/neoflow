@@ -3,6 +3,19 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.2](https://github.com/neopen/neoflow/compare/v0.3.1...v0.3.2) (2026-12-25)
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* **ci:** 固定 Docker Hub 镜像命名空间为 neotems ([e9afbec](https://github.com/neopen/neoflow/commit/e9afbecf591ac14e1edb3f83546d99a6f9c85588))
+* **ci:** 镜像元数据使用检出源码的 git 上下文 ([758db99](https://github.com/neopen/neoflow/commit/758db9929e3766618818b76efaed2522004c672c))
+
+
+### 📝 Documentation (文档更新)
+
+* README 补充 Docker Hub 与 GHCR 镜像拉取命令 ([c82a255](https://github.com/neopen/neoflow/commit/c82a25547d182781468608fffdf409e8d21893f6))
+
 ## [0.3.1](https://github.com/neopen/neoflow/compare/v0.3.0...v0.3.1) (2026-12-25)
 
 
