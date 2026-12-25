@@ -6,13 +6,8 @@
 
 - Go 1.26 或更高版本（以 `go.mod` 为准）。
 - PostgreSQL 17（可选，用于持久化相关验证）。
-- 与 NeoFlow 同级克隆契约仓库：
 
-```bash
-git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
-```
-
-契约测试通过 `NEOFLOW_CONTRACTS_DIR` 或默认相对路径查找 Schema，不在本仓库复制契约文件。
+Shared Contracts `v0.4.0` 已内嵌到 `internal/contracts/bundle`，默认无需克隆外部契约仓库。只有调试外部契约时才设置 `NEOFLOW_CONTRACTS_DIR`；更新内嵌契约请使用 `python scripts/sync_contracts_bundle.py`（`--version`、`--archive`、`--check`）。
 
 ## 常用命令
 
@@ -57,11 +52,14 @@ AC: ...
 
 仓库需要配置以下 Secrets，否则 CI、发布与 Dependabot PR 会失败：
 
-| Secret | 范围 | 用途 |
+| Secret / Variable | 范围 | 用途 |
 |---|---|---|
-| `RELEASE_PLEASE_TOKEN` | Actions secrets | 创建 release PR 与 Release；使用 PAT 才能触发后续 GoReleaser 工作流 |
+| `RELEASE_PLEASE_TOKEN` | Actions secret | 创建 release PR 与 Release；使用 PAT 才能触发后续 GoReleaser 工作流 |
+| `DOCKERHUB_USERNAME` | Actions secret | Docker Hub 登录用户名，同时作为默认镜像命名空间 |
+| `DOCKERHUB_TOKEN` | Actions secret | Docker Hub Access Token（需具备推送权限） |
+| `DOCKERHUB_NAMESPACE` | Actions variable（可选） | Docker Hub 镜像命名空间；未设置时使用 `DOCKERHUB_USERNAME` |
 
-`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接检出公开的 Community 契约仓库，无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。
+`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接下载公开的 Community 契约 Release（并校验内嵌契约包是否一致），无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。镜像发布同时推送 GHCR 与 Docker Hub，缺少 Docker Hub 凭据会使 `Publish Image` 失败。
 
 ## 契约变更流程
 

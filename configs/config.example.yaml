@@ -18,7 +18,8 @@ database:
   connect_timeout: 5s
 
 contracts:
-  dir: ../helpenx-community-contracts/schemas
+  # 留空时使用二进制内嵌的 Shared Contracts；设置后从外部目录覆盖。
+  dir: ""
   # 消费者画像；置空时加载目录下全部 Schema。
   profile: neoflow
 

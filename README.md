@@ -208,7 +208,7 @@ timeline
                              : Assignment timeout and retry
                              : Progress, results and outbox
 
-    section v0.3 (Release Candidate)
+    section v0.3 (Delivered)
         Reliable Execution : Sandbox admission and attestation
                            : Lease expiry and renewal
                            : Instance heartbeat expiry
@@ -254,17 +254,15 @@ timeline
 - **Go 1.26+** (see `go.mod`)
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
-- The [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) repository at tag `v0.4.0`, checked out as a sibling directory
+
+Shared Contracts `v0.4.0` is embedded in the binary; no contracts checkout or sibling directory is required.
 
 ### Build and run
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
-export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
-export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
 
@@ -273,7 +271,13 @@ make migrate        # explicit migration; startup never migrates automatically
 make run
 ```
 
-One-command container startup (pulls the public image from GHCR):
+Use a custom contracts directory only when overriding the built-in bundle:
+
+```bash
+export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
+```
+
+One-command container startup (pulls the public image from GHCR; no contracts checkout required):
 
 ```bash
 docker compose up -d
@@ -385,7 +389,7 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_DB_DSN` | empty | PostgreSQL DSN; database features are disabled when empty |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | Connection pool size (1–1000) |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | Initial connection timeout |
-| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-community-contracts/schemas` | Shared Contracts schema root |
+| `NEOFLOW_CONTRACTS_DIR` | empty | Optional external Shared Contracts schema root; empty uses the embedded `v0.4.0` bundle |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | Consumer profile under `profiles/`; empty loads every schema |
 | `NEOFLOW_REDIS_URL` | empty | Redis Streams URL; requires a database DSN when set |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream key prefix |
@@ -422,7 +426,7 @@ go test -count=1 ./...
 
 - PostgreSQL tests cover migrations, repositories, transactional outbox, and restart recovery.
 - Redis tests cover publish/subscribe, ACK, and dead-letter routing.
-- Contract tests load schemas from `NEOFLOW_CONTRACTS_DIR`, falling back to the sibling contracts repository.
+- Contract tests load the embedded Shared Contracts bundle by default; set `NEOFLOW_CONTRACTS_DIR` to verify against an external contracts checkout.
 
 ---
 

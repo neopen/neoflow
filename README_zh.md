@@ -210,7 +210,7 @@ timeline
                    : 接受超时与基础重试
                    : 执行进度、结果与 Outbox
 
-    section v0.3（发布候选）
+    section v0.3（已交付）
         可靠执行 : 沙箱准入与执行证明
                  : Lease 过期与续租
                  : 实例心跳过期
@@ -256,17 +256,15 @@ timeline
 - **Go 1.26+**（以 `go.mod` 为准）
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
-- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.4.0`），与 NeoFlow 放在同级目录
+
+Shared Contracts `v0.4.0` 已内嵌进二进制，无需克隆契约仓库或准备同级目录。
 
 ### 构建与运行
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
-export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
-export NEOFLOW_CONTRACTS_PROFILE=neoflow
 export NEOFLOW_DB_DSN='postgres://neoflow:neoflow@localhost:5432/neoflow?sslmode=disable'
 export NEOFLOW_REDIS_URL='redis://localhost:6379/0'
 
@@ -275,7 +273,13 @@ make migrate        # 显式执行迁移；启动不会自动迁移
 make run
 ```
 
-容器一键启动（从公开 GHCR 拉取镜像）：
+仅在需要覆盖内置契约包时设置外部目录：
+
+```bash
+export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
+```
+
+容器一键启动（从公开 GHCR 拉取镜像，无需克隆契约仓库）：
 
 ```bash
 docker compose up -d
@@ -386,7 +390,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `NEOFLOW_DB_DSN` | 空 | PostgreSQL DSN；为空时禁用数据库相关能力 |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | 连接池大小（1–1000） |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | 建立连接超时 |
-| `NEOFLOW_CONTRACTS_DIR` | `../helpenx-community-contracts/schemas` | Shared Contracts Schema 根目录 |
+| `NEOFLOW_CONTRACTS_DIR` | 空 | 可选的外部 Shared Contracts Schema 根目录；为空时使用内嵌 `v0.4.0` 契约 |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | `profiles/` 下的消费者画像；置空时加载全部 Schema |
 | `NEOFLOW_REDIS_URL` | 空 | Redis Streams 地址；启用时要求数据库 DSN |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream 键前缀 |
@@ -448,7 +452,7 @@ go test -count=1 ./...
 
 - PostgreSQL 测试覆盖迁移、仓储、事务 Outbox 与重启恢复。
 - Redis 测试覆盖发布/订阅、ACK 与死信路由。
-- 契约测试从 `NEOFLOW_CONTRACTS_DIR` 加载 Schema，缺省时使用同级契约仓库。
+- 契约测试默认加载内嵌的 Shared Contracts 契约包；设置 `NEOFLOW_CONTRACTS_DIR` 时额外校验外部契约目录。
 
 ---
 
