@@ -308,7 +308,7 @@ func (s *Service) resolveManualRequeue(
 	}
 	expected := item.Revision
 	if err := item.ResolveRetry(newAssignmentID, newFencingToken, now, note); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecoveryNotActionable, err)
+		return nil, fmt.Errorf("%w: %w", ErrRecoveryNotActionable, err)
 	}
 	if err := store.Recoveries().Update(ctx, item, expected); err != nil {
 		return nil, err
@@ -338,7 +338,7 @@ func (s *Service) resolveManualAbort(
 	}
 	expected := item.Revision
 	if err := item.ResolveAbort(now, note); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecoveryNotActionable, err)
+		return nil, fmt.Errorf("%w: %w", ErrRecoveryNotActionable, err)
 	}
 	if err := store.Recoveries().Update(ctx, item, expected); err != nil {
 		return nil, err
