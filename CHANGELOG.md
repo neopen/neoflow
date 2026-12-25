@@ -3,6 +3,20 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1](https://github.com/neopen/neoflow/compare/v0.3.0...v0.3.1) (2026-12-25)
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* **ci:** 镜像发布同时推送 Docker Hub ([12310ad](https://github.com/neopen/neoflow/commit/12310ad92aed2c17e567ee57bb30e689e4edda6b))
+* **contracts:** 内嵌 Shared Contracts v0.4.0 契约包 ([5011193](https://github.com/neopen/neoflow/commit/5011193faca38083421423b14e28d95225f1b156))
+* **docker:** 修复镜像与 Compose 默认契约加载 ([e454407](https://github.com/neopen/neoflow/commit/e454407f3798ea46ecd3e3599e2c0a95ef74e6bb))
+
+
+### 📝 Documentation (文档更新)
+
+* 同步内嵌契约、Docker 启动与 0.3.0 发布状态 ([0762f31](https://github.com/neopen/neoflow/commit/0762f31d19edb7002f7d049d1a2b28c7b503af1a))
+
 ## [0.3.0](https://github.com/neopen/neoflow/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 
