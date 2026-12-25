@@ -17,7 +17,7 @@
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
-| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI 工作流、6 节点双进程 DAG 与 6 类跨面故障矩阵验收脚本已交付，本地真实 PostgreSQL/Redis 环境通过（含契约版本不匹配注册拒绝）；恢复重排深度对账与检查点生命周期已补齐；版本兼容矩阵待补；原 v0.2.1 最小闭环并入 v0.3 |
+| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI 工作流、6 节点双进程 DAG 与 6 类跨面故障矩阵验收脚本已交付，本地真实 PostgreSQL/Redis 环境与远端跨仓 CI（Run 51771538763）通过；恢复重排深度对账、检查点生命周期与版本兼容矩阵（NF-252）已补齐；剩余沙箱执行面与正式发布；原 v0.2.1 最小闭环并入 v0.3 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度且 ReplaySafety 为 `SAFE`、无未完成人工恢复时退回 READY；不安全/未知安全级别或额度耗尽 fail-closed 终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行；真实 NeoTask 2.0 已通过取消控制与暂停/恢复（含检查点续跑）闭环联调 |
@@ -26,8 +26,8 @@
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
 | 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费与 `PENDING` 补认领已接入；真实 NeoTask 2.0 Inventory 上报与消费已联调 |
 | Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面；真实 NeoTask 2.0 续期往返已联调 |
-| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI 与故障矩阵已交付，版本兼容矩阵待补 |
-| v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，跨仓 CI、6 节点双进程 DAG 与 6 类故障矩阵本地验收通过；剩余版本兼容矩阵与沙箱执行面待补 |
+| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI、故障矩阵与版本兼容门禁已交付 |
+| v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，跨仓 CI、6 节点双进程 DAG、6 类故障矩阵与版本兼容矩阵本地验收通过；剩余沙箱执行面与正式发布待补 |
 | Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排、心跳超时与清单对账、检查点生命周期） | 未开始 | 人工恢复结果闭环、Human Interaction、HA、生产观测 |
 | NeoTask 2.0 执行面接入（D3/C6） | 已实现未发布 | 四端口、HTTPS Webhook、多目标出站、指标/Prometheus、结构化日志、混沌/性能验收与示例已完成；包版本仍为 1.13.0，待发布 |
 
@@ -1898,7 +1898,7 @@ neoflow/
 
 - NeoTask 1.x 是独立任务队列，没有 NeoFlow consumer/reporter；NeoTask 2.0「NeoFlow 执行面接入」已在 `releases/release_2.x` 实现四端口、Redis Streams 与 HTTPS Webhook 适配器、多目标出站与可观测性，并与 NeoFlow 0.3 完成成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级暂停/恢复共 5 条真实闭环联调（2026-12-22）；NeoTask 2.0 包版本仍为 1.13.0 待发布。
 - NeoTask 1.x 的 `task.*` 线协议与 Shared Contracts HEPX-SC-INT-002 不是同一协议；必须在适配层映射，不能把两套协议都当控制面标准。
-- Lease 续期、Checkpoint/Inventory 上报、任务级暂停/恢复与 6 类跨面故障矩阵已通过真实 NeoTask 2.0 进程验证；恢复重排与检查点生命周期的新增路径已有单元测试与真实 PostgreSQL 集成测试覆盖；沙箱执行面与版本兼容矩阵仍待补，不得把 v0.3 标为完成。
+- Lease 续期、Checkpoint/Inventory 上报、任务级暂停/恢复与 6 类跨面故障矩阵已通过真实 NeoTask 2.0 进程验证；恢复重排与检查点生命周期的新增路径已有单元测试与真实 PostgreSQL 集成测试覆盖；版本兼容矩阵与发布门禁已交付；沙箱执行面仍待补，不得把 v0.3 标为完成。
 
 任务：
 
@@ -1933,10 +1933,11 @@ neoflow/
 - Shared Contracts 0.4.0 已对齐；0.3.0 起已包含 control fencing、checkpoint/recovery、artifact 公告与 worker/task 版本 Schema。
 - NeoTask 2.0 的 `neotask[flow]` 已在 `releases/release_2.x` 实现四端口、Redis Streams 与 HTTPS Webhook 适配器、多目标出站、任务级暂停/恢复、可观测性与混沌/性能验收；NeoTask 2.0.0 尚未发布（版本仍为 1.13.0）。
 - 已在真实 NeoFlow 0.3 上通过 5 例联调（2026-12-22）：成功闭环、取消控制、Lease 续期、Checkpoint/Inventory 上报消费确认、任务级 pause-resume（含检查点续跑）；真实结果同时确认 NeoFlow 心跳续期注册有效期与结果先于确认到达等阻塞点已修复。
-- NF-250 跨仓 CI 已交付（2026-12-24）：`.github/workflows/cross-repo-ci.yml` 固定 NeoFlow 当前提交、NeoTask `2c21a7fd` 与 Shared Contracts v0.4.0，启动 PostgreSQL 17、Redis 7 与真实 NeoFlow，再运行 `scripts/cross_repo_e2e.py`；脚本启动两个真实 NeoTask 进程完成 6 节点 fan-out/join DAG，断言 6 节点各执行 1 次且恰好使用两个 worker，并逐条校验跨面 Redis Streams 消息符合 Shared Contracts Schema。本地等价环境（Contracts v0.4.0 Release 包、PostgreSQL 17、Redis 7、干净虚拟环境安装 `neotask[flow]`）验证通过；GitHub Actions 首次远端运行待 NeoTask 固定提交推送后触发。
-- NF-251 跨面故障矩阵已交付（2026-12-24）：新增 `scripts/cross_repo_fault_matrix.py`，真实启动 NeoFlow、PostgreSQL 17、Redis 7 与 NeoTask 进程，覆盖重复 assignment/ACK/result、assignment 丢失后的接受超时重排、杀死 Worker 后的心跳过期自动重排与旧 FencingToken 结果拒绝、控制面重启、Redis 重启及契约版本不匹配；runtime.register 的 `contract_version` 与当前契约画像不一致时由 NeoFlow 拒绝并转入死信，不参与调度。每个场景结束后逐条校验跨面消息符合 Shared Contracts Schema；本地 6 个场景及完整顺序执行均通过。
+- NF-250 跨仓 CI 已交付（2026-12-24）：`.github/workflows/cross-repo-ci.yml` 固定 NeoFlow 当前提交、NeoTask `2c21a7fd` 与 Shared Contracts v0.4.0，启动 PostgreSQL 17、Redis 7 与真实 NeoFlow，再运行 `scripts/cross_repo_e2e.py`；脚本启动两个真实 NeoTask 进程完成 6 节点 fan-out/join DAG，断言 6 节点各执行 1 次且恰好使用两个 worker，并逐条校验跨面 Redis Streams 消息符合 Shared Contracts Schema。本地等价环境（Contracts v0.4.0 Release 包、PostgreSQL 17、Redis 7、干净虚拟环境安装 `neotask[flow]`）与远端跨仓 CI（Run 51771538763）验证通过。
+- NF-251 跨面故障矩阵已交付（2026-12-24）：新增 `scripts/cross_repo_fault_matrix.py`，真实启动 NeoFlow、PostgreSQL 17、Redis 7 与 NeoTask 进程，覆盖重复 assignment/ACK/result、assignment 丢失后的接受超时重排、杀死 Worker 后的心跳过期自动重排与旧 FencingToken 结果拒绝、控制面重启、Redis 重启及契约版本不匹配；runtime.register 的 `contract_version` 与当前契约画像不一致时由 NeoFlow 拒绝并转入死信，不参与调度。每个场景结束后逐条校验跨面消息符合 Shared Contracts Schema；本地 6 个场景、完整顺序执行与远端跨仓 CI 故障矩阵作业均通过。
 - 恢复重排深度对账与检查点生命周期已交付（2026-12-25）：迁移 0016 引入 `ACTIVE`/`SUPERSEDED`/`EXPIRED` 检查点生命周期、同节点取代、`StateVersion` 防回退、终态后台过期与仅 ACTIVE 恢复上下文；恢复决策校验检查点兼容性并由未完成 `MANUAL` 记录阻断后续自动重排；Lease 过期仅对 `SAFE` Agent 自动重排，不安全/未知优先 fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权并校验检查点引用。已通过单元测试、真实 PostgreSQL 迁移/仓储集成测试与本地全量测试验证。
-- 尚未完成：版本兼容矩阵、沙箱执行面、人工恢复结果闭环，以及跨仓 CI 推送后的远端首次通过。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
+- NF-252 版本兼容矩阵与发布门禁已交付（2026-12-25）：新增 `docs/compatibility-matrix.md`、`scripts/compatibility_matrix.json`、`scripts/version_compatibility_gate.py` 与 CI `compatibility-gate` 作业；固定 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵，自动验证 NeoTask 1.13.0 独立基线、2.0 契约与消息 Schema、无 `FlowIntegration` 时回退路径、迁移/回退文档以及工作流固定版本一致性。
+- 尚未完成：沙箱执行面、人工恢复结果闭环，以及 NeoFlow v0.3 与 NeoTask 2.0 正式版本发布（版本号、tag 与 Release 需发布时确认）。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
 
 ---
 

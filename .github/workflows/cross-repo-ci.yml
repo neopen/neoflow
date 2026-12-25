@@ -23,8 +23,76 @@ env:
   CONTRACTS_VERSION: "0.4.0"
   # Pinned NeoTask 2.0 commit on releases/release_2.x.
   NEOTASK_REF: "2c21a7fd020928d0f0a0b2a6d4178723d40a9767"
+  # NeoTask 1.x standalone baseline for the compatibility matrix (NF-252).
+  NEOTASK_1X_REF: "v1.13.0"
 
 jobs:
+  compatibility-gate:
+    name: NeoFlow x NeoTask Version Compatibility Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout NeoFlow
+        uses: actions/checkout@v7
+        with:
+          path: neoflow
+
+      - name: Checkout pinned NeoTask 2.0
+        uses: actions/checkout@v7
+        with:
+          repository: neopen/neotask
+          ref: ${{ inputs.neotask_ref || env.NEOTASK_REF }}
+          path: neotask-2x
+
+      - name: Checkout NeoTask 1.x baseline
+        uses: actions/checkout@v7
+        with:
+          repository: neopen/neotask
+          ref: ${{ env.NEOTASK_1X_REF }}
+          path: neotask-1x
+
+      - name: Download pinned community contracts
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
+          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
+          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
+          sha256sum -c SHA256SUMS
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install compatibility probe dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install aiosqlite croniter redis jsonschema
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: neoflow/go.mod
+          cache-dependency-path: neoflow/go.sum
+
+      - name: Run version compatibility gate
+        run: |
+          python neoflow/scripts/version_compatibility_gate.py \
+            --neoflow-dir "$GITHUB_WORKSPACE/neoflow" \
+            --contracts-dir "$GITHUB_WORKSPACE/helpenx-community-contracts/schemas" \
+            --neotask-1x-dir "$GITHUB_WORKSPACE/neotask-1x" \
+            --neotask-2x-dir "$GITHUB_WORKSPACE/neotask-2x"
+
+      - name: Run contract version tests
+        working-directory: neoflow
+        env:
+          NEOFLOW_CONTRACTS_DIR: ${{ github.workspace }}/helpenx-community-contracts/schemas
+        run: >
+          go test ./internal/contracts ./internal/messaging/registry
+          -run 'TestLoadRegistryUsesNeoFlowProfile|TestHandleRegistrationMapsMessage|TestHandleRegistrationRejectsContractVersionMismatch'
+
   cross-repo-e2e:
     name: NeoFlow x NeoTask x Shared Contracts E2E
     runs-on: ubuntu-latest

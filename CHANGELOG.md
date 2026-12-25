@@ -58,13 +58,14 @@
 - 跨仓 CI（NF-250）：新增 `.github/workflows/cross-repo-ci.yml` 与 `scripts/cross_repo_e2e.py`，固定 NeoFlow、NeoTask 与 Shared Contracts v0.4.0 三仓版本，启动真实 PostgreSQL 17、Redis 7 与两个 NeoTask 进程执行 6 节点 fan-out/join DAG，并逐条校验跨面 Redis Streams 消息符合 Shared Contracts Schema。
 - 跨面故障矩阵（NF-251）：新增 `scripts/cross_repo_fault_matrix.py` 与 CI 故障矩阵作业，以真实 NeoFlow/PostgreSQL 17/Redis 7/NeoTask 进程覆盖重复 assignment/ACK/result、assignment 消息丢失、Worker 崩溃与旧 FencingToken 复活、控制面重启、Redis 重启与契约版本不匹配，并逐条校验跨面消息 Schema。
 - 运行时注册版本校验：NeoFlow 拒绝 `contract_version` 与当前 Shared Contracts 画像不一致的 `runtime.register`，消息转入死信且不参与调度。
+- 版本兼容矩阵与发布门禁（NF-252）：新增 `docs/compatibility-matrix.md`、`scripts/compatibility_matrix.json`、`scripts/version_compatibility_gate.py` 与 CI `compatibility-gate` 作业；校验 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵、NeoTask 1.13.0 独立基线、2.0 契约版本与消息 Schema、无 `FlowIntegration` 时的回退路径，以及迁移/回退文档；工作流固定 NeoTask 1.x tag 并校验契约版本一致性。
 
 ### Changed
 
 - 官网文档结构调整：Docusaurus 站点迁至 `docs/website`，公开内容迁至 `docs/website/docs`；内部实施计划与历史草案移入 `docs/internal/`，不再随官网发布。
 - 官网导航重构：新增快速开始与分组侧边栏，文档总览补充能力矩阵、角色阅读路径与文档地图；落地页状态更新到 v0.3 控制面能力。
 - 路线图：取消 v0.2.1 独立版本，将 Phase 25 最小跨面闭环并入 v0.3 发布门槛；README 状态同步到 NeoTask 2.0 真实联调进展。
-- 跨面联调状态同步：NeoTask 2.0 已补齐 HTTPS Webhook/多目标、可观测性、混沌/性能验收，并在真实 NeoFlow 0.3 上通过成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级 pause-resume 共 5 例联调（2026-12-22）；NeoTask 2.0 版本仍为 1.13.0 待发布，NeoFlow v0.3 剩余收口项为版本兼容矩阵与沙箱执行面（跨仓 CI、6 节点双进程 DAG、6 类故障矩阵、恢复重排深度对账与检查点生命周期已交付；GitHub Actions 远端首次运行待 NeoTask 固定提交推送后触发）。
+- 跨面联调状态同步：NeoTask 2.0 已补齐 HTTPS Webhook/多目标、可观测性、混沌/性能验收，并在真实 NeoFlow 0.3 上通过成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级 pause-resume 共 5 例联调（2026-12-22）；NeoTask 2.0 版本仍为 1.13.0 待发布，NeoFlow v0.3 剩余收口项为沙箱执行面与正式发布（跨仓 CI、6 节点双进程 DAG、6 类故障矩阵、恢复重排深度对账、检查点生命周期与 NF-252 版本兼容矩阵已交付；远端跨仓 CI Run 51771538763 已通过）。
 - 调度容量匹配取数据库活跃授权数与 Worker 心跳上报 `active + queued` 的较大值。
 - Outbox 投递的事件补充 `rejection_code` / `reason`，失败运行可追溯原因。
 
@@ -72,6 +73,7 @@
 
 - 心跳续期注册有效期：`runtime.heartbeat` 命中有效注册后同步把 `expires_at` 延长到 `now + 30s`，默认注册有效期同样为 30s，避免长时间运行的 NeoTask Worker 因注册到期被调度器过滤。
 - 结果先于授权确认到达：`execution.result` 与 `assignment-acknowledgement` 来自不同 Stream，结果在 `accept_deadline_at` 内先到时按同一授权代际接受并终结，迟到确认按重复忽略，避免节点永久停留在 RUNNING。
+- 跨仓 CI 契约包解压路径：下载 Shared Contracts 发布包后改为复制目录内容，避免目标目录已存在导致版本目录嵌套、NeoFlow 与故障矩阵找不到 schemas；远端跨仓 E2E 与故障矩阵重新通过。
 
 
 ## [0.1.0] - 2026-12-03
