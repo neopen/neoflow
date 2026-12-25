@@ -11,7 +11,7 @@
 
 | NeoFlow | NeoTask | Shared Contracts | 跨面执行接入 | 说明 |
 | --- | --- | --- | --- | --- |
-| `0.3.x` | `2.0.x`（`neotask[flow]`） | `0.4.0` | **支持** | 完整跨面协议：注册/心跳、Assignment/Lease/Fencing、控制通道、Checkpoint/Recovery、Inventory、恢复重排与暂停/恢复；支持 Redis Streams 与 HTTPS Webhook 端口 |
+| `0.3.x` | `2.0.x`（`neotask[flow]`） | `0.4.0` | **支持** | 完整跨面协议：注册/心跳、Assignment/Lease/Fencing、控制通道、Checkpoint/Recovery、Inventory、恢复重排与暂停/恢复；NeoFlow 当前端到端使用 Redis Streams；NeoTask 另提供 HTTPS Webhook 适配器，可接入兼容接收端（NeoFlow 暂无 Webhook 接收端点） |
 | `0.3.x` | `1.x`（基线 `1.13.0`） | 不适用 | **不支持** | NeoTask 1.x 没有 `neotask.flow` 入站/出站/注册/执行协调端口，不能作为 NeoFlow 执行面；其本地任务队列与 `HelpenXContractAdapter` 保持独立可用 |
 | `0.3.x` | `2.0.x` 但 `contract_version` 非 `0.4.0` | 不匹配 | **拒绝** | `runtime.register` 在入口校验契约版本；不一致的消息按无效消息拒绝并进入死信，不参与调度 |
 | `0.3.x` | `1.x` 强行仅发本地线协议 | 不适用 | **不支持** | NeoFlow 不消费 NeoTask 1.x 的本地 `schema_version=1` 事件或任务 JSON；必须经 2.0 适配层映射为 Shared Contracts |
@@ -35,7 +35,7 @@
 ## 3. 迁移：NeoTask 1.x → 2.0 执行面接入
 
 1. 保持 1.x 业务代码、`TaskPool`/`TaskScheduler` 配置与公开 API 不变，升级到 NeoTask 2.0 包并运行原有测试；未挂载 `FlowIntegration` 时不导入 `neotask.flow`、不创建 flow 存储表、不启动后台循环。
-2. 安装 `neotask[flow]`，在 `pool.start()` 前调用 `FlowIntegration.attach(...)`，按端口配置 Redis Streams 或 HTTPS Webhook；入站要求 SQLite/Redis 存储，出站要求启用 `EventStoreConfig(enabled=True)`。
+2. 安装 `neotask[flow]`，在 `pool.start()` 前调用 `FlowIntegration.attach(...)`，按端口配置 Redis Streams 或 HTTPS Webhook；入站要求 SQLite/Redis 存储，出站要求启用 `EventStoreConfig(enabled=True)`。NeoFlow 当前端到端链路使用 Redis Streams；HTTPS Webhook 适配器需要部署兼容的接收端，NeoFlow 尚未提供 Webhook 接收端点。
 3. 注册并核对 `contract_version=0.4.0`、Worker 能力声明、`agent_id`/`agent_version` 与任务 `taskType`；确认 NeoFlow 心跳确认与 `runtime.inventory` 正常后再切流。
 4. 迁移期间不要让同一任务同时走 1.x 本地调度与 2.0 跨面授权；切换前等待在途 1.x 任务终态。
 5. 完整配置示例与安全边界见 NeoTask 升级指南：<https://github.com/neopen/neotask/blob/releases/release_2.x/docs/neotask-v2.0-upgrade-guide.md>。

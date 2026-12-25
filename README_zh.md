@@ -11,14 +11,12 @@
   <p align="center">
     <a href="https://flow.helpenx.com">官网</a> •
     <a href="./README.md">English</a> •
-    <a href="./docs/README.md">文档</a> •
-    <a href="./docs/architecture.md">架构</a> •
-    <a href="./docs/roadmap.md">路线图</a> •
+    <a href="https://flow.helpenx.com/docs">文档</a> •
+    <a href="https://flow.helpenx.com/docs/architecture">架构</a> •
+    <a href="https://flow.helpenx.com/docs/roadmap">路线图</a> •
     <a href="https://github.com/neopen/neoflow/issues/">反馈</a>
   </p>
 </p>
-
-
 
 
 > - 🧭 **控制面，不是执行器**：NeoFlow 负责工作流生命周期、DAG 推进、调度与执行授权；NeoTask 负责真正执行任务。
@@ -212,13 +210,13 @@ timeline
                    : 接受超时与基础重试
                    : 执行进度、结果与 Outbox
 
-    section v0.3（进行中）
+    section v0.3（发布候选）
         可靠执行 : 沙箱准入与执行证明
                  : Lease 过期与续租
                  : 实例心跳过期
                  : 执行超时与最终化
                  : 控制与检查点确认
-                 : 恢复记录与安全决策
+                 : 恢复记录与人工闭环
                  : 重启恢复与安全重新分配
 
     section v0.5
@@ -283,7 +281,7 @@ make run
 docker compose up -d
 ```
 
-Compose 会启动 PostgreSQL/Redis、执行迁移并启动 NeoFlow，详见[部署文档](docs/deployment.md)。
+Compose 会启动 PostgreSQL/Redis、执行迁移并启动 NeoFlow，详见[部署文档](https://flow.helpenx.com/docs/deployment)。
 
 也可以直接使用 `go`：
 
@@ -369,7 +367,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 }
 ```
 
-> 状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.4.0`）。
+> 状态码、载荷上限与校验错误映射见 [HTTP 接口文档](https://flow.helpenx.com/docs/api)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.4.0`）。
 >
 
 ---
@@ -397,7 +395,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `NEOFLOW_REDIS_CLAIM_MIN_IDLE` | `30s` | Pending 回收的空闲阈值 |
 | `NEOFLOW_REDIS_MAX_DELIVERIES` | `5` | 超过后进入死信流 |
 
-空白环境变量视为未设置。键布局与消费语义见 [docs/transport.md](docs/transport.md)。
+空白环境变量视为未设置。键布局与消费语义见[传输与消息文档](https://flow.helpenx.com/docs/transport)。
 
 ---
 
@@ -424,7 +422,7 @@ internal/messaging/                Inbox 去重与消息处理
 internal/platform/                 时钟、标识生成与 HTTP 基础能力
 internal/protocol/                 消息类型、逻辑主题与 Schema 标识
 migrations/                        内嵌 SQL 迁移
-docs/                              架构、领域、数据库与运维文档
+docs/                              版本兼容矩阵与内部演进文档（公开文档见官网）
 ```
 
 ---

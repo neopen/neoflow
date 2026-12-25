@@ -11,9 +11,9 @@
   <p align="center">
     <a href="https://flow.helpenx.com">Website</a> •
     <a href="./README_zh.md">中文文档</a> •
-    <a href="./docs/README.md">Documentation</a> •
-    <a href="./docs/architecture.md">Architecture</a> •
-    <a href="./docs/roadmap.md">Roadmap</a> •
+    <a href="https://flow.helpenx.com/en/docs">Documentation</a> •
+    <a href="https://flow.helpenx.com/en/docs/architecture">Architecture</a> •
+    <a href="https://flow.helpenx.com/en/docs/roadmap">Roadmap</a> •
     <a href="https://github.com/neopen/neoflow/issues">Issues</a>
   </p>
 </p>
@@ -208,13 +208,13 @@ timeline
                              : Assignment timeout and retry
                              : Progress, results and outbox
 
-    section v0.3 (In Progress)
+    section v0.3 (Release Candidate)
         Reliable Execution : Sandbox admission and attestation
                            : Lease expiry and renewal
                            : Instance heartbeat expiry
                            : Execution timeout and finalization
                            : Control and checkpoint ACK
-                           : Recovery records and safe decisions
+                           : Recovery records and manual resolution
                            : Restart recovery and safe reassignment
 
     section v0.5
@@ -279,7 +279,7 @@ One-command container startup (pulls the public image from GHCR):
 docker compose up -d
 ```
 
-Compose starts PostgreSQL/Redis, runs migrations, and starts NeoFlow. See the [deployment guide](docs/deployment.md).
+Compose starts PostgreSQL/Redis, runs migrations, and starts NeoFlow. See the [deployment guide](https://flow.helpenx.com/en/docs/deployment).
 
 Or use `go` directly:
 
@@ -366,7 +366,7 @@ Errors use a fixed shape:
 }
 ```
 
-> See [docs/api.md](docs/api.md) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.4.0`).
+> See the [HTTP API reference](https://flow.helpenx.com/en/docs/api) for status codes, payload limits, and validation error mapping. Request and response bodies follow the Shared Contracts `workflow` schemas (`0.4.0`).
 >
 
 ---
@@ -394,7 +394,7 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_REDIS_CLAIM_MIN_IDLE` | `30s` | Idle threshold before pending messages are reclaimed |
 | `NEOFLOW_REDIS_MAX_DELIVERIES` | `5` | Delivery attempts before moving to the dead-letter stream |
 
-> Blank environment variables are treated as unset. See [docs/transport.md](docs/transport.md) for the key layout and delivery semantics.
+> Blank environment variables are treated as unset. See the [transport guide](https://flow.helpenx.com/en/docs/transport) for the key layout and delivery semantics.
 >
 
 
