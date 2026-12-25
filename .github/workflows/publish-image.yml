@@ -87,6 +87,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
+          context: git
           images: |
             ghcr.io/${{ github.repository }}
             docker.io/neotems/neoflow
