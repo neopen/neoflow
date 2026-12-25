@@ -72,7 +72,8 @@ jobs:
           unzip -q /tmp/contracts.zip -d /tmp/contracts-release
           cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
           sha256sum -c SHA256SUMS
-          mv "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}" "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -220,7 +221,8 @@ jobs:
           unzip -q /tmp/contracts.zip -d /tmp/contracts-release
           cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
           sha256sum -c SHA256SUMS
-          mv "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}" "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
+          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
 
       - name: Setup Go
         uses: actions/setup-go@v7
