@@ -13,6 +13,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/execution"
 	"github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
+	"github.com/neopen/neoflow/internal/protocol"
 )
 
 type dispatchDocument struct {
@@ -45,6 +46,7 @@ type taskDocument struct {
 	TaskID               string                   `json:"task_id"`
 	ContractVersion      string                   `json:"contract_version"`
 	TaskType             string                   `json:"task_type"`
+	TaskOrigin           string                   `json:"task_origin"`
 	WorkflowID           string                   `json:"workflow_id"`
 	WorkflowRunID        string                   `json:"workflow_run_id"`
 	NodeID               string                   `json:"node_id"`
@@ -143,6 +145,7 @@ func buildDispatch(
 			TaskID:               record.TaskID,
 			ContractVersion:      contractVersion,
 			TaskType:             node.TaskType,
+			TaskOrigin:           protocol.TaskOriginNeoFlow,
 			WorkflowID:           run.WorkflowID,
 			WorkflowRunID:        run.ID,
 			NodeID:               node.NodeID,

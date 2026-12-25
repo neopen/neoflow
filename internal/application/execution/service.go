@@ -13,12 +13,14 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	"github.com/neopen/neoflow/internal/domain/dag"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
 	"github.com/neopen/neoflow/internal/protocol"
@@ -215,6 +217,20 @@ func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int,
 			if record.Status != assignment.StatusPending {
 				continue
 			}
+			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
+			if err != nil {
+				return err
+			}
+			openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+			if err != nil {
+				return err
+			}
+			if openManual {
+				s.logger.Warn("pending assignment kept while manual recovery is open",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID)
+				continue
+			}
 			expectedAssignment := record.Revision
 			if err := record.Expire(now); err != nil {
 				return err
@@ -223,10 +239,6 @@ func (s *Service) ExpirePendingAssignments(ctx context.Context, limit int) (int,
 				return err
 			}
 
-			node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
-			if err != nil {
-				return err
-			}
 			if node.State == execution.NodeRunning && node.FencingToken == record.FencingToken {
 				expectedNode := node.Revision
 				if err := node.TransitionTo(execution.NodeReady, now); err != nil {
@@ -297,20 +309,49 @@ func (s *Service) ExpireStaleLeases(ctx context.Context, limit int) (int, error)
 				expired++
 				continue
 			}
+			openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+			if err != nil {
+				return err
+			}
+			if openManual {
+				s.logger.Warn("lease expired while manual recovery is open",
+					"assignment_id", record.ID,
+					"node_execution_id", record.NodeExecutionID)
+				expired++
+				continue
+			}
 
 			if node.Attempt < node.MaxAttempts {
-				expectedNode := node.Revision
-				if err := node.ScheduleRetry(now, 0); err != nil {
+				safety, err := s.leaseReplaySafety(ctx, store, record)
+				if err != nil {
 					return err
 				}
-				if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
-					return err
+				if safety.AllowsAutomaticReplay() {
+					expectedNode := node.Revision
+					if err := node.ScheduleRetry(now, 0); err != nil {
+						return err
+					}
+					if err := store.Nodes().Update(ctx, node, expectedNode); err != nil {
+						return err
+					}
+					s.logger.Warn("lease expired; node requeued",
+						"assignment_id", record.ID,
+						"node_execution_id", record.NodeExecutionID,
+						"attempt", node.Attempt,
+						"max_attempts", node.MaxAttempts)
+					expired++
+					continue
 				}
-				s.logger.Warn("lease expired; node requeued",
+				s.logger.Warn("lease expired; automatic replay is not safe",
 					"assignment_id", record.ID,
 					"node_execution_id", record.NodeExecutionID,
-					"attempt", node.Attempt,
-					"max_attempts", node.MaxAttempts)
+					"replay_safety", safety)
+				if err := s.failRun(ctx, store, record, now, FailureInfo{
+					Code:   "LEASE_EXPIRED",
+					Reason: "execution lease expired; replay safety " + string(safety),
+				}); err != nil {
+					return err
+				}
 				expired++
 				continue
 			}
@@ -452,10 +493,19 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 			}
 			return err
 		}
+		persistedRevision := record.Revision
 		if input.TaskID != "" && record.TaskID != input.TaskID {
 			return nil
 		}
-		if record.Status != assignment.StatusAccepted {
+		if record.Status == assignment.StatusPending {
+			// 授权确认与结果来自不同流，结果可能先到；仅在接受截止内接受并终结同一代际。
+			if !record.AcceptDeadlineAt.IsZero() && now.After(record.AcceptDeadlineAt) {
+				return nil
+			}
+			if err := record.Accept(now); err != nil {
+				return err
+			}
+		} else if record.Status != assignment.StatusAccepted {
 			return nil
 		}
 		node, err := store.Nodes().Get(ctx, record.NodeExecutionID)
@@ -486,7 +536,7 @@ func (s *Service) HandleResult(ctx context.Context, input ResultInput) (bool, er
 				"assignment_id", record.ID)
 		}
 
-		expectedAssignment := record.Revision
+		expectedAssignment := persistedRevision
 		expectedNode := node.Revision
 		if err := record.Complete(now); err != nil {
 			return err
@@ -823,6 +873,17 @@ func (s *Service) advance(ctx context.Context, store ports.Store, run *execution
 	return s.appendWorkflowEvent(ctx, store, EventWorkflowSucceeded, item, run, now, nil)
 }
 
+func (s *Service) leaseReplaySafety(ctx context.Context, store ports.Store, record *assignment.Assignment) (registry.ReplaySafety, error) {
+	worker, err := store.Workers().Get(ctx, record.WorkerInstanceID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return registry.ReplayUnknown, nil
+		}
+		return registry.ReplayUnknown, err
+	}
+	return registry.EvaluateReplaySafety(worker.Advertisements, record.AgentID, record.AgentVersion), nil
+}
+
 func (s *Service) failRun(ctx context.Context, store ports.Store, record *assignment.Assignment, now time.Time, failure FailureInfo) error {
 	run, err := store.Runs().GetByID(ctx, record.RunID)
 	if err != nil {
@@ -920,6 +981,36 @@ func (s *Service) FailRunForControl(ctx context.Context, store ports.Store, runI
 		"code", code,
 		"reason", reason)
 	return s.failRunWithReason(ctx, store, run, item, s.clock.Now(), FailureInfo{Code: code, Reason: reason})
+}
+
+// FailRunForManualRecovery 在人工恢复被中止后 fail-closed 终止仍活动的运行。
+// 调用方必须已在同一事务中读取并校验待闭环的人工恢复记录。
+func (s *Service) FailRunForManualRecovery(ctx context.Context, store ports.Store, runID, reason string) error {
+	run, err := store.Runs().GetByID(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if run.State.Terminal() {
+		return nil
+	}
+	item, err := store.Workflows().Get(ctx, run.TenantID, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "manual recovery aborted"
+	}
+	s.logger.Warn("manual recovery aborted; terminating run",
+		"run_id", run.ID,
+		"reason", reason)
+	return s.failRunWithReason(ctx, store, run, item, s.clock.Now(), FailureInfo{
+		Code:   "MANUAL_RECOVERY_ABORT",
+		Reason: reason,
+	})
 }
 
 func (s *Service) failRunWithReason(ctx context.Context, store ports.Store, run *execution.Run, item *workflow.Workflow, now time.Time, failure FailureInfo) error {

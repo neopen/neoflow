@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "contracts_version": "0.4.0",
+  "neoflow_contract_profile": "neoflow",
+  "neotask_1x_version": "1.13.0",
+  "entries": [
+    {
+      "id": "neoflow-0.3-neotask-2.0",
+      "neoflow": "0.3.x",
+      "neotask": "2.0.x",
+      "shared_contracts": "0.4.0",
+      "execution_plane": "SUPPORTED",
+      "transports": ["redis-streams", "https-webhook"]
+    },
+    {
+      "id": "neoflow-0.3-neotask-1.x",
+      "neoflow": "0.3.x",
+      "neotask": "1.x",
+      "shared_contracts": "N/A",
+      "execution_plane": "NOT_SUPPORTED",
+      "standalone": "SUPPORTED"
+    }
+  ],
+  "docs": {
+    "matrix": "docs/compatibility-matrix.md",
+    "neotask_upgrade_guide": "docs/neotask-v2.0-upgrade-guide.md"
+  }
+}

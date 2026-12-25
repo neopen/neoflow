@@ -5,30 +5,31 @@
 > **项目定位：** Distributed Workflow Control Plane  
 > **主要语言：** Go  
 > **架构模式：** Control Plane + Distributed Execution Plane  
-> **契约基线：** HelpenX Shared Contracts 0.3.0  
+> **契约基线：** HelpenX Shared Contracts 0.4.0  
 > **执行接口：** `helpenx-shared-contracts/docs/integration/neoflow-neotask-protocol.md`（HEPX-SC-INT-002）
 > **开发模式：** 从零开始，AI 辅助、分阶段实施  
 > **文档版本：** 1.0.0；**版本映射：** 本文保持 NF 任务编号稳定，版本批次与发布门槛见 [roadmap.md](../website/docs/roadmap.md)
 
-## 实施状态（2026-12-06）
+## 实施状态（2026-12-25）
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
 | Phase 0 ~ Phase 8 | 已实现 | 工程底座、定义/DAG、注册/心跳、调度、Assignment、Lease、Execution 主链路 |
 | Phase 19（NF-178 ~ NF-184） | 已实现 | 沙箱准入、证明校验与审计日志；指标计数器待观测设施 |
 | Phase 20 ~ Phase 24（NF-185 ~ NF-240） | 规划中 | v0.4 执行语义、v0.5 触发/人工、v0.9 公平调度与治理、v1.0 验证与生命周期 |
-| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.3.0 已发布；NeoTask bridge、跨仓 CI 与版本兼容未开始 |
+| Phase 25（NF-241 ~ NF-252） | 部分完成 | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI 工作流、6 节点双进程 DAG 与 6 类跨面故障矩阵验收脚本已交付，本地真实 PostgreSQL/Redis 环境与远端跨仓 CI（Run 51771538763）通过；恢复重排深度对账、检查点生命周期与版本兼容矩阵（NF-252）已补齐；剩余沙箱执行面与正式发布；原 v0.2.1 最小闭环并入 v0.3 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
-| 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度退回 READY，额度耗尽终止运行；Lease 续租已交付 |
-| 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行 |
-| Checkpoint 上报/确认（Phase 10 部分） | 已实现 | 迁移 0010；校验授权/租约/运行代际与单调序号；Outbox 定向 ACK；重排派发携带检查点恢复上下文；生命周期未实现 |
-| Recovery 记录/安全决策（Phase 9 部分） | 部分实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT，SAFE 且有余量时自动重排，心跳超时与执行状态清单对账已接入，其余 MANUAL；Execution/Lease 深度对账待补 |
+| 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度且 ReplaySafety 为 `SAFE`、无未完成人工恢复时退回 READY；不安全/未知安全级别或额度耗尽 fail-closed 终止运行；Lease 续租已交付 |
+| 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行；真实 NeoTask 2.0 已通过取消控制与暂停/恢复（含检查点续跑）闭环联调 |
+| Checkpoint 生命周期与恢复（Phase 10） | 已实现 | 迁移 0010/0016；引用注册/校验/Outbox ACK；`ACTIVE`/`SUPERSEDED`/`EXPIRED` 生命周期、同节点取代、`StateVersion` 防回退、终态后台过期与检查点兼容性校验已交付；真实 NeoTask 2.0 上报/确认已联调 |
+| Recovery 记录与深度对账（Phase 9） | 已实现 | 迁移 0011/0015；记录恢复请求、ReplaySafety 与审计；终态 ABORT；仅 `SAFE`、无未完成 `MANUAL` 且检查点兼容时自动重排；心跳超时与清单对账支持 `PENDING` 丢失 ACK 补认领、Lease 过期安全判级与检查点引用校验；支持恢复记录查询与 `MANUAL` 人工闭环（`REQUEUE`/`ABORT`，幂等与状态冲突保护） |
 | 执行超时最终化（Phase 8 部分） | 已实现 | 迁移 0012 记录 started_at；RUNNING 节点按节点/默认超时进入 TIMED_OUT 并终止运行；暂停恢复后重新计时 |
-| 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费已接入 |
-| Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面 |
-| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 接入未完成 |
-| v0.2 环境验证 | 阻塞 | 需 NeoTask bridge；当前仅契约兼容 Worker 替身 |
-| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 记录、自动重排、心跳超时与清单对账） | 未开始 | Execution/Lease 深度对账、Human Interaction、HA、生产观测 |
+| 实例心跳过期标记（Phase 4 部分） | 已实现 | 过期实例标记 UNAVAILABLE 并停止新派发；已接受授权进入恢复对账；重新注册/心跳恢复；执行状态清单消费与 `PENDING` 补认领已接入；真实 NeoTask 2.0 Inventory 上报与消费已联调 |
+| Lease 续租（Phase 7 部分） | 已实现 | 迁移 0014 记录续期幂等；校验 lease/assignment/fencing/worker；按最大续期窗口延长并返回执行面；真实 NeoTask 2.0 续期往返已联调 |
+| v0.2 功能 | 控制面完成 | 优先级/容量匹配、节点超时与重试、Assignment 接受超时、执行进度；真实 NeoTask 2.0 成功/取消、主动端口与暂停恢复闭环已联调，跨仓 CI、故障矩阵与版本兼容门禁已交付 |
+| v0.2 环境验证 | 并入 v0.3 | 原 v0.2.1 最小跨面闭环并入 v0.3；NeoTask 2.0 已完成成功、取消、Lease 续期、Checkpoint/Inventory 与 pause-resume 真实联调，跨仓 CI、6 节点双进程 DAG、6 类故障矩阵与版本兼容矩阵本地验收通过；剩余沙箱执行面与正式发布待补 |
+| Phase 9 ~ Phase 19（除沙箱/Outbox/Checkpoint/Recovery 全链路、自动重排、心跳超时与清单对账、检查点生命周期） | 未开始 | Human Interaction、HA、生产观测 |
+| NeoTask 2.0 执行面接入（D3/C6） | 已实现未发布 | 四端口、HTTPS Webhook、多目标出站、指标/Prometheus、结构化日志、混沌/性能验收与示例已完成；包版本仍为 1.13.0，待发布 |
 
 ---
 
@@ -1104,6 +1105,7 @@ Agent 发起 Human Interaction Request 后：
 - 查询健康状态。
 - 查询调度状态。
 - 查询恢复记录。
+- 闭环人工恢复记录。
 - 查询系统运行状态。
 
 所有 API 必须进行身份验证、授权和租户隔离。
@@ -1367,7 +1369,7 @@ neoflow/
 
 ## Phase 4：NeoTask Registry
 
-**状态**：部分实现。NF-044 ~ NF-047 已交付；NF-048 ~ NF-051 部分；实例超时标记与执行状态清单消费已交付，深度对账待补。
+**状态**：部分实现。NF-044 ~ NF-047 已交付；NF-048 ~ NF-051 部分；实例超时标记、执行状态清单消费与 `PENDING` 丢失 ACK 补认领已交付；实例重新上线后的完整重连对账待补。
 
 目标：实现执行实例注册和监控。
 
@@ -1498,7 +1500,7 @@ neoflow/
 
 ## Phase 9：Recovery Manager
 
-**状态**：部分实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）、NF-101（Recovery Scheduling）与 NF-103（实例恢复清单对账）已交付；Execution/Lease 深度对账待补。
+**状态**：已实现。NF-091（Recovery Record）、NF-092（心跳失联检测）、NF-093（Assignment 授权对账）、NF-094/NF-095 核心路径（执行清单补认领与 Lease 过期 ReplaySafety/未完成 MANUAL 防护）、NF-096/NF-107/NF-108 恢复前检查点兼容性校验、NF-097（ReplaySafety Evaluation）、NF-098（Recovery Decision）、NF-099（Old Assignment Revocation）、NF-100（New Assignment Creation）、NF-101（Recovery Scheduling）、NF-102（Recovery Result Tracking 与人工恢复闭环）与 NF-103（实例恢复清单对账）均已交付。
 
 目标：实现执行故障检测、状态对账和恢复决策。
 
@@ -1531,7 +1533,7 @@ neoflow/
 
 ## Phase 10：Checkpoint Manager
 
-**状态**：部分实现。NF-104 ~ NF-106（引用、注册、校验）与 NF-109（Recovery Context 下发）已交付；版本与生命周期待补。
+**状态**：已实现。NF-104 ~ NF-106（引用、注册、校验）、NF-107（版本防回退）、NF-108（`ACTIVE`/`SUPERSEDED`/`EXPIRED` 生命周期与终态后台过期）与 NF-109（仅 ACTIVE 检查点的恢复上下文下发与兼容性校验）已交付。
 
 目标：管理 Checkpoint 引用及恢复上下文。
 
@@ -1548,8 +1550,9 @@ neoflow/
 
 - Checkpoint 引用可持久化（已实现）。
 - Checkpoint 与 Execution 关联（已实现）。
-- Checkpoint 可验证（已实现授权代际、租约、运行代际与单调序号）。
-- 不兼容 Checkpoint 不会直接恢复（当前安全默认转 MANUAL/ABORT）。
+- Checkpoint 可验证（已实现授权代际、租约、运行代际、单调序号与 StateVersion 防回退）。
+- 新检查点取代旧 ACTIVE 检查点，终态运行检查点自动过期（已实现）。
+- 不兼容 Checkpoint 不会直接恢复（已实现：转 `MANUAL` 并记录不兼容原因）。
 
 ## Phase 11：Human Interaction
 
@@ -1888,15 +1891,15 @@ neoflow/
 
 验收：故障矩阵与长稳通过；正式模型覆盖关键不变量；契约兼容与性能基准进入 CI；数据保留与删除演练通过。
 
-## Phase 25：NeoTask Execution Bridge & Cross-Plane Closure（v0.2.1 ~ v1.0）
+## Phase 25：NeoTask Execution Bridge & Cross-Plane Closure（v0.3 ~ v1.0）
 
-目标：把 NeoFlow 与 NeoTask 从“各自有协议文档”推进到“真实进程、真实消息、真实故障下闭环”。没有本 Phase 的最小闭环，不得把 v0.2 或 v0.3 标为完成。
+目标：把 NeoFlow 与 NeoTask 从“各自有协议文档”推进到“真实进程、真实消息、真实故障下闭环”。原 v0.2.1 的最小跨面闭环已并入 v0.3；没有本 Phase 的最小跨面闭环，不得把 v0.3 标为完成。
 
 背景：
 
-- NeoTask 1.x 是独立任务队列，没有 NeoFlow consumer/reporter；NeoTask 2.0「NeoFlow 执行面接入」仍后移。
+- NeoTask 1.x 是独立任务队列，没有 NeoFlow consumer/reporter；NeoTask 2.0「NeoFlow 执行面接入」已在 `releases/release_2.x` 实现四端口、Redis Streams 与 HTTPS Webhook 适配器、多目标出站与可观测性，并与 NeoFlow 0.3 完成成功、取消、Lease 续期、Checkpoint/Inventory 上报与任务级暂停/恢复共 5 条真实闭环联调（2026-12-22）；NeoTask 2.0 包版本仍为 1.13.0 待发布。
 - NeoTask 1.x 的 `task.*` 线协议与 Shared Contracts HEPX-SC-INT-002 不是同一协议；必须在适配层映射，不能把两套协议都当控制面标准。
-- 当前 NeoFlow 双实例验证只能使用契约兼容 Worker 替身，不属于真实跨面验收。
+- Lease 续期、Checkpoint/Inventory 上报、任务级暂停/恢复与 6 类跨面故障矩阵已通过真实 NeoTask 2.0 进程验证；恢复重排与检查点生命周期的新增路径已有单元测试与真实 PostgreSQL 集成测试覆盖；版本兼容矩阵与发布门禁已交付；沙箱执行面仍待补，不得把 v0.3 标为完成。
 
 任务：
 
@@ -1916,8 +1919,8 @@ neoflow/
 依赖：
 
 - NF-241 先于所有跨面实现；NF-242/243 先于 NF-244/245；NF-250 覆盖 NF-242 ~ NF-249。
-- v0.2.1 只要求 NF-241 ~ NF-245 + NF-250 的最小子集；v0.3 要求 NF-244/246；v0.4 要求 NF-243/246/248；v0.5 要求 NF-249；v1.0 要求 NF-251/252。
-- NeoTask 2.0 未启动时，允许实现独立 bridge，但不得改变 NeoTask 1.x 公开 API，也不得让 bridge 成为第二套控制面。
+- 原 v0.2.1 并入 v0.3：v0.3 要求 NF-241 ~ NF-245 + NF-250 的最小跨面闭环，并包含 NF-244/246；v0.4 要求 NF-243/246/248；v0.5 要求 NF-249；v1.0 要求 NF-251/252。
+- NeoTask 2.0 已启动，跨面实现统一落在 NeoTask 2.0 的 `neotask[flow]` 适配包，不再新建独立 bridge；不得改变 NeoTask 1.x 公开 API，也不得让适配层成为第二套控制面。
 
 验收：
 
@@ -1926,10 +1929,17 @@ neoflow/
 - 所有跨面消息通过 Shared Contracts Schema；NeoTask 本地线协议不出现在控制面。
 - 固定三仓版本的跨仓 CI 通过；不得用 mock、空实现或契约兼容 Worker 替代真实验收。
 
-实现状态（2026-12-06）：
+实现状态（2026-12-25）：
 
-- Shared Contracts 0.3.0 已发布：control fencing、checkpoint/recovery、artifact 公告与 worker/task 版本 Schema 已就绪。
-- NeoTask bridge、跨仓 CI 与版本兼容矩阵仍未开始；v0.2.1 仍阻塞 v0.3。
+- Shared Contracts 0.4.0 已对齐；0.3.0 起已包含 control fencing、checkpoint/recovery、artifact 公告与 worker/task 版本 Schema。
+- NeoTask 2.0 的 `neotask[flow]` 已在 `releases/release_2.x` 实现四端口、Redis Streams 与 HTTPS Webhook 适配器、多目标出站、任务级暂停/恢复、可观测性与混沌/性能验收；NeoTask 2.0.0 尚未发布（版本仍为 1.13.0）。
+- 已在真实 NeoFlow 0.3 上通过 5 例联调（2026-12-22）：成功闭环、取消控制、Lease 续期、Checkpoint/Inventory 上报消费确认、任务级 pause-resume（含检查点续跑）；真实结果同时确认 NeoFlow 心跳续期注册有效期与结果先于确认到达等阻塞点已修复。
+- NF-250 跨仓 CI 已交付（2026-12-24）：`.github/workflows/cross-repo-ci.yml` 固定 NeoFlow 当前提交、NeoTask `2c21a7fd` 与 Shared Contracts v0.4.0，启动 PostgreSQL 17、Redis 7 与真实 NeoFlow，再运行 `scripts/cross_repo_e2e.py`；脚本启动两个真实 NeoTask 进程完成 6 节点 fan-out/join DAG，断言 6 节点各执行 1 次且恰好使用两个 worker，并逐条校验跨面 Redis Streams 消息符合 Shared Contracts Schema。本地等价环境（Contracts v0.4.0 Release 包、PostgreSQL 17、Redis 7、干净虚拟环境安装 `neotask[flow]`）与远端跨仓 CI（Run 51771538763）验证通过。
+- NF-251 跨面故障矩阵已交付（2026-12-24）：新增 `scripts/cross_repo_fault_matrix.py`，真实启动 NeoFlow、PostgreSQL 17、Redis 7 与 NeoTask 进程，覆盖重复 assignment/ACK/result、assignment 丢失后的接受超时重排、杀死 Worker 后的心跳过期自动重排与旧 FencingToken 结果拒绝、控制面重启、Redis 重启及契约版本不匹配；runtime.register 的 `contract_version` 与当前契约画像不一致时由 NeoFlow 拒绝并转入死信，不参与调度。每个场景结束后逐条校验跨面消息符合 Shared Contracts Schema；本地 6 个场景、完整顺序执行与远端跨仓 CI 故障矩阵作业均通过。
+- 恢复重排深度对账与检查点生命周期已交付（2026-12-25）：迁移 0016 引入 `ACTIVE`/`SUPERSEDED`/`EXPIRED` 检查点生命周期、同节点取代、`StateVersion` 防回退、终态后台过期与仅 ACTIVE 恢复上下文；恢复决策校验检查点兼容性并由未完成 `MANUAL` 记录阻断后续自动重排；Lease 过期仅对 `SAFE` Agent 自动重排，不安全/未知优先 fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权并校验检查点引用。已通过单元测试、真实 PostgreSQL 迁移/仓储集成测试与本地全量测试验证。
+- NF-252 版本兼容矩阵与发布门禁已交付（2026-12-25）：新增 `docs/compatibility-matrix.md`、`scripts/compatibility_matrix.json`、`scripts/version_compatibility_gate.py` 与 CI `compatibility-gate` 作业；固定 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵，自动验证 NeoTask 1.13.0 独立基线、2.0 契约与消息 Schema、无 `FlowIntegration` 时回退路径、迁移/回退文档以及工作流固定版本一致性。
+- NF-102 人工恢复结果闭环已交付（2026-12-25）：新增运行级恢复记录查询与受控闭环接口；未完成 `MANUAL` 记录可按 `REQUEUE` 撤销旧授权并派发新 Assignment/FencingToken，或按 `ABORT` fail-closed 终止运行并中止运行内其他未完成人工恢复；重复相同动作幂等，异动、状态、检查点与无可用 Worker 冲突返回稳定错误码；已通过单元测试与真实 PostgreSQL 集成测试验证。
+- 尚未完成：沙箱执行面，以及 NeoFlow v0.3 与 NeoTask 2.0 正式版本发布（版本号、tag 与 Release 需发布时确认）。原 v0.2.1 不再单独发版，上述最小跨面闭环作为 v0.3 的完成门槛。
 
 ---
 
@@ -2087,7 +2097,7 @@ sequenceDiagram
 | NF-209 ~ NF-218 | Scheduling Fairness & Resource Model | Phase 22（v0.9） |
 | NF-219 ~ NF-230 | Identity, Policy & Observability | Phase 23（v0.9） |
 | NF-231 ~ NF-240 | Verification, Governance & Lifecycle | Phase 24（v1.0 / v1.x） |
-| NF-241 ~ NF-252 | NeoTask Execution Bridge & Cross-Plane Closure | Phase 25（v0.2.1 ~ v1.0） |
+| NF-241 ~ NF-252 | NeoTask Execution Bridge & Cross-Plane Closure | Phase 25（v0.3 ~ v1.0） |
 
 任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
 
@@ -2175,7 +2185,7 @@ NeoFlow 从零开始，应严格按照以下顺序推进：
 
 第十二批：身份/策略/可观测（Phase 23）与验证/治理/生命周期（Phase 24）。
 
-跨面批次：Phase 25 最小子集必须先于 v0.3；其后按 v0.3/v0.4/v0.5/v1.0 增量交付。
+跨面批次：Phase 25 最小跨面闭环（原 v0.2.1 范围）并入 v0.3 并作为其发布门槛；其余跨面任务按 v0.4/v0.5/v1.0 增量交付。
 
 其中，建议在第三批完成后就与 NeoTask 建立早期联调，不必等到所有模块开发完成。
 

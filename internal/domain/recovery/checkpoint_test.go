@@ -68,6 +68,46 @@ func TestNewCheckpointValidatesRequiredFields(t *testing.T) {
 	}
 }
 
+func TestCheckpointLifecycleTransitions(t *testing.T) {
+	item, err := NewCheckpoint(validCheckpointParams())
+	if err != nil {
+		t.Fatalf("NewCheckpoint() error = %v", err)
+	}
+	if item.Status != CheckpointActive {
+		t.Fatalf("status = %s, want ACTIVE", item.Status)
+	}
+	now := time.Date(2026, 12, 6, 10, 2, 0, 0, time.UTC)
+	if err := item.Supersede("checkpoint-2", now); err != nil {
+		t.Fatalf("Supersede() error = %v", err)
+	}
+	if item.Status != CheckpointSuperseded || item.SupersededBy != "checkpoint-2" || !item.UpdatedAt.Equal(now) {
+		t.Fatalf("superseded checkpoint = %+v", item)
+	}
+	if err := item.Supersede("checkpoint-3", now); err == nil {
+		t.Fatal("superseding a non-active checkpoint should fail")
+	}
+	if err := item.Expire(now); err == nil {
+		t.Fatal("expiring a superseded checkpoint should fail")
+	}
+
+	active, err := NewCheckpoint(validCheckpointParams())
+	if err != nil {
+		t.Fatalf("NewCheckpoint() error = %v", err)
+	}
+	if err := active.Expire(now); err != nil {
+		t.Fatalf("Expire() error = %v", err)
+	}
+	if active.Status != CheckpointExpired || !active.UpdatedAt.Equal(now) {
+		t.Fatalf("expired checkpoint = %+v", active)
+	}
+	if err := active.Supersede("checkpoint-4", now); err == nil {
+		t.Fatal("superseding an expired checkpoint should fail")
+	}
+	if err := active.Expire(now); err == nil {
+		t.Fatal("expiring an expired checkpoint should fail")
+	}
+}
+
 func TestCheckpointSameReport(t *testing.T) {
 	params := validCheckpointParams()
 	item, err := NewCheckpoint(params)

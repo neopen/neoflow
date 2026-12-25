@@ -120,10 +120,14 @@ func TestBuildDispatchCarriesSandboxPolicy(t *testing.T) {
 		Task struct {
 			ExecutionTrust sandbox.TrustLevel `json:"execution_trust"`
 			SandboxPolicy  *sandbox.Policy    `json:"sandbox_policy"`
+			TaskOrigin     string             `json:"task_origin"`
 		} `json:"task"`
 	}
 	if err := json.Unmarshal(payload, &document); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	if document.Task.TaskOrigin != protocol.TaskOriginNeoFlow {
+		t.Fatalf("task_origin = %q, want %q", document.Task.TaskOrigin, protocol.TaskOriginNeoFlow)
 	}
 	if document.Assignment.ExecutionTrust != sandbox.Untrusted ||
 		document.Task.ExecutionTrust != sandbox.Untrusted {

@@ -1,7 +1,7 @@
 <p align="center">
   <h1 align="center">🧭 NeoFlow 分布式工作流控制面</h1>
   <p align="center">
-    <strong>DAG 编排 · 执行授权 · 可靠状态收敛</strong>
+    <strong>NeoTask 的 DAG 编排 · 执行授权 · 可靠状态收敛</strong>
   </p>
   <p align="center">
     <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.26+-00ADD8.svg?style=flat-square&logo=go&logoColor=white" alt="Go"></a>
@@ -17,6 +17,9 @@
     <a href="https://github.com/neopen/neoflow/issues/">反馈</a>
   </p>
 </p>
+
+
+
 
 > - 🧭 **控制面，不是执行器**：NeoFlow 负责工作流生命周期、DAG 推进、调度与执行授权；NeoTask 负责真正执行任务。
 > - 🧱 **PostgreSQL 是权威状态**：Redis 只承担传输与缓存，绝不作为执行授权依据。
@@ -50,14 +53,15 @@
 - **Unit of Work + 事务 Outbox** — 业务状态与事件在同一事务内提交，支持重试、指数退避与死信
 - **乐观并发** — 基于 `revision` 的更新拒绝冲突写入
 - **传输抽象** — `ports.Transport`，Redis Streams 实现投递、消费组、ACK、Pending 回收、重投上限与死信流
-- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 侧 consumer/reporter 尚未实现，计划 v0.2.1 接入
+- **NeoTask 运行时注册（NeoFlow 侧）** — 处理 `runtime.register` 与 `runtime.heartbeat`，包含 Schema 校验、注册幂等、心跳序号单调、`RECEIVED`/`REJECTED` 确认与沙箱能力申报；NeoTask 2.0 的四端口、HTTPS Webhook 与多目标适配已实现，并通过真实成功、取消、Lease 续期、Checkpoint/Inventory 上报与 pause-resume 联调；跨仓 CI 工作流、6 节点双进程 DAG 与 6 类跨面故障矩阵验收脚本已交付并在本地真实依赖环境通过（故障矩阵覆盖重复消息、消息丢失、Worker 崩溃与旧 FencingToken、控制面重启、Redis 重启与契约版本不匹配）
 - **调度与授权** — READY 节点按优先级选取、能力与容量匹配、定向派发、接受/拒绝处理、Lease 与 FencingToken 签发
 - **执行闭环** — 结果推进 DAG，失败终止运行，陈旧 FencingToken 结果被忽略；取消/暂停/恢复会下发携带 fencing 的控制指令并跟踪 ACK/结果；支持执行进度、节点超时与基础重试
 - **Lease 续租** — 校验 lease/assignment/fencing/worker，按 renewal_id 幂等延长租约并定向返回 `execution.lease.renew`，单次续期受最大窗口约束
 - **控制失败收口** — PAUSE/RESUME 携带生效截止时间；被拒绝、失败或超时后按 fail-closed 终止运行，避免停留在中间状态
 - **执行超时兜底** — 运行节点超过节点超时或默认超时后置为 `TIMED_OUT` 并终止运行，迟到结果被拒绝；暂停恢复后重新开始计时
-- **检查点上报** — 校验执行面检查点引用的授权、租约、运行代际与单调序号，确认经 Outbox 定向回执；重复上报返回相同结论
-- **恢复决策** — 幂等记录恢复请求、ReplaySafety 与审计记录；终态执行返回 `ABORT`；Agent 声明 `SAFE`、尝试次数未耗尽且存在可用 Worker 时自动重排并返回新 Assignment/FencingToken 的 `REQUEUE`，其余安全转 `MANUAL`，决策经 Outbox 定向回执
+- **检查点生命周期** — 校验授权、租约、运行代际与单调序号，状态版本禁止回退；新检查点取代同节点旧 ACTIVE 检查点，终态运行检查点由后台对账过期；重排派发仅携带最近 ACTIVE 检查点恢复上下文
+- **恢复决策与深度对账** — 幂等记录恢复请求、ReplaySafety 与审计；终态执行返回 `ABORT`；仅 `SAFE`、无未完成人工恢复且检查点兼容时自动重排；Lease 过期按 ReplaySafety fail-closed；Worker 清单可补认领丢失 ACK 的 `PENDING` 授权，代际/终态/检查点冲突只转 `MANUAL`；支持查询恢复记录，并通过 `REQUEUE`（签发新授权与 FencingToken）或 `ABORT`（fail-closed 终止运行）闭环未完成的人工恢复
+- **版本兼容矩阵与发布门禁（NF-252）** — 固定 NeoFlow 0.3.x × NeoTask 2.0.x × Shared Contracts 0.4.0 支持矩阵；兼容门禁验证 NeoTask 1.x 独立基线、2.0 契约与消息 Schema、无 `FlowIntegration` 时的回退路径及迁移/回退文档，详见[版本兼容矩阵](docs/compatibility-matrix.md)
 - **沙箱准入** — 信任级别与沙箱策略透传，能力不满足的实例被过滤；执行证明校验失败会终止运行并审计
 - **实例健康** — 心跳过期后实例标记为 `UNAVAILABLE` 并停止新派发；重新注册与新心跳后恢复
 - **Inbox 去重** — 在至少一次投递下按消息 ID 实现“有效一次”的业务处理
@@ -65,54 +69,128 @@
 - **分层配置** — 默认值 < YAML（`NEOFLOW_CONFIG`）< 环境变量，未知字段启动即失败
 - **工程化** — distroless 非 root 镜像、Compose、GitHub Actions、CodeQL、Dependabot、GoReleaser 与契约校验
 
-> **当前状态**
->
-> v0.1（工程底座、定义管理与 DAG）已交付。v0.2 控制面功能完成：PostgreSQL 仓储、Redis Streams 传输、NeoFlow 侧运行时注册、心跳、Inbox 去重、调度、优先级/容量匹配、Assignment 接受超时、节点超时/重试、执行进度/结果、Lease/Fencing 与 Outbox 投递。v0.3 已交付切片包括沙箱准入、Outbox 重试/死信、Lease 过期与续租、执行超时最终化、携带 fencing 且带失败收口的取消/暂停/恢复控制、检查点上报/确认、恢复记录/ReplaySafety 自动重排与实例心跳过期标记。
->
-> **这还不是端到端交付版本。** NeoTask 1.x 没有 NeoFlow consumer/reporter，NeoTask 2.0 的执行面接入仍后移；当前双实例闭环由契约兼容 Worker 替身验证。真实 NeoTask 接入、契约 0.3.0 与跨仓闭环归 v0.2.1 / Phase 25。
->
-> NeoFlow 不执行 Agent 代码，也不管理 Worker 容量，是执行控制决策的唯一权威。
+
 
 ---
 
 ## 架构与演进
 
 ```mermaid
-graph TB
-    subgraph Clients["调用方"]
-        CU[CI / 运维 / 业务 API]
+flowchart TB
+    subgraph ACCESS["接入层与契约"]
+        direction LR
+        CALLER(["业务 API / CI / 运维"])
+        HTTP["HTTP API<br/>工作流 · 运行 · 控制 · 查询"]
+        PROBES["健康探针<br/>healthz · readyz · version"]
+        CLI["NeoFlow CLI<br/>validate · migrate · outbox"]
     end
 
-    subgraph NeoFlow["NeoFlow 控制面"]
-        HTTP[HTTP API + 探针]
-        WF[Workflow 应用服务]
-        REG[运行时注册]
-        DAGE[DAG 引擎]
-        PORTS[端口<br/>Store / Outbox / Transport]
-
-        HTTP --> WF
-        HTTP --> REG
-        WF --> DAGE
-        WF --> PORTS
-        REG --> PORTS
+    subgraph ORCH["编排与应用层"]
+        direction LR
+        WF["Workflow Service<br/>定义 · 运行生命周期"]
+        RUN["Run / Control<br/>启动 · 取消 · 暂停 · 恢复"]
+        REG["Runtime Registry<br/>注册 · 心跳 · 能力申报"]
+        DAG["DAG Engine<br/>就绪节点 · 边路由"]
     end
 
-    subgraph Data["状态与消息"]
-        PG[(PostgreSQL<br/>权威状态)]
-        RS[(Redis Streams<br/>仅传输 / 缓存)]
+    subgraph EXECUTION["调度与执行管理"]
+        direction LR
+        SCHED["Scheduler<br/>优先级 · 容量<br/>能力匹配"]
+        ASSIGN["Assignment Manager<br/>派发 · 确认 · 接受超时"]
+        LEASE["Lease & Fencing<br/>签发 · 续租 · 过期 · 撤销"]
+        EXEC["Execution Manager<br/>进度 · 结果<br/>超时最终化"]
+        CP["Checkpoint<br/>引用 · 单调序号<br/>定向确认"]
+        SAND["Sandbox Admission<br/>策略准入 · 证明校验"]
     end
 
+    subgraph REL["可靠性与恢复"]
+        direction LR
+        INBOX["Inbox 去重<br/>消息幂等"]
+        OUTBOX["Transactional Outbox<br/>重试 · 退避<br/>死信 · 重放"]
+        REC["Recovery & Reconciliation<br/>ReplaySafety<br/>自动重排 / 人工"]
+    end
+
+    subgraph OPS["可观测与运维"]
+        direction LR
+        METRICS["Prometheus /metrics<br/>Outbox 投递计数"]
+        LOGS["结构化日志<br/>请求 · 状态转换"]
+    end
+
+    subgraph DATA["状态、端口与消息"]
+        direction LR
+        PORTS["端口适配<br/>Store · Outbox · Transport"]
+        PG[("PostgreSQL<br/>控制面权威状态")]
+        RS[("Redis Streams<br/>仅传输 / 缓存")]
+    end
+
+    CONTRACTS[["Shared Contracts<br/>JSON Schema<br/>HEPX-SC-INT-002"]]:::contract
+    NT["NeoTask 2.0 执行面<br/>消费授权 · 执行任务<br/>回传事件 / 主动上报"]:::external
+
+    CALLER --> HTTP
+    CALLER -. "运维" .-> CLI
+    CONTRACTS -. "校验请求 / 消息" .-> HTTP
+    CONTRACTS -. "校验注册与能力" .-> REG
+    HTTP --> WF
+    HTTP --> REG
+    HTTP --> PROBES
+    WF --> DAG
+    WF --> RUN
+    WF --> SCHED
+    WF --> OUTBOX
+    RUN --> ASSIGN
+    DAG --> SCHED
+    SCHED --> ASSIGN
+    SCHED -. "准入策略" .-> SAND
+    ASSIGN --> LEASE
+    ASSIGN --> EXEC
+    ASSIGN --> OUTBOX
+    EXEC --> DAG
+    EXEC -. "证明校验" .-> SAND
+    REG --> OUTBOX
+    INBOX --> WF
+    INBOX --> EXEC
+    INBOX --> CP
+    INBOX --> REC
+    CP --> OUTBOX
+    CP -. "恢复上下文" .-> ASSIGN
+    REC --> OUTBOX
+    REC -. "重排 / 人工" .-> ASSIGN
+    OUTBOX --> PORTS
+    OUTBOX --> METRICS
+    PORTS --> INBOX
     PORTS --> PG
-    PORTS --> RS
-    RS <-->|注册 / 心跳 / 授权 / 结果| NT[NeoTask 实例]
+    PORTS <-->|消费 / 投递| RS
+    RS <-->|授权 · 结果 · 控制 · 主动上报| NT
 
-    SC[[Shared Contracts<br/>JSON Schema]] -.->|校验| HTTP
-    SC -.->|校验| REG
+    classDef entry fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B,stroke-width:1.4px
+    classDef api fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E,stroke-width:1.4px
+    classDef core fill:#ECFDF5,stroke:#059669,color:#064E3B,stroke-width:1.4px
+    classDef context fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px
+    classDef reliability fill:#FEF2F2,stroke:#DC2626,color:#7F1D1D,stroke-width:1.4px
+    classDef ops fill:#F5F3FF,stroke:#7C3AED,color:#4C1D95,stroke-width:1.4px
+    classDef storage fill:#F8FAFC,stroke:#475569,color:#0F172A,stroke-width:1.4px
+    classDef contract fill:#FFF7ED,stroke:#EA580C,color:#7C2D12,stroke-width:1.4px,stroke-dasharray:4 3
+    classDef external fill:#FFFFFF,stroke:#94A3B8,color:#475569,stroke-dasharray:5 3
 
-    CU --> HTTP
+    class CALLER entry
+    class HTTP,CLI api
+    class WF,RUN,REG,DAG,SCHED,ASSIGN,LEASE,EXEC core
+    class CP,SAND context
+    class INBOX,OUTBOX,REC reliability
+    class METRICS,LOGS,PROBES ops
+    class PORTS,PG,RS storage
+
+    style ACCESS fill:#F8FAFF,stroke:#C7D2FE,stroke-width:1px
+    style ORCH fill:#F0FDF4,stroke:#A7F3D0,stroke-width:1px
+    style EXECUTION fill:#ECFDF5,stroke:#86EFAC,stroke-width:1px
+    style REL fill:#FFF7F7,stroke:#FECACA,stroke-width:1px
+    style OPS fill:#FAF8FF,stroke:#DDD6FE,stroke-width:1px
+    style DATA fill:#F8FAFC,stroke:#CBD5E1,stroke-width:1px
 ```
 
-依赖方向固定为 `api / infrastructure → application → domain`；`platform` 可被各层使用，`domain` 不依赖任何框架、数据库或传输 SDK。
+> 实线表示控制面主要调用路径，虚线表示契约校验、策略约束、恢复上下文或运维分支。PostgreSQL 是唯一权威状态源，Redis Streams 只承担传输与缓存；NeoTask 2.0 仅作为执行面，消费授权与控制指令，并回传事件及 Lease 续期 / Checkpoint / Inventory 主动上报。
+>
+> 依赖方向固定为 `api / infrastructure → application → domain`；`platform` 可被各层使用，`domain` 不依赖任何框架、数据库或传输 SDK。
 
 **发展路线图**
 
@@ -124,8 +202,10 @@ timeline
         工程底座 : 分层配置、日志、探针
                  : PostgreSQL 与迁移
                  : YAML 定义与 DAG 引擎
+                 : Shared Contracts 离线校验
+                 : 统一错误与请求日志
 
-    section v0.2（已交付，演练待执行）
+    section v0.2（已交付）
         执行面闭环 : Redis Streams 传输
                    : 注册、心跳、Inbox
                    : 调度、优先级、容量匹配
@@ -145,20 +225,28 @@ timeline
         高级编排 : 复杂 DAG
                  : 对账
                  : 人工介入
+                 : Cron / 事件 / 资产触发
+                 : 动态扇出 · 退出清理
 
     section v0.9
         高可用 : 多实例控制面
                : 健康监控
                : Redis 缓存层
+               : 公平调度与租户配额
+               : 身份认证 · 策略引擎 · 审计
 
     section v1.0
         生产控制面 : 回填与 SLA
                    : 多租户
                    : Redis Streams GA
+                   : 混沌故障矩阵 · 长稳验收
+                   : 数据生命周期 · PITR 与归档
 
     section v2.0
         可视化编排 : 拖拽式工作流设计
                    : 运行视图
+                   : 运行时间线与单步诊断
+                   : 定义版本对比与模板复用
 ```
 
 ---
@@ -170,14 +258,14 @@ timeline
 - **Go 1.26+**（以 `go.mod` 为准）
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
-- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.3.0`），与 NeoFlow 放在同级目录
+- [helpenx-community-contracts](https://github.com/neotems/helpenx-community-contracts) 仓库（`v0.4.0`），与 NeoFlow 放在同级目录
 
 ### 构建与运行
 
 ```bash
 git clone https://github.com/neopen/neoflow.git
 cd neoflow
-git clone --branch v0.3.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
+git clone --branch v0.4.0 https://github.com/neotems/helpenx-community-contracts.git ../helpenx-community-contracts
 
 export NEOFLOW_CONTRACTS_DIR=../helpenx-community-contracts/schemas
 export NEOFLOW_CONTRACTS_PROFILE=neoflow
@@ -266,6 +354,9 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/cancel` | 取消运行；重复取消幂等 |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/pause` | 请求暂停；执行面确认后进入 PAUSED |
 | `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/resume` | 恢复 PAUSED 运行并下发 RESUME |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries` | 查询运行内的恢复审计记录，包含决策、状态与闭环后的新代际 |
+| `GET` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}` | 查询单条恢复审计记录 |
+| `POST` | `/v1/workflows/{workflow_id}/runs/{run_id}/recoveries/{recovery_id}/resolve` | 以 `REQUEUE` 或 `ABORT` 闭环未完成的 `MANUAL` 恢复；重复提交相同动作幂等 |
 
 错误响应结构固定：
 
@@ -278,7 +369,8 @@ curl -X POST http://localhost:8080/v1/workflows \
 }
 ```
 
-状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.3.0`）。
+> 状态码、载荷上限与校验错误映射见 [docs/api.md](docs/api.md)。请求与响应遵循 Shared Contracts `workflow` 领域（`0.4.0`）。
+>
 
 ---
 

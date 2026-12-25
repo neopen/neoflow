@@ -23,6 +23,7 @@ type Deps struct {
 	ContractCount int
 	Workflows     WorkflowService
 	Runs          RunService
+	Recoveries    RecoveryService
 	ResolveTenant func(*http.Request) (string, error)
 	Metrics       *metrics.Registry
 }
@@ -36,6 +37,7 @@ func NewRouter(deps Deps) http.Handler {
 	mux.HandleFunc("GET /metrics", handleMetrics(deps.Metrics))
 	registerWorkflowRoutes(mux, deps)
 	registerRunRoutes(mux, deps)
+	registerRecoveryRoutes(mux, deps)
 	mux.HandleFunc("/", handleNotFound)
 
 	var handler http.Handler = mux

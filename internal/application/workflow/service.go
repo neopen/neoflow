@@ -39,7 +39,7 @@ const (
 	EventWorkflowCancelled = "workflow.cancelled"
 
 	subjectWorkflow        = "workflow"
-	defaultContractVersion = "0.3.0"
+	defaultContractVersion = "0.4.0"
 	controlApplyTimeout    = time.Minute
 )
 

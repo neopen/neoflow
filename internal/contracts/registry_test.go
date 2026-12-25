@@ -52,7 +52,7 @@ func TestLoadRegistryUsesNeoFlowProfile(t *testing.T) {
 	if registry.Profile() != "neoflow" {
 		t.Errorf("profile = %q", registry.Profile())
 	}
-	if registry.ContractVersion() != "0.3.0" {
+	if registry.ContractVersion() != "0.4.0" {
 		t.Errorf("contract version = %q", registry.ContractVersion())
 	}
 	if registry.SchemaCount() != 92 {

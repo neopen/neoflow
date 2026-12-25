@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/neopen/neoflow/internal/application/ports"
@@ -31,6 +32,7 @@ const (
 	codeExecutionNotRunning    = "EXECUTION_NOT_RUNNING"
 	codeCheckpointConflict     = "CHECKPOINT_CONFLICT"
 	codeCheckpointStale        = "CHECKPOINT_STALE"
+	codeCheckpointVersion      = "CHECKPOINT_VERSION_REGRESSION"
 	subjectCheckpoint          = "checkpoint"
 	subjectRecovery            = "recovery"
 	errorCategoryAuthorization = "AUTHORIZATION"
@@ -67,12 +69,44 @@ type NodeDispatcher interface {
 	DispatchNodeInStore(ctx context.Context, store ports.Store, nodeExecutionID string) (*assignment.Assignment, bool, error)
 }
 
+// RunAborter 在人工恢复被中止后终止运行；执行服务实现。
+type RunAborter interface {
+	FailRunForManualRecovery(ctx context.Context, store ports.Store, runID, reason string) error
+}
+
+// ManualRecoveryAction 是操作员对未完成人工恢复记录的闭环动作。
+type ManualRecoveryAction string
+
+// 人工恢复闭环动作。
+const (
+	ManualActionRequeue ManualRecoveryAction = "REQUEUE"
+	ManualActionAbort   ManualRecoveryAction = "ABORT"
+)
+
+var (
+	// ErrRecoveryInvalidInput 表示人工恢复闭环请求参数不完整。
+	ErrRecoveryInvalidInput = errors.New("recovery: invalid manual recovery input")
+	// ErrRecoveryNotManual 表示记录并非人工恢复记录。
+	ErrRecoveryNotManual = errors.New("recovery: record is not a manual recovery")
+	// ErrRecoveryClosed 表示人工恢复记录已以不同结果闭环。
+	ErrRecoveryClosed = errors.New("recovery: manual recovery is already resolved")
+	// ErrRecoveryNotActionable 表示运行、节点或授权状态不允许重排。
+	ErrRecoveryNotActionable = errors.New("recovery: manual recovery cannot be requeued in current state")
+	// ErrRecoveryNoCandidate 表示当前没有可派发的 Worker。
+	ErrRecoveryNoCandidate = errors.New("recovery: no dispatch candidate available")
+	// ErrRecoveryCheckpointIncompatible 表示活动检查点不兼容，不能重排。
+	ErrRecoveryCheckpointIncompatible = errors.New("recovery: recovery checkpoint is incompatible")
+	// ErrRecoveryAborterUnavailable 表示服务未配置运行终止端口。
+	ErrRecoveryAborterUnavailable = errors.New("recovery: run aborter is not configured")
+)
+
 // Service 消费检查点引用并把确认写入 Outbox。
 type Service struct {
 	tx         ports.Transactor
 	ids        ports.IDGenerator
 	clock      ports.Clock
 	dispatcher NodeDispatcher
+	aborter    RunAborter
 }
 
 // NewService 构造检查点服务。
@@ -81,6 +115,268 @@ func NewService(tx ports.Transactor, ids ports.IDGenerator, clock ports.Clock, d
 		return nil, errors.New("recovery service: dependencies must not be nil")
 	}
 	return &Service{tx: tx, ids: ids, clock: clock, dispatcher: dispatcher}, nil
+}
+
+// WithRunAborter 注入人工恢复中止时的运行终止端口。
+func (s *Service) WithRunAborter(aborter RunAborter) *Service {
+	s.aborter = aborter
+	return s
+}
+
+// ResolveManualInput 是操作员闭环人工恢复记录的输入。
+type ResolveManualInput struct {
+	TenantID   string
+	WorkflowID string
+	RunID      string
+	RecoveryID string
+	Action     ManualRecoveryAction
+	Message    string
+}
+
+// ResolveManualResult 是人工恢复闭环结果；重复提交相同动作幂等返回已闭环记录。
+type ResolveManualResult struct {
+	Recovery *recovery.Record
+	Applied  bool
+}
+
+// ListRecoveries 返回运行内的恢复审计记录，按创建时间升序。
+func (s *Service) ListRecoveries(ctx context.Context, tenantID, workflowID, runID string) ([]*recovery.Record, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	workflowID = strings.TrimSpace(workflowID)
+	runID = strings.TrimSpace(runID)
+	if tenantID == "" || workflowID == "" || runID == "" {
+		return nil, fmt.Errorf("%w: tenant_id, workflow_id and run_id must not be empty", ErrRecoveryInvalidInput)
+	}
+	var items []*recovery.Record
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		if _, err := store.Runs().Get(ctx, tenantID, workflowID, runID); err != nil {
+			return err
+		}
+		listed, err := store.Recoveries().ListByRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		items = listed
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list recovery records: %w", err)
+	}
+	return items, nil
+}
+
+// GetRecovery 返回运行内单条恢复审计记录。
+func (s *Service) GetRecovery(ctx context.Context, tenantID, workflowID, runID, recoveryID string) (*recovery.Record, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	workflowID = strings.TrimSpace(workflowID)
+	runID = strings.TrimSpace(runID)
+	recoveryID = strings.TrimSpace(recoveryID)
+	if tenantID == "" || workflowID == "" || runID == "" || recoveryID == "" {
+		return nil, fmt.Errorf("%w: tenant_id, workflow_id, run_id and recovery_id must not be empty", ErrRecoveryInvalidInput)
+	}
+	var item *recovery.Record
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		if _, err := store.Runs().Get(ctx, tenantID, workflowID, runID); err != nil {
+			return err
+		}
+		loaded, err := store.Recoveries().Get(ctx, recoveryID)
+		if err != nil {
+			return err
+		}
+		if loaded.TenantID != tenantID || loaded.WorkflowID != workflowID || loaded.RunID != runID {
+			return fmt.Errorf("%w: recovery record %s", ports.ErrNotFound, recoveryID)
+		}
+		item = loaded
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("get recovery record: %w", err)
+	}
+	return item, nil
+}
+
+// ResolveManual 以受控操作员动作闭环未完成的人工恢复记录。
+// REQUEUE 撤销旧授权并派发新代际；ABORT 终止运行并中止运行内其他未完成人工恢复记录。
+func (s *Service) ResolveManual(ctx context.Context, input ResolveManualInput) (ResolveManualResult, error) {
+	input.TenantID = strings.TrimSpace(input.TenantID)
+	input.WorkflowID = strings.TrimSpace(input.WorkflowID)
+	input.RunID = strings.TrimSpace(input.RunID)
+	input.RecoveryID = strings.TrimSpace(input.RecoveryID)
+	input.Message = strings.TrimSpace(input.Message)
+	if input.TenantID == "" || input.WorkflowID == "" || input.RunID == "" || input.RecoveryID == "" {
+		return ResolveManualResult{}, fmt.Errorf("%w: tenant_id, workflow_id, run_id and recovery_id must not be empty", ErrRecoveryInvalidInput)
+	}
+	if input.Action != ManualActionRequeue && input.Action != ManualActionAbort {
+		return ResolveManualResult{}, fmt.Errorf("%w: unsupported action %q", ErrRecoveryInvalidInput, input.Action)
+	}
+
+	var result ResolveManualResult
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		run, err := store.Runs().Get(ctx, input.TenantID, input.WorkflowID, input.RunID)
+		if err != nil {
+			return err
+		}
+		record, err := store.Recoveries().Get(ctx, input.RecoveryID)
+		if err != nil {
+			return err
+		}
+		if record.TenantID != input.TenantID || record.WorkflowID != input.WorkflowID || record.RunID != input.RunID {
+			return fmt.Errorf("%w: recovery record %s", ports.ErrNotFound, input.RecoveryID)
+		}
+		if record.Decision != recovery.DecisionManual {
+			return fmt.Errorf("%w: recovery %s decision is %s", ErrRecoveryNotManual, record.ID, record.Decision)
+		}
+		if record.Status != recovery.RecordInProgress {
+			switch {
+			case input.Action == ManualActionRequeue && record.Status == recovery.RecordCompleted:
+				result = ResolveManualResult{Recovery: record, Applied: false}
+				return nil
+			case input.Action == ManualActionAbort && record.Status == recovery.RecordAborted:
+				result = ResolveManualResult{Recovery: record, Applied: false}
+				return nil
+			default:
+				return fmt.Errorf("%w: recovery %s is %s", ErrRecoveryClosed, record.ID, record.Status)
+			}
+		}
+
+		now := s.clock.Now().UTC()
+		switch input.Action {
+		case ManualActionRequeue:
+			resolved, err := s.resolveManualRequeue(ctx, store, run, record, input.Message, now)
+			if err != nil {
+				return err
+			}
+			result = ResolveManualResult{Recovery: resolved, Applied: true}
+		case ManualActionAbort:
+			resolved, err := s.resolveManualAbort(ctx, store, run, record, input.Message, now)
+			if err != nil {
+				return err
+			}
+			result = ResolveManualResult{Recovery: resolved, Applied: true}
+		}
+		return nil
+	}); err != nil {
+		return ResolveManualResult{}, fmt.Errorf("resolve manual recovery: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) resolveManualRequeue(
+	ctx context.Context,
+	store ports.Store,
+	run *execution.Run,
+	item *recovery.Record,
+	note string,
+	now time.Time,
+) (*recovery.Record, error) {
+	old, err := store.Assignments().Get(ctx, item.AssignmentID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil, fmt.Errorf("%w: assignment %s no longer exists", ErrRecoveryNotActionable, item.AssignmentID)
+		}
+		return nil, err
+	}
+	node, err := store.Nodes().Get(ctx, item.NodeExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	if !canManualRequeue(run, node, old, item) {
+		return nil, fmt.Errorf("%w: run %s is %s, node %s is %s, assignment %s is %s, attempt %d/%d",
+			ErrRecoveryNotActionable, run.ID, run.State, node.ID, node.State, old.ID, old.Status,
+			node.Attempt, node.MaxAttempts)
+	}
+	checkpoint, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+	if err != nil && !errors.Is(err, ports.ErrNotFound) {
+		return nil, err
+	}
+	if checkpoint != nil {
+		if reason := checkpointIncompatibility(checkpoint, old, node, run); reason != "" {
+			return nil, fmt.Errorf("%w: %s", ErrRecoveryCheckpointIncompatible, reason)
+		}
+	}
+	available, err := s.dispatcher.HasDispatchCandidate(ctx, store, node.ID, old.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !available {
+		return nil, fmt.Errorf("%w: node execution %s", ErrRecoveryNoCandidate, node.ID)
+	}
+	newAssignmentID, newFencingToken, err := s.requeue(ctx, store, old, node, now)
+	if err != nil {
+		return nil, err
+	}
+	if newAssignmentID == "" || newFencingToken <= 0 {
+		return nil, fmt.Errorf("%w: dispatch returned no assignment for node execution %s", ErrRecoveryNoCandidate, node.ID)
+	}
+	expected := item.Revision
+	if err := item.ResolveRetry(newAssignmentID, newFencingToken, now, note); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecoveryNotActionable, err)
+	}
+	if err := store.Recoveries().Update(ctx, item, expected); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (s *Service) resolveManualAbort(
+	ctx context.Context,
+	store ports.Store,
+	run *execution.Run,
+	item *recovery.Record,
+	note string,
+	now time.Time,
+) (*recovery.Record, error) {
+	if !run.State.Terminal() {
+		if s.aborter == nil {
+			return nil, ErrRecoveryAborterUnavailable
+		}
+		reason := note
+		if reason == "" {
+			reason = "manual recovery " + item.ID + " aborted"
+		}
+		if err := s.aborter.FailRunForManualRecovery(ctx, store, run.ID, reason); err != nil {
+			return nil, err
+		}
+	}
+	expected := item.Revision
+	if err := item.ResolveAbort(now, note); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecoveryNotActionable, err)
+	}
+	if err := store.Recoveries().Update(ctx, item, expected); err != nil {
+		return nil, err
+	}
+	records, err := store.Recoveries().ListByRun(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range records {
+		if other.ID == item.ID || other.Decision != recovery.DecisionManual ||
+			other.Status != recovery.RecordInProgress {
+			continue
+		}
+		expectedOther := other.Revision
+		if err := other.ResolveAbort(now, "run terminated by manual recovery "+item.ID); err != nil {
+			return nil, err
+		}
+		if err := store.Recoveries().Update(ctx, other, expectedOther); err != nil {
+			return nil, err
+		}
+	}
+	return item, nil
+}
+
+func canManualRequeue(
+	run *execution.Run,
+	node *execution.NodeExecution,
+	old *assignment.Assignment,
+	item *recovery.Record,
+) bool {
+	return run.State == execution.RunRunning &&
+		node.State == execution.NodeRunning &&
+		node.FencingToken == old.FencingToken &&
+		old.FencingToken == item.PreviousFencingToken &&
+		old.NodeExecutionID == node.ID &&
+		old.RunID == run.ID &&
+		old.Active() &&
+		node.Attempt < node.MaxAttempts
 }
 
 // HandleCheckpoint 校验授权代际与序号，持久化检查点并生成幂等确认。
@@ -151,6 +447,10 @@ func (s *Service) HandleCheckpoint(ctx context.Context, input CheckpointInput) (
 			return reject(codeCheckpointStale, errorCategoryPermanent, severityWarning,
 				"checkpoint sequence is not newer than the latest accepted checkpoint")
 		}
+		if latest != nil && input.StateVersion < latest.StateVersion {
+			return reject(codeCheckpointVersion, errorCategoryPermanent, severityWarning,
+				"checkpoint state version regressed below the latest accepted checkpoint")
+		}
 
 		item, err := recovery.NewCheckpoint(recovery.NewCheckpointParams{
 			ID:              input.CheckpointID,
@@ -169,6 +469,10 @@ func (s *Service) HandleCheckpoint(ctx context.Context, input CheckpointInput) (
 		})
 		if err != nil {
 			return fmt.Errorf("build checkpoint %s: %w", input.CheckpointID, err)
+		}
+		if err := store.Checkpoints().SupersedeActiveByNodeExecution(
+			ctx, record.NodeExecutionID, item.ID, now); err != nil {
+			return err
 		}
 		if err := store.Checkpoints().Create(ctx, item); err != nil {
 			return err
@@ -230,6 +534,7 @@ type RecoveryResult struct {
 	Status          recovery.RecordStatus
 	RecoveryID      string
 	DecisionID      string
+	CheckpointID    string
 	NewAssignmentID string
 	NewFencingToken int64
 }
@@ -251,6 +556,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			result = RecoveryResult{
 				Decision: existing.Decision, Status: existing.Status,
 				RecoveryID: existing.ID, DecisionID: existing.DecisionID,
+				CheckpointID:    existing.CheckpointID,
 				NewAssignmentID: existing.NewAssignmentID, NewFencingToken: existing.NewFencingToken,
 			}
 			return s.appendRecoveryDecision(ctx, store, existing, now)
@@ -273,6 +579,49 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			return err
 		}
 
+		openManual, err := store.Recoveries().HasOpenManualByNodeExecution(ctx, node.ID)
+		if err != nil {
+			return err
+		}
+
+		checkpointID := input.CheckpointID
+		checkpointIncompatible := ""
+		var checkpoint *recovery.Checkpoint
+		if checkpointID != "" {
+			loaded, err := store.Checkpoints().Get(ctx, checkpointID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					checkpointIncompatible = "referenced checkpoint does not exist"
+				} else {
+					return err
+				}
+			} else {
+				checkpoint = loaded
+			}
+		} else {
+			loaded, err := store.Checkpoints().LatestByNodeExecution(ctx, node.ID)
+			if err != nil && !errors.Is(err, ports.ErrNotFound) {
+				return err
+			}
+			if loaded != nil {
+				checkpoint = loaded
+				checkpointID = loaded.ID
+			}
+		}
+		if checkpoint != nil {
+			if reason := checkpointIncompatibility(checkpoint, record, node, run); reason != "" {
+				checkpointIncompatible = reason
+			}
+		}
+
+		message := input.Message
+		if checkpointIncompatible != "" {
+			if message != "" {
+				message += "; "
+			}
+			message += "checkpoint incompatible: " + checkpointIncompatible
+		}
+
 		decision := recovery.DecisionManual
 		status := recovery.RecordInProgress
 		var (
@@ -285,7 +634,8 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			decision = recovery.DecisionAbort
 			status = recovery.RecordAborted
 			completedAt = &now
-		case safety.AllowsAutomaticReplay() && !input.ForceManual && canAutoRequeue(record, node, run):
+		case safety.AllowsAutomaticReplay() && !input.ForceManual && !openManual &&
+			checkpointIncompatible == "" && canAutoRequeue(record, node, run):
 			available, err := s.dispatcher.HasDispatchCandidate(ctx, store, node.ID, record.ID)
 			if err != nil {
 				return err
@@ -305,17 +655,6 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			}
 		}
 
-		checkpointID := input.CheckpointID
-		if checkpointID == "" {
-			checkpoint, err := store.Checkpoints().LatestByExecution(ctx, record.ExecutionID)
-			if err != nil && !errors.Is(err, ports.ErrNotFound) {
-				return err
-			}
-			if checkpoint != nil {
-				checkpointID = checkpoint.ID
-			}
-		}
-
 		decidedAt := now
 		recoveryID, err := s.ids.New()
 		if err != nil {
@@ -330,7 +669,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 			TenantID: record.TenantID, WorkflowID: record.WorkflowID, RunID: record.RunID,
 			ExecutionID: record.ExecutionID, NodeExecutionID: record.NodeExecutionID,
 			AssignmentID: record.ID, WorkerInstanceID: record.WorkerInstanceID,
-			Reason: input.Reason, Message: input.Message, CheckpointID: checkpointID,
+			Reason: input.Reason, Message: message, CheckpointID: checkpointID,
 			Decision: decision, Status: status, ReplaySafety: safety,
 			PreviousFencingToken: record.FencingToken,
 			NewAssignmentID:      newAssignmentID,
@@ -348,7 +687,7 @@ func (s *Service) HandleRecoveryRequest(ctx context.Context, input RecoveryReque
 		}
 		result = RecoveryResult{
 			Applied: true, Decision: item.Decision, Status: item.Status,
-			RecoveryID: item.ID, DecisionID: item.DecisionID,
+			RecoveryID: item.ID, DecisionID: item.DecisionID, CheckpointID: item.CheckpointID,
 			NewAssignmentID: item.NewAssignmentID, NewFencingToken: item.NewFencingToken,
 		}
 		return nil
@@ -436,16 +775,17 @@ type InventoryInput struct {
 
 // InventoryResult 汇总清单对账结果。
 type InventoryResult struct {
-	Assignments int
-	Missing     int
-	Terminal    int
-	Mismatched  int
-	Requeued    int
-	Manual      int
-	Aborted     int
-	Existing    int
-	Ignored     int
-	Failed      int
+	Assignments  int
+	Acknowledged int
+	Missing      int
+	Terminal     int
+	Mismatched   int
+	Requeued     int
+	Manual       int
+	Aborted      int
+	Existing     int
+	Ignored      int
+	Failed       int
 }
 
 // ReconcileInventory 将 Worker 本地执行清单与活动授权对账：
@@ -472,7 +812,7 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 		inventory[item.AssignmentID] = item
 	}
 
-	var assignments []*assignment.Assignment
+	var assignments, pending []*assignment.Assignment
 	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
 		worker, err := store.Workers().Get(ctx, input.WorkerInstanceID)
 		if err != nil {
@@ -485,14 +825,96 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 			return fmt.Errorf("%w: inventory neotask instance does not match worker", ports.ErrInvalidMessage)
 		}
 		items, err := store.Assignments().ListAcceptedByWorkerInstance(ctx, input.WorkerInstanceID)
+		if err != nil {
+			return err
+		}
 		assignments = items
-		return err
+		pendingItems, err := store.Assignments().ListPendingByWorkerInstance(ctx, input.WorkerInstanceID)
+		if err != nil {
+			return err
+		}
+		pending = pendingItems
+		return nil
 	}); err != nil {
 		return result, fmt.Errorf("load inventory worker %s: %w", input.WorkerInstanceID, err)
 	}
 
 	now := s.clock.Now().UTC()
 	var failures []error
+	for _, record := range pending {
+		if record.DispatchedAt.After(input.ReportedAt) {
+			continue
+		}
+		entry, reported := inventory[record.ID]
+		if !reported {
+			continue
+		}
+		delete(inventory, record.ID)
+		requestID := "inventory-" + record.ID
+		exists, err := s.recoveryExists(ctx, requestID)
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("check recovery for pending assignment %s: %w", record.ID, err))
+			continue
+		}
+		if exists {
+			result.Existing++
+			continue
+		}
+		mismatched := entry.TaskID != record.TaskID || entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken
+		if !mismatched && !terminalInventoryState(entry.State) {
+			applied := false
+			if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+				current, err := store.Assignments().Get(ctx, record.ID)
+				if err != nil {
+					return err
+				}
+				if current.Status != assignment.StatusPending || !current.Active() {
+					return nil
+				}
+				expected := current.Revision
+				if err := current.Accept(now); err != nil {
+					return err
+				}
+				if err := store.Assignments().Update(ctx, current, expected); err != nil {
+					return err
+				}
+				applied = true
+				return nil
+			}); err != nil {
+				result.Failed++
+				failures = append(failures, fmt.Errorf("reconcile pending assignment %s: %w", record.ID, err))
+				continue
+			}
+			if applied {
+				result.Assignments++
+				result.Acknowledged++
+			}
+			continue
+		}
+		result.Assignments++
+		reason := "OTHER"
+		message := "worker inventory reports a pending assignment with mismatched generation"
+		if !mismatched {
+			message = "worker inventory reports a terminal execution for a pending assignment"
+			result.Terminal++
+		} else {
+			result.Mismatched++
+		}
+		recoveryResult, err := s.HandleRecoveryRequest(ctx, RecoveryRequestInput{
+			RequestID: requestID, ExecutionID: record.ExecutionID, TaskID: record.TaskID,
+			NodeExecutionID: record.NodeExecutionID, AssignmentID: record.ID,
+			WorkerInstanceID: input.WorkerInstanceID, Reason: reason, Message: message,
+			ObservedAt: &input.ReportedAt, RequestedAt: now, ForceManual: true,
+		})
+		if err != nil {
+			result.Failed++
+			failures = append(failures, fmt.Errorf("reconcile pending assignment %s: %w", record.ID, err))
+			continue
+		}
+		applyInventoryDecision(&result, recoveryResult.Decision)
+	}
+
 	for _, record := range assignments {
 		if record.DispatchedAt.After(input.ReportedAt) {
 			continue
@@ -513,14 +935,29 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 
 		entry, reported := inventory[record.ID]
 		delete(inventory, record.ID)
+		checkpointCompatible := true
+		if reported && entry.CheckpointID != "" {
+			compatible, err := s.inventoryCheckpointCompatible(ctx, record, entry.CheckpointID)
+			if err != nil {
+				result.Failed++
+				failures = append(failures, fmt.Errorf("check inventory checkpoint for assignment %s: %w", record.ID, err))
+				continue
+			}
+			checkpointCompatible = compatible
+		}
 		reason := "OTHER"
 		message := "assignment missing from worker inventory"
 		forceManual := false
 		switch {
-		case reported && (entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken):
+		case reported && (entry.TaskID != record.TaskID || entry.ExecutionID != record.ExecutionID || entry.FencingToken != record.FencingToken):
 			result.Mismatched++
 			reason = "OTHER"
 			message = "worker inventory reports a mismatched execution generation"
+			forceManual = true
+		case reported && !checkpointCompatible:
+			result.Mismatched++
+			reason = "OTHER"
+			message = "worker inventory reports an incompatible checkpoint reference"
 			forceManual = true
 		case reported && terminalInventoryState(entry.State):
 			result.Terminal++
@@ -544,18 +981,44 @@ func (s *Service) ReconcileInventory(ctx context.Context, input InventoryInput) 
 			failures = append(failures, fmt.Errorf("reconcile inventory assignment %s: %w", record.ID, err))
 			continue
 		}
-		switch recoveryResult.Decision {
-		case recovery.DecisionRequeue:
-			result.Requeued++
-		case recovery.DecisionManual:
-			result.Manual++
-		case recovery.DecisionAbort:
-			result.Aborted++
-		case recovery.DecisionRetry, recovery.DecisionFail:
-		}
+		applyInventoryDecision(&result, recoveryResult.Decision)
 	}
 	result.Ignored = len(inventory)
 	return result, errors.Join(failures...)
+}
+
+func applyInventoryDecision(result *InventoryResult, decision recovery.Decision) {
+	switch decision {
+	case recovery.DecisionRequeue:
+		result.Requeued++
+	case recovery.DecisionManual:
+		result.Manual++
+	case recovery.DecisionAbort:
+		result.Aborted++
+	case recovery.DecisionRetry, recovery.DecisionFail:
+	}
+}
+
+func (s *Service) inventoryCheckpointCompatible(ctx context.Context, record *assignment.Assignment, checkpointID string) (bool, error) {
+	compatible := false
+	if err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		point, err := store.Checkpoints().Get(ctx, checkpointID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		compatible = point.Status == recovery.CheckpointActive &&
+			point.AssignmentID == record.ID &&
+			point.ExecutionID == record.ExecutionID &&
+			point.NodeExecutionID == record.NodeExecutionID &&
+			point.FencingToken == record.FencingToken
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return compatible, nil
 }
 
 func (s *Service) recoveryExists(ctx context.Context, requestID string) (bool, error) {
@@ -683,6 +1146,86 @@ type recoveryDecisionDocument struct {
 	NewAssignmentID string    `json:"new_assignment_id,omitempty"`
 	NewFencingToken int64     `json:"new_fencing_token,omitempty"`
 	DecidedAt       time.Time `json:"decided_at"`
+}
+
+func checkpointIncompatibility(
+	checkpoint *recovery.Checkpoint,
+	record *assignment.Assignment,
+	node *execution.NodeExecution,
+	run *execution.Run,
+) string {
+	switch {
+	case checkpoint.Status != recovery.CheckpointActive:
+		return "checkpoint is not active"
+	case checkpoint.NodeExecutionID != node.ID:
+		return "checkpoint belongs to a different node execution"
+	case checkpoint.RunID != run.ID:
+		return "checkpoint belongs to a different run"
+	case checkpoint.TenantID != record.TenantID || checkpoint.WorkflowID != record.WorkflowID:
+		return "checkpoint scope does not match assignment"
+	case checkpoint.FencingToken > record.FencingToken:
+		return "checkpoint fencing token is newer than current assignment"
+	case checkpoint.Sequence <= 0 || checkpoint.StateVersion < 0:
+		return "checkpoint version metadata is invalid"
+	default:
+		return ""
+	}
+}
+
+// CheckpointReconciliationSummary 汇总检查点生命周期对账结果。
+type CheckpointReconciliationSummary struct {
+	Active  int
+	Expired int
+	Failed  int
+}
+
+// ReconcileCheckpoints 将终态运行的 ACTIVE 检查点标记为 EXPIRED，避免被后续恢复误用。
+func (s *Service) ReconcileCheckpoints(ctx context.Context, limit int) (CheckpointReconciliationSummary, error) {
+	summary := CheckpointReconciliationSummary{}
+	if limit <= 0 {
+		limit = 100
+	}
+	now := s.clock.Now().UTC()
+	err := s.tx.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		items, err := store.Checkpoints().ListActive(ctx, limit)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			node, err := store.Nodes().Get(ctx, item.NodeExecutionID)
+			if err != nil {
+				if errors.Is(err, ports.ErrNotFound) {
+					if expireErr := store.Checkpoints().Expire(ctx, item.ID, now); expireErr != nil {
+						return expireErr
+					}
+					summary.Expired++
+					continue
+				}
+				return err
+			}
+			terminal := node.State.Terminal()
+			if !terminal {
+				run, err := store.Runs().GetByID(ctx, node.RunID)
+				if err != nil {
+					return err
+				}
+				terminal = run.State.Terminal()
+			}
+			if terminal {
+				if err := store.Checkpoints().Expire(ctx, item.ID, now); err != nil {
+					return err
+				}
+				summary.Expired++
+				continue
+			}
+			summary.Active++
+		}
+		return nil
+	})
+	if err != nil {
+		return CheckpointReconciliationSummary{}, fmt.Errorf("reconcile checkpoints: %w", err)
+	}
+	return summary, nil
 }
 
 func (s *Service) appendRecoveryDecision(ctx context.Context, store ports.Store, item *recovery.Record, now time.Time) error {

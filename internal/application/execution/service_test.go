@@ -21,6 +21,7 @@ import (
 	"github.com/neopen/neoflow/internal/domain/assignment"
 	controldomain "github.com/neopen/neoflow/internal/domain/control"
 	"github.com/neopen/neoflow/internal/domain/execution"
+	domainrecovery "github.com/neopen/neoflow/internal/domain/recovery"
 	"github.com/neopen/neoflow/internal/domain/registry"
 	"github.com/neopen/neoflow/internal/domain/sandbox"
 	"github.com/neopen/neoflow/internal/domain/workflow"
@@ -89,6 +90,7 @@ func newExecutionFixture(t *testing.T) *fixture {
 			"agent_version": "1.0.0",
 			"advertisement_version": 1,
 			"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],
+			"replay_safety": "SAFE",
 			"reported_at": "2026-12-03T00:00:00Z"
 		}]`),
 		RegisteredAt: now, ExpiresAt: now.Add(time.Hour), Now: now,
@@ -523,6 +525,150 @@ func TestExpireStaleLeaseRequeuesRetryableNode(t *testing.T) {
 	}
 }
 
+func TestExpireStaleLeaseKeepsNodeForOpenManualRecovery(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		nodes, err := store.Nodes().ListByRun(ctx, fx.run.Run.ID)
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes {
+			if node.NodeID != "a" {
+				continue
+			}
+			expected := node.Revision
+			node.MaxAttempts = 2
+			return store.Nodes().Update(ctx, node, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("set max attempts: %v", err)
+	}
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	now := time.Now().UTC()
+	manual, err := domainrecovery.NewRecord(domainrecovery.NewRecordParams{
+		ID: "recovery-manual", RequestID: "request-manual", DecisionID: "decision-manual",
+		TenantID: "tenant-1", WorkflowID: fx.workflowID, RunID: fx.run.Run.ID,
+		ExecutionID: taskA.ExecutionID, NodeExecutionID: taskA.NodeExecutionID,
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Reason: "LEASE_EXPIRED", Message: "manual review required",
+		Decision: domainrecovery.DecisionManual, Status: domainrecovery.RecordInProgress,
+		ReplaySafety: registry.ReplaySafe, PreviousFencingToken: taskA.FencingToken,
+		CreatedAt: now, DecidedAt: &now,
+	})
+	if err != nil {
+		t.Fatalf("NewRecord() error = %v", err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		return store.Recoveries().Create(ctx, manual)
+	}); err != nil {
+		t.Fatalf("create manual recovery: %v", err)
+	}
+	expireAcceptedLease(t, fx, taskA.ID)
+
+	expired, err := fx.service.ExpireStaleLeases(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpireStaleLeases() = %d, %v", expired, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Run.State != execution.RunRunning || view.Nodes[0].State != execution.NodeRunning {
+		t.Fatalf("run/node = %s/%s, want RUNNING/RUNNING", view.Run.State, view.Nodes[0].State)
+	}
+	var status assignment.Status
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		record, err := store.Assignments().Get(ctx, taskA.ID)
+		if err != nil {
+			return err
+		}
+		status = record.Status
+		return nil
+	}); err != nil {
+		t.Fatalf("load assignment: %v", err)
+	}
+	if status != assignment.StatusExpired {
+		t.Fatalf("assignment status = %s, want EXPIRED", status)
+	}
+}
+
+func TestExpireStaleLeaseDoesNotReplayUnsafeAgent(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		nodes, err := store.Nodes().ListByRun(ctx, fx.run.Run.ID)
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes {
+			if node.NodeID != "a" {
+				continue
+			}
+			expected := node.Revision
+			node.MaxAttempts = 2
+			return store.Nodes().Update(ctx, node, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("set max attempts: %v", err)
+	}
+	if _, err := fx.scheduler.DispatchOnce(ctx); err != nil {
+		t.Fatalf("DispatchOnce() error = %v", err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || !applied {
+		t.Fatalf("HandleAcknowledgement() = %v, %v", applied, err)
+	}
+	if err := fx.store.WithinTx(ctx, func(ctx context.Context, store ports.Store) error {
+		worker, err := store.Workers().Get(ctx, taskA.WorkerInstanceID)
+		if err != nil {
+			return err
+		}
+		expected := worker.Revision
+		worker.Advertisements = json.RawMessage(`[{
+			"advertisement_id": "ad-1",
+			"worker_id": "worker-1",
+			"worker_instance_id": "worker-instance-1",
+			"agent_id": "agent-noop",
+			"agent_version": "1.0.0",
+			"advertisement_version": 2,
+			"capabilities": [{"capability_type": "noop", "capability_version": "1.0.0"}],
+			"replay_safety": "UNSAFE",
+			"reported_at": "2026-12-03T00:00:00Z"
+		}]`)
+		return store.Workers().Update(ctx, worker, expected)
+	}); err != nil {
+		t.Fatalf("update worker advertisement: %v", err)
+	}
+	expireAcceptedLease(t, fx, taskA.ID)
+
+	expired, err := fx.service.ExpireStaleLeases(ctx, 10)
+	if err != nil || expired != 1 {
+		t.Fatalf("ExpireStaleLeases() = %d, %v", expired, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("serviceView() error = %v", err)
+	}
+	if view.Run.State != execution.RunFailed || view.Nodes[0].State != execution.NodeFailed {
+		t.Fatalf("run/node = %s/%s, want FAILED/FAILED", view.Run.State, view.Nodes[0].State)
+	}
+}
+
 func TestExpireStaleLeaseFailsRunWhenAttemptsExhausted(t *testing.T) {
 	fx := newExecutionFixture(t)
 	ctx := context.Background()
@@ -699,7 +845,7 @@ func TestCancelRunDispatchesControlRequest(t *testing.T) {
 	if payload.ControlID == "" || payload.ControlID != control.ID {
 		t.Fatalf("control id = %q, message id = %q", payload.ControlID, control.ID)
 	}
-	if payload.ContractVersion != "0.3.0" || payload.CommandType != "CANCEL" {
+	if payload.ContractVersion != "0.4.0" || payload.CommandType != "CANCEL" {
 		t.Fatalf("control payload = %+v", payload)
 	}
 	if payload.AssignmentID != taskA.ID || payload.FencingToken != taskA.FencingToken {
@@ -1230,5 +1376,36 @@ func TestFailedResultFailsRun(t *testing.T) {
 	}
 	if status != workflow.StatusFailed {
 		t.Fatalf("workflow status = %s", status)
+	}
+}
+
+func TestResultBeforeAcknowledgementAcceptWithinDeadline(t *testing.T) {
+	fx := newExecutionFixture(t)
+	ctx := context.Background()
+	if assigned, err := fx.scheduler.DispatchOnce(ctx); err != nil || assigned != 1 {
+		t.Fatalf("DispatchOnce() = %d, %v", assigned, err)
+	}
+	taskA := fx.activeAssignment(t, "a")
+	if taskA.Status != assignment.StatusPending {
+		t.Fatalf("assignment status = %s, want PENDING", taskA.Status)
+	}
+	applied, err := fx.service.HandleResult(ctx, ResultInput{
+		ExecutionID: taskA.ExecutionID, TaskID: taskA.TaskID, ResultStatus: string(execution.NodeSucceeded),
+	})
+	if err != nil || !applied {
+		t.Fatalf("HandleResult() = %v, %v", applied, err)
+	}
+	if applied, err := fx.service.HandleAcknowledgement(ctx, AcknowledgementInput{
+		AssignmentID: taskA.ID, WorkerInstanceID: taskA.WorkerInstanceID,
+		Status: string(assignment.StatusAccepted), FencingToken: taskA.FencingToken,
+	}); err != nil || applied {
+		t.Fatalf("late acknowledgement = %v, %v", applied, err)
+	}
+	view, err := fx.serviceView(t)
+	if err != nil {
+		t.Fatalf("GetRun() error = %v", err)
+	}
+	if view.Nodes[0].State != execution.NodeSucceeded || view.Nodes[1].State != execution.NodeReady {
+		t.Fatalf("unexpected nodes: %+v, %+v", view.Nodes[0], view.Nodes[1])
 	}
 }

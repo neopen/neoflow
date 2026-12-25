@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/neopen/neoflow/internal/application/ports"
+	recoveryapp "github.com/neopen/neoflow/internal/application/recovery"
 	workflowapp "github.com/neopen/neoflow/internal/application/workflow"
 	"github.com/neopen/neoflow/internal/definition"
 	"github.com/neopen/neoflow/internal/domain/dag"
@@ -276,6 +277,24 @@ func writeWorkflowError(w http.ResponseWriter, r *http.Request, logger *slog.Log
 		return
 	case errors.Is(err, workflowapp.ErrDefinitionNameMismatch):
 		httpx.WriteError(w, http.StatusUnprocessableEntity, "definition_name_mismatch", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryInvalidInput):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryNotManual):
+		httpx.WriteError(w, http.StatusConflict, "recovery_not_manual", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryClosed):
+		httpx.WriteError(w, http.StatusConflict, "recovery_conflict", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryNotActionable):
+		httpx.WriteError(w, http.StatusConflict, "recovery_not_actionable", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryCheckpointIncompatible):
+		httpx.WriteError(w, http.StatusConflict, "recovery_checkpoint_incompatible", err.Error())
+		return
+	case errors.Is(err, recoveryapp.ErrRecoveryNoCandidate):
+		httpx.WriteError(w, http.StatusConflict, "recovery_no_candidate", err.Error())
 		return
 	}
 

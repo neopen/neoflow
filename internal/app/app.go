@@ -132,6 +132,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 				pool.Close()
 				return nil, err
 			}
+			recoveryService = recoveryService.WithRunAborter(executionService)
 			checkers = append(checkers, checker)
 			logger.Info("redis transport enabled",
 				"prefix", cfg.Transport.Redis.Prefix,
@@ -158,6 +159,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		workflowAPI = workflows
 		runAPI = workflows
 	}
+	var recoveryAPI api.RecoveryService
+	if recoveryService != nil {
+		recoveryAPI = recoveryService
+	}
 
 	server := &http.Server{
 		Addr: cfg.Server.Addr,
@@ -168,6 +173,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			ContractCount: registry.SchemaCount(),
 			Workflows:     workflowAPI,
 			Runs:          runAPI,
+			Recoveries:    recoveryAPI,
 			ResolveTenant: api.HeaderTenantResolver(api.TenantHeader),
 			Metrics:       metricsRegistry,
 		}),
@@ -351,6 +357,9 @@ func (a *App) Run(ctx context.Context) error {
 		go a.runControlExpiry(runCtx)
 		go a.runWorkerExpiry(runCtx)
 	}
+	if a.recovery != nil {
+		go a.runCheckpointReconciliation(runCtx)
+	}
 	if a.publisher != nil {
 		go a.runPublisher(runCtx)
 	}
@@ -508,6 +517,27 @@ func (a *App) runWorkerExpiry(ctx context.Context) {
 					"manual", summary.Manual,
 					"aborted", summary.Aborted,
 					"failed", summary.Failed)
+			}
+		}
+	}
+}
+
+func (a *App) runCheckpointReconciliation(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			summary, err := a.recovery.ReconcileCheckpoints(ctx, 100)
+			if err != nil {
+				a.logger.Warn("checkpoint reconciliation failed", "error", err)
+				continue
+			}
+			if summary.Expired > 0 {
+				a.logger.Warn("terminal checkpoints expired",
+					"expired", summary.Expired, "active", summary.Active)
 			}
 		}
 	}
