@@ -7,11 +7,12 @@
 - Go 1.26 或更高版本（以 `go.mod` 为准）。
 - PostgreSQL 17（可选，用于持久化相关验证）。
 
-Shared Contracts `v0.4.0` 已内嵌到 `internal/contracts/bundle`，默认无需克隆外部契约仓库。只有调试外部契约时才设置 `NEOFLOW_CONTRACTS_DIR`；更新内嵌契约请使用 `python scripts/sync_contracts_bundle.py`（`--version`、`--archive`、`--check`）。
+Shared Contracts `v0.4.0` 不再提交到本仓库：`make build`、`make test`、Docker 镜像与 GoReleaser 发布包会通过 `go run ./cmd/contractsync` 从 [版本化契约站点](https://contracts.helpenx.com/) 拉取并校验归档，写入已忽略的 `internal/contracts/bundle` 后内嵌进产物。源码直接 `go run` 或未内嵌契约的二进制会在运行时从同一站点拉取固定版本到本地缓存；只有调试外部契约时才设置 `NEOFLOW_CONTRACTS_DIR`。手动刷新内嵌契约使用 `make contracts`，或 `go run ./cmd/contractsync --version 0.4.0 --archive path/to/archive.zip`（离线归档）。
 
 ## 常用命令
 
 ```bash
+make contracts  # 拉取并校验内嵌契约包（缺失或版本不匹配时）
 make fmt        # gofmt
 make vet        # go vet
 make test       # go test ./...
@@ -58,13 +59,14 @@ AC: ...
 | `DOCKERHUB_USERNAME` | Actions secret | Docker Hub 登录用户名；需对 `neotems` 组织具备推送权限 |
 | `DOCKERHUB_TOKEN` | Actions secret | Docker Hub Access Token（需具备 `neotems` 组织的推送权限） |
 
-`SHARED_CONTRACTS_TOKEN` 不再需要：CI 直接下载公开的 Community 契约 Release（并校验内嵌契约包是否一致），无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。镜像发布同时推送 GHCR 与 Docker Hub 固定组织 `neotems`（`docker.io/neotems/neoflow`），缺少 Docker Hub 凭据或无推送权限会使 `Publish Image` 失败。
+`SHARED_CONTRACTS_TOKEN` 不再需要：CI 与发布构建通过 `go run ./cmd/contractsync` 从公开的版本化契约站点 `https://contracts.helpenx.com` 拉取并校验归档，无需私有读取权限。`RELEASE_PLEASE_TOKEN` 需对 NeoFlow 具备 Contents 与 Pull requests 写入权限。镜像发布同时推送 GHCR 与 Docker Hub 固定组织 `neotems`（`docker.io/neotems/neoflow`），缺少 Docker Hub 凭据或无推送权限会使 `Publish Image` 失败。
 
 ## 契约变更流程
 
-1. 契约由维护者在权威源仓库提交 Schema/Spec 变更并升级版本；公开仓由 CI 生成，不接受直接修改。
-2. 更新本文档与 NeoFlow 的映射代码。
-3. 不得在 NeoFlow 内私自扩展跨服务字段。
+1. 契约由维护者在权威源仓库提交 Schema/Spec 变更并升级版本；公开仓与 `https://contracts.helpenx.com` 由 CI 发布，不接受直接修改。
+2. 同步更新 NeoFlow 固定的契约版本（`internal/config/config.go`、`internal/contracts/bundle.go`、`Makefile`、`Dockerfile`、`.goreleaser.yaml`、CI 工作流）与映射代码。
+3. 运行 `make contracts`、`go test ./...`，并确认 `make build` 产出的二进制内嵌新契约。
+4. 不得在 NeoFlow 内私自扩展跨服务字段。
 
 ## Pull Request
 

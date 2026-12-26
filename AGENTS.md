@@ -82,6 +82,10 @@ HelpenX 由以下部分组成：
 
 `helpenx-shared-contracts`
 
+公开版本化分发站点：
+
+`https://contracts.helpenx.com/`（固定版本路径 `/v0.4.0/`）
+
 当前开发基线：
 
 `0.4.0`

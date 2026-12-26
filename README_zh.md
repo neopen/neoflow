@@ -257,7 +257,7 @@ timeline
 - **PostgreSQL 17** 用于工作流持久化（仅做校验时可省略）
 - **Redis 7** 用于传输适配器（可选）
 
-[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) 已内嵌进二进制，无需克隆契约仓库或准备同级目录。
+[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) 不再提交到仓库：打包（`make build`、Docker 镜像、GoReleaser 发布包）会从版本化站点拉取并校验后内嵌进产物；源码直接 `go run` 或未内嵌契约的二进制会在运行时拉取固定版本到本地缓存，无需克隆契约仓库或准备同级目录。
 
 ### Docker 安装
 
@@ -292,6 +292,8 @@ make run
 ```bash
 export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
 ```
+
+如需为本地构建预生成内嵌契约包，可运行 `make contracts`（或 `go run ./cmd/contractsync --version 0.4.0`）；生成目录已加入 `.gitignore`。
 
 容器一键启动（从公开的 Docker Hub 或 GHCR 拉取镜像，无需克隆契约仓库）：
 
@@ -404,8 +406,11 @@ curl -X POST http://localhost:8080/v1/workflows \
 | `NEOFLOW_DB_DSN` | 空 | PostgreSQL DSN；为空时禁用数据库相关能力 |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | 连接池大小（1–1000） |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | 建立连接超时 |
-| `NEOFLOW_CONTRACTS_DIR` | 空 | 可选的外部 Shared Contracts Schema 根目录；为空时使用内嵌 `v0.4.0` 契约 |
+| `NEOFLOW_CONTRACTS_DIR` | 空 | 可选的外部 Shared Contracts Schema 根目录；设置后覆盖内嵌与站点拉取 |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | `profiles/` 下的消费者画像；置空时加载全部 Schema |
+| `NEOFLOW_CONTRACTS_BASE_URL` | `https://contracts.helpenx.com` | 版本化契约站点地址；用于构建拉取与运行期缓存拉取 |
+| `NEOFLOW_CONTRACTS_VERSION` | `0.4.0` | 固定契约版本；不跟随 `latest` |
+| `NEOFLOW_CONTRACTS_CACHE_DIR` | 系统用户缓存目录 | 运行期拉取缓存根目录；最终目录为 `<cache>/v<version>` |
 | `NEOFLOW_REDIS_URL` | 空 | Redis Streams 地址；启用时要求数据库 DSN |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream 键前缀 |
 | `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | 消费组 |
@@ -420,6 +425,7 @@ curl -X POST http://localhost:8080/v1/workflows \
 ## 目录结构
 
 ```text
+cmd/contractsync/                  构建期契约同步工具
 cmd/neoflow/                       进程入口与 CLI
 configs/                           配置示例
 internal/app/                      依赖装配与生命周期
@@ -448,6 +454,7 @@ docs/                              版本兼容矩阵与内部演进文档（公
 ## 开发
 
 ```bash
+make contracts    # 从版本化站点拉取并校验内嵌契约包
 make build        # 构建带版本信息的 bin/neoflow
 make test         # 单元测试
 make test-race    # 竞态检测（需要 CGO 工具链）
@@ -466,7 +473,7 @@ go test -count=1 ./...
 
 - PostgreSQL 测试覆盖迁移、仓储、事务 Outbox 与重启恢复。
 - Redis 测试覆盖发布/订阅、ACK 与死信路由。
-- 契约测试默认加载内嵌的 Shared Contracts 契约包；设置 `NEOFLOW_CONTRACTS_DIR` 时额外校验外部契约目录。
+- 契约测试默认加载构建时内嵌的 Shared Contracts 契约包；源码未生成内嵌包时从版本化站点拉取并缓存，设置 `NEOFLOW_CONTRACTS_DIR` 时校验外部契约目录。
 
 ---
 

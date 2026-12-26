@@ -255,7 +255,7 @@ timeline
 - **PostgreSQL 17** for workflow storage (optional for validation-only usage)
 - **Redis 7** for the transport adapter (optional)
 
-[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) is embedded in the binary; no contracts checkout or sibling directory is required.
+[Shared Contracts `v0.4.0`](https://contracts.helpenx.com/) is no longer committed to this repository: builds (`make build`, Docker images, GoReleaser artifacts) fetch, verify, and embed the pinned bundle from the versioned site, while source runs or binaries without an embedded bundle fetch the pinned version into a local cache at startup. No contracts checkout or sibling directory is required.
 
 ### Install from Docker
 
@@ -290,6 +290,8 @@ Use a custom contracts directory only when overriding the built-in bundle:
 ```bash
 export NEOFLOW_CONTRACTS_DIR=/path/to/helpenx-community-contracts/schemas
 ```
+
+To pre-generate the embedded contracts bundle locally, run `make contracts` (or `go run ./cmd/contractsync --version 0.4.0`); generated files are gitignored.
 
 One-command container startup (pulls the public image from Docker Hub or GHCR; no contracts checkout required):
 
@@ -403,8 +405,11 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 | `NEOFLOW_DB_DSN` | empty | PostgreSQL DSN; database features are disabled when empty |
 | `NEOFLOW_DB_MAX_CONNS` | `10` | Connection pool size (1–1000) |
 | `NEOFLOW_DB_CONNECT_TIMEOUT` | `5s` | Initial connection timeout |
-| `NEOFLOW_CONTRACTS_DIR` | empty | Optional external Shared Contracts schema root; empty uses the embedded `v0.4.0` bundle |
+| `NEOFLOW_CONTRACTS_DIR` | empty | Optional external Shared Contracts schema root; overrides the embedded and fetched bundle |
 | `NEOFLOW_CONTRACTS_PROFILE` | `neoflow` | Consumer profile under `profiles/`; empty loads every schema |
+| `NEOFLOW_CONTRACTS_BASE_URL` | `https://contracts.helpenx.com` | Versioned contracts site used by build-time sync and runtime cache fetch |
+| `NEOFLOW_CONTRACTS_VERSION` | `0.4.0` | Pinned contracts version; never tracks `latest` |
+| `NEOFLOW_CONTRACTS_CACHE_DIR` | OS user cache | Root for runtime-fetched contracts; final directory is `<cache>/v<version>` |
 | `NEOFLOW_REDIS_URL` | empty | Redis Streams URL; requires a database DSN when set |
 | `NEOFLOW_REDIS_PREFIX` | `neoflow` | Stream key prefix |
 | `NEOFLOW_REDIS_CONSUMER_GROUP` | `neoflow` | Consumer group |
@@ -422,6 +427,7 @@ Configuration precedence: built-in defaults < YAML file < environment variables.
 ## Development
 
 ```bash
+make contracts    # fetch and verify the embedded contracts bundle
 make build        # build bin/neoflow with version metadata
 make test         # unit tests
 make test-race    # race detector (requires a CGO toolchain)
@@ -440,7 +446,7 @@ go test -count=1 ./...
 
 - PostgreSQL tests cover migrations, repositories, transactional outbox, and restart recovery.
 - Redis tests cover publish/subscribe, ACK, and dead-letter routing.
-- Contract tests load the embedded Shared Contracts bundle by default; set `NEOFLOW_CONTRACTS_DIR` to verify against an external contracts checkout.
+- Contract tests load the build-time embedded Shared Contracts bundle by default; source builds without a generated bundle fetch and cache the pinned version from the versioned site, and `NEOFLOW_CONTRACTS_DIR` verifies against an external checkout.
 
 ---
 
