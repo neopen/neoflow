@@ -46,22 +46,33 @@ type contractProfile struct {
 
 // LoadRegistry 递归加载目录下的 *.schema.json，并按各自 $id 注册后统一编译。
 // 使用 $id 注册是为了让相对 $ref 在无网络环境下也能解析。
-// dir 为空时加载二进制内嵌的契约。
+// dir 为空时加载二进制内嵌的契约；源码构建未生成内嵌契约时从版本化站点拉取并缓存。
 func LoadRegistry(dir string) (*Registry, error) {
 	return LoadRegistryWithProfile(dir, "")
 }
 
 // LoadRegistryWithProfile 只加载指定消费方画像列出的 Schema。
-// dir 为空时加载内置契约；profile 为空时加载目录下全部 Schema。
+// dir 为空时加载内置契约；源码构建未生成内嵌契约时从版本化站点拉取并缓存。profile 为空时加载目录下全部 Schema。
 func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
-	if strings.TrimSpace(dir) == "" {
+	return LoadRegistryWithOptions(LoadOptions{Dir: dir, Profile: profile})
+}
+
+// LoadRegistryWithOptions 按指定来源加载契约：显式目录 > 内嵌契约 > 版本化站点缓存。
+func LoadRegistryWithOptions(opts LoadOptions) (*Registry, error) {
+	if dir := strings.TrimSpace(opts.Dir); dir != "" {
+		return loadRegistryFromDir(dir, opts.Profile)
+	}
+	if hasEmbeddedBundle() {
 		rootFS, err := fs.Sub(embeddedBundle, embeddedBundleRoot)
 		if err != nil {
 			return nil, fmt.Errorf("open embedded contracts: %w", err)
 		}
-		return loadRegistry(rootFS, schemaRoot, profile, embeddedSource)
+		return loadRegistry(rootFS, schemaRoot, opts.Profile, embeddedSource)
 	}
+	return loadRemoteCachedRegistry(opts)
+}
 
+func loadRegistryFromDir(dir, profile string) (*Registry, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve contracts dir: %w", err)
@@ -74,6 +85,117 @@ func LoadRegistryWithProfile(dir, profile string) (*Registry, error) {
 		return nil, fmt.Errorf("contracts dir %q is not a directory", absDir)
 	}
 	return loadRegistry(os.DirFS(filepath.Dir(absDir)), filepath.Base(absDir), profile, absDir)
+}
+
+func hasEmbeddedBundle() bool {
+	found := false
+	_ = fs.WalkDir(embeddedBundle, path.Join(embeddedBundleRoot, schemaRoot), func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".schema.json") {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func loadRemoteCachedRegistry(opts LoadOptions) (*Registry, error) {
+	baseURL := strings.TrimSpace(opts.BaseURL)
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
+	version := normalizeVersion(opts.Version)
+	if version == "" {
+		version = DefaultVersion
+	}
+	cacheDir := contractsCacheDir(opts.CacheDir, version)
+	if registry, err := loadCachedRegistry(cacheDir, opts.Profile, version); err == nil {
+		return registry, nil
+	}
+
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bundle, err := FetchBundle(ctx, FetchOptions{
+		BaseURL:    baseURL,
+		Version:    version,
+		HTTPClient: opts.HTTPClient,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load contracts from %s (cache %s): %w", baseURL, cacheDir, err)
+	}
+	if err := storeCachedBundle(cacheDir, version, bundle); err != nil {
+		return nil, err
+	}
+	registry, err := loadCachedRegistry(cacheDir, opts.Profile, version)
+	if err != nil {
+		return nil, err
+	}
+	return registry, nil
+}
+
+func contractsCacheDir(root, version string) string {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			root = filepath.Join(dir, "neoflow", "contracts")
+		} else {
+			root = filepath.Join(os.TempDir(), "neoflow-contracts")
+		}
+	}
+	return filepath.Join(root, "v"+version)
+}
+
+func loadCachedRegistry(cacheDir, profile, version string) (*Registry, error) {
+	markerBytes, err := os.ReadFile(filepath.Join(cacheDir, cacheMarkerName)) //nolint:gosec // Fixed cache marker name under the configured cache directory.
+	if err != nil {
+		return nil, err
+	}
+	var marker cacheMarker
+	if err := json.Unmarshal(markerBytes, &marker); err != nil {
+		return nil, fmt.Errorf("decode contracts cache marker: %w", err)
+	}
+	if normalizeVersion(marker.Version) != version {
+		return nil, fmt.Errorf("contracts cache version %q does not match %q", marker.Version, version)
+	}
+	return loadRegistry(os.DirFS(cacheDir), schemaRoot, profile, "cache:"+cacheDir)
+}
+
+func storeCachedBundle(cacheDir, version string, bundle *Bundle) error {
+	parent := filepath.Dir(cacheDir)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return fmt.Errorf("create contracts cache dir: %w", err)
+	}
+	tempDir, err := os.MkdirTemp(parent, ".v"+version+"-")
+	if err != nil {
+		return fmt.Errorf("create contracts cache temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tempDir) }()
+	if err := writeBundleFiles(tempDir, bundle.Files); err != nil {
+		return err
+	}
+	marker, err := json.Marshal(cacheMarker{
+		Version:       version,
+		ArchiveURL:    bundle.ArchiveURL,
+		ArchiveSHA256: bundle.ArchiveSHA256,
+	})
+	if err != nil {
+		return fmt.Errorf("encode contracts cache marker: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, cacheMarkerName), append(marker, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write contracts cache marker: %w", err)
+	}
+	if err := os.RemoveAll(cacheDir); err != nil {
+		return fmt.Errorf("replace contracts cache dir: %w", err)
+	}
+	if err := os.Rename(tempDir, cacheDir); err != nil {
+		return fmt.Errorf("store contracts cache dir: %w", err)
+	}
+	return nil
 }
 
 func loadRegistry(rootFS fs.FS, schemaDir, profile, source string) (*Registry, error) {

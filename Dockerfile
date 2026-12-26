@@ -15,6 +15,14 @@ COPY . .
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
+ARG CONTRACTS_VERSION=0.4.0
+ARG CONTRACTS_BASE_URL=https://contracts.helpenx.com
+
+# 镜像内嵌契约：源码未预生成时从版本化站点拉取并校验。
+RUN go run ./cmd/contractsync \
+    --version "${CONTRACTS_VERSION}" \
+    --base-url "${CONTRACTS_BASE_URL}" \
+    --if-missing
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags "-s -w \

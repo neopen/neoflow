@@ -10,13 +10,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
+
+const (
+	defaultContractsBaseURL = "https://contracts.helpenx.com"
+	defaultContractsVersion = "0.4.0"
+)
+
+var contractVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // Duration 让 YAML 使用与 Env 一致的 Go duration 字符串（如 10s）。
 type Duration time.Duration
@@ -70,10 +79,13 @@ type DatabaseConfig struct {
 	ConnectTimeout Duration `yaml:"connect_timeout"`
 }
 
-// ContractConfig 指定 Shared Contracts Schema 目录与消费方画像。
+// ContractConfig 指定 Shared Contracts Schema 来源与消费方画像。
 type ContractConfig struct {
-	Dir     string `yaml:"dir"`
-	Profile string `yaml:"profile"`
+	Dir      string `yaml:"dir"`
+	Profile  string `yaml:"profile"`
+	BaseURL  string `yaml:"base_url"`
+	Version  string `yaml:"version"`
+	CacheDir string `yaml:"cache_dir"`
 }
 
 // TransportConfig 选择跨服务消息传输适配器；当前仅实现 Redis Streams。
@@ -116,8 +128,11 @@ func Defaults() Config {
 			ConnectTimeout: Duration(5 * time.Second),
 		},
 		Contracts: ContractConfig{
-			Dir:     "",
-			Profile: "neoflow",
+			Dir:      "",
+			Profile:  "neoflow",
+			BaseURL:  defaultContractsBaseURL,
+			Version:  defaultContractsVersion,
+			CacheDir: "",
 		},
 		Transport: TransportConfig{Redis: RedisConfig{
 			Prefix:        "neoflow",
@@ -178,6 +193,9 @@ func applyEnv(cfg *Config, lookup func(string) (string, bool)) error {
 	setString("NEOFLOW_DB_DSN", &cfg.Database.DSN)
 	setString("NEOFLOW_CONTRACTS_DIR", &cfg.Contracts.Dir)
 	setString("NEOFLOW_CONTRACTS_PROFILE", &cfg.Contracts.Profile)
+	setString("NEOFLOW_CONTRACTS_BASE_URL", &cfg.Contracts.BaseURL)
+	setString("NEOFLOW_CONTRACTS_VERSION", &cfg.Contracts.Version)
+	setString("NEOFLOW_CONTRACTS_CACHE_DIR", &cfg.Contracts.CacheDir)
 
 	if raw := lookupValue(lookup, "NEOFLOW_SHUTDOWN_TIMEOUT"); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -290,8 +308,24 @@ func (c Config) validate() error {
 	if c.Contracts.Profile != "" && !validContractProfile(c.Contracts.Profile) {
 		return fmt.Errorf("contracts.profile must contain only lowercase letters, digits, and hyphens")
 	}
+	if err := c.validateContracts(); err != nil {
+		return err
+	}
 	if err := c.validateRedis(); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c Config) validateContracts() error {
+	baseURL := strings.TrimSpace(c.Contracts.BaseURL)
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("contracts.base_url must be a valid http(s) URL")
+	}
+	version := strings.TrimSpace(c.Contracts.Version)
+	if !contractVersionPattern.MatchString(version) {
+		return fmt.Errorf("contracts.version must be a semantic version such as 0.4.0")
 	}
 	return nil
 }

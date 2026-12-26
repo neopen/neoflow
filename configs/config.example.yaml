@@ -18,10 +18,15 @@ database:
   connect_timeout: 5s
 
 contracts:
-  # 留空时使用二进制内嵌的 Shared Contracts；设置后从外部目录覆盖。
+  # 留空时优先使用二进制内嵌契约；未内嵌时按 base_url/version 从站点拉取并缓存。
+  # 设置后从外部目录覆盖。
   dir: ""
   # 消费者画像；置空时加载目录下全部 Schema。
   profile: neoflow
+  base_url: https://contracts.helpenx.com
+  version: 0.4.0
+  # 留空时使用系统用户缓存目录（<cache>/neoflow/contracts/v<version>）。
+  cache_dir: ""
 
 transport:
   redis:

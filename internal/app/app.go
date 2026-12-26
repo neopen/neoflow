@@ -69,7 +69,14 @@ type subscription struct {
 
 // New 加载契约、建立可选数据库连接并装配 HTTP 服务。
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
-	registry, err := contracts.LoadRegistryWithProfile(cfg.Contracts.Dir, cfg.Contracts.Profile)
+	registry, err := contracts.LoadRegistryWithOptions(contracts.LoadOptions{
+		Dir:      cfg.Contracts.Dir,
+		Profile:  cfg.Contracts.Profile,
+		BaseURL:  cfg.Contracts.BaseURL,
+		Version:  cfg.Contracts.Version,
+		CacheDir: cfg.Contracts.CacheDir,
+		Context:  ctx,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("load shared contracts: %w", err)
 	}

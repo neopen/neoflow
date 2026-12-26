@@ -116,6 +116,9 @@ func TestLoadRegistryRequiresSchemaFiles(t *testing.T) {
 }
 
 func TestLoadEmbeddedRegistryUsesNeoFlowProfile(t *testing.T) {
+	if !hasEmbeddedBundle() {
+		t.Skip("embedded bundle is not generated; run go run ./cmd/contractsync")
+	}
 	registry, err := LoadRegistryWithProfile("", "neoflow")
 	if err != nil {
 		t.Fatalf("LoadRegistryWithProfile() error = %v", err)
@@ -132,6 +135,9 @@ func TestLoadEmbeddedRegistryUsesNeoFlowProfile(t *testing.T) {
 }
 
 func TestEmbeddedBundleMatchesExternalContracts(t *testing.T) {
+	if !hasEmbeddedBundle() {
+		t.Skip("embedded bundle is not generated; run go run ./cmd/contractsync")
+	}
 	dir := os.Getenv("NEOFLOW_CONTRACTS_DIR")
 	if dir == "" {
 		t.Skip("NEOFLOW_CONTRACTS_DIR is not set")

@@ -21,6 +21,7 @@ concurrency:
 
 env:
   CONTRACTS_VERSION: "0.4.0"
+  CONTRACTS_BASE_URL: "https://contracts.helpenx.com"
   # Pinned NeoTask 2.0 commit on releases/release_2.x.
   NEOTASK_REF: "2c21a7fd020928d0f0a0b2a6d4178723d40a9767"
   # NeoTask 1.x standalone baseline for the compatibility matrix (NF-252).
@@ -51,15 +52,19 @@ jobs:
           ref: ${{ env.NEOTASK_1X_REF }}
           path: neotask-1x
 
-      - name: Download pinned community contracts
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: neoflow/go.mod
+          cache-dependency-path: neoflow/go.sum
+
+      - name: Fetch pinned community contracts
+        working-directory: neoflow
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
-          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
-          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
-          sha256sum -c SHA256SUMS
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
+          go run ./cmd/contractsync \
+            --version "${CONTRACTS_VERSION}" \
+            --base-url "${CONTRACTS_BASE_URL}" \
+            --output "$GITHUB_WORKSPACE/helpenx-community-contracts"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -70,12 +75,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install aiosqlite croniter redis jsonschema
-
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: neoflow/go.mod
-          cache-dependency-path: neoflow/go.sum
 
       - name: Run version compatibility gate
         run: |
@@ -133,21 +132,19 @@ jobs:
           ref: ${{ inputs.neotask_ref || env.NEOTASK_REF }}
           path: neotask
 
-      - name: Download pinned community contracts
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
-          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
-          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
-          sha256sum -c SHA256SUMS
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
-
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version-file: neoflow/go.mod
           cache-dependency-path: neoflow/go.sum
+
+      - name: Fetch pinned community contracts
+        working-directory: neoflow
+        run: |
+          go run ./cmd/contractsync \
+            --version "${CONTRACTS_VERSION}" \
+            --base-url "${CONTRACTS_BASE_URL}" \
+            --output "$GITHUB_WORKSPACE/helpenx-community-contracts"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -282,21 +279,19 @@ jobs:
           ref: ${{ inputs.neotask_ref || env.NEOTASK_REF }}
           path: neotask
 
-      - name: Download pinned community contracts
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          curl -fsSL "https://github.com/neotems/helpenx-community-contracts/releases/download/v${CONTRACTS_VERSION}/helpenx-community-contracts-${CONTRACTS_VERSION}.zip" -o /tmp/contracts.zip
-          unzip -q /tmp/contracts.zip -d /tmp/contracts-release
-          cd "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}"
-          sha256sum -c SHA256SUMS
-          mkdir -p "$GITHUB_WORKSPACE/helpenx-community-contracts"
-          cp -a "/tmp/contracts-release/helpenx-community-contracts-${CONTRACTS_VERSION}/." "$GITHUB_WORKSPACE/helpenx-community-contracts/"
-
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version-file: neoflow/go.mod
           cache-dependency-path: neoflow/go.sum
+
+      - name: Fetch pinned community contracts
+        working-directory: neoflow
+        run: |
+          go run ./cmd/contractsync \
+            --version "${CONTRACTS_VERSION}" \
+            --base-url "${CONTRACTS_BASE_URL}" \
+            --output "$GITHUB_WORKSPACE/helpenx-community-contracts"
 
       - name: Setup Python
         uses: actions/setup-python@v5

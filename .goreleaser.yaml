@@ -2,6 +2,10 @@ version: 2
 
 project_name: neoflow
 
+before:
+  hooks:
+    - go run ./cmd/contractsync --version 0.4.0 --base-url https://contracts.helpenx.com --if-missing
+
 builds:
   - id: neoflow
     main: ./cmd/neoflow

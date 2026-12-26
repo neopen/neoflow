@@ -4,3 +4,5 @@
 .env
 .idea/
 .vscode/
+/internal/contracts/bundle/*
+!/internal/contracts/bundle/PLACEHOLDER.md
