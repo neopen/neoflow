@@ -3,6 +3,31 @@
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0](https://github.com/neopen/neoflow/compare/v0.3.1...v0.4.0) (2026-12-26)
+
+
+### ✨ Features (新功能)
+
+* **contracts:** 构建期从契约站点同步内嵌，运行期按需拉取缓存 ([90d4e8e](https://github.com/neopen/neoflow/commit/90d4e8e546c6ea22a3dfbe98ac75f2d1d95b9a10))
+
+
+### 🐛 Bug Fixes (问题修复)
+
+* **ci:** 固定 Docker Hub 镜像命名空间为 neotems ([e9afbec](https://github.com/neopen/neoflow/commit/e9afbecf591ac14e1edb3f83546d99a6f9c85588))
+* **ci:** 镜像元数据使用检出源码的 git 上下文 ([758db99](https://github.com/neopen/neoflow/commit/758db9929e3766618818b76efaed2522004c672c))
+
+
+### 📝 Documentation (文档更新)
+
+* **contracts:** 更新契约构建内嵌与运行期缓存说明 ([3cc4e15](https://github.com/neopen/neoflow/commit/3cc4e153473edc802186dff693c14ddf641a424f))
+* README 补充 Docker Hub 与 GHCR 镜像拉取命令 ([c82a255](https://github.com/neopen/neoflow/commit/c82a25547d182781468608fffdf409e8d21893f6))
+* 契约来源与访问链接改为 contracts.helpenx.com ([7d68ba9](https://github.com/neopen/neoflow/commit/7d68ba900c572399fae86e2ee7d5c7406fd45682))
+
+
+### 🔧 Other Changes (其他变更)
+
+* **github:** 添加赞助支持配置 ([460ab83](https://github.com/neopen/neoflow/commit/460ab839bab61efc75363b5a756c6d5bfaad9aa2))
+
 ## [0.3.1](https://github.com/neopen/neoflow/compare/v0.3.0...v0.3.1) (2026-12-25)
 
 
