@@ -12,9 +12,11 @@
 | NeoFlow | NeoTask | Shared Contracts | 跨面执行接入 | 说明 |
 | --- | --- | --- | --- | --- |
 | `0.3.x` | `2.0.x`（`neotask[flow]`） | `0.4.0` | **支持** | 完整跨面协议：注册/心跳、Assignment/Lease/Fencing、控制通道、Checkpoint/Recovery、Inventory、恢复重排与暂停/恢复；NeoFlow 当前端到端使用 Redis Streams；NeoTask 另提供 HTTPS Webhook 适配器，可接入兼容接收端（NeoFlow 暂无 Webhook 接收端点） |
-| `0.3.x` | `1.x`（基线 `1.13.0`） | 不适用 | **不支持** | NeoTask 1.x 没有 `neotask.flow` 入站/出站/注册/执行协调端口，不能作为 NeoFlow 执行面；其本地任务队列与 `HelpenXContractAdapter` 保持独立可用 |
+| `0.3.x` | `1.x`（基线 `1.14.0`） | 不适用 | **不支持** | NeoTask 1.x 没有 `neotask.flow` 入站/出站/注册/执行协调端口，不能作为 NeoFlow 执行面；其本地任务队列、Blackboard / Session / Evals / Checkpoint 回退与 `HelpenXContractAdapter` 保持独立可用 |
 | `0.3.x` | `2.0.x` 但 `contract_version` 非 `0.4.0` | 不匹配 | **拒绝** | `runtime.register` 在入口校验契约版本；不一致的消息按无效消息拒绝并进入死信，不参与调度 |
 | `0.3.x` | `1.x` 强行仅发本地线协议 | 不适用 | **不支持** | NeoFlow 不消费 NeoTask 1.x 的本地 `schema_version=1` 事件或任务 JSON；必须经 2.0 适配层映射为 Shared Contracts |
+
+> **版本线说明**：`2.0.0rc1` 的 core 基线仍为 `1.13.1`，尚未同步 NeoTask 1.14.0 的 Blackboard / Session / Evals / Checkpoint 回退 / 本地质量报表能力；这些能力目前只属于 1.x 独立线，跨面接入需等待 NeoTask 2.x 同步 1.14 core 后再单独登记验证结果。
 
 ### 1.1 运行与传输基线
 

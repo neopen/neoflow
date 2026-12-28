@@ -25,7 +25,7 @@ env:
   # Pinned NeoTask 2.0 commit on releases/release_2.x.
   NEOTASK_REF: "2c21a7fd020928d0f0a0b2a6d4178723d40a9767"
   # NeoTask 1.x standalone baseline for the compatibility matrix (NF-252).
-  NEOTASK_1X_REF: "v1.13.0"
+  NEOTASK_1X_REF: "v1.14.0"
 
 jobs:
   compatibility-gate:

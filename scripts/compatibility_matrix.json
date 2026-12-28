@@ -2,7 +2,7 @@
   "schema_version": 1,
   "contracts_version": "0.4.0",
   "neoflow_contract_profile": "neoflow",
-  "neotask_1x_version": "1.13.0",
+  "neotask_1x_version": "1.14.0",
   "entries": [
     {
       "id": "neoflow-0.3-neotask-2.0",
