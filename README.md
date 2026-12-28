@@ -217,10 +217,19 @@ timeline
                            : Recovery records and manual resolution
                            : Restart recovery and safe reassignment
 
+    section v0.4
+        Execution Semantics : Run inputs, node I/O, result store
+                            : Run event history, timeline rebuild
+                            : Durable timers, incidents, DLQ replay
+                            : Worker / task versioning
+                            : Sandbox execution plane (neotask-sandbox 1.0)
+
     section v0.5
         Advanced Orchestration : Complex DAG
                                : Reconciliation
-                               : Human interaction
+                               : Human interaction, approval signal
+                               : Failure policies (fallback, human)
+                               : Run-scoped memory context
                                : Cron / event / asset triggers
                                : Dynamic fan-out & cleanup
 
@@ -229,6 +238,7 @@ timeline
                           : Health monitoring
                           : Redis cache layer
                           : Fair scheduling & quotas
+                          : Budget & cost quotas
                           : Identity · policy · audit
 
     section v1.0
@@ -237,13 +247,17 @@ timeline
                                  : Redis Streams GA
                                  : Chaos fault matrix & soak tests
                                  : Data lifecycle · PITR & archive
+                                 : Evaluation projections, quality signals
 
     section v2.0
-        Visual Authoring : Drag-and-drop workflow design
-                         : Run visualization
-                         : Run timeline & step diagnostics
-                         : Definition diff & template reuse
+        Visual Authoring UI : Embedded React console (single binary)
+                            : Drag-and-drop workflow design
+                            : Interactive run visualization
+                            : Run timeline & step diagnostics
+                            : Definition diff & template reuse
 ```
+
+> Control-plane capability and embedded React UI sequencing are detailed in the [evolution roadmap](docs/evolution-roadmap.md).
 
 ---
 
