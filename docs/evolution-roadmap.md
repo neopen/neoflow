@@ -40,7 +40,7 @@
    - 契约：复用已有 `human-interaction` / `human-interaction-submission`（`APPROVAL/INPUT/CHOICE/CONFIRMATION/OTHER`；`PENDING/SUBMITTED/EXPIRED/CANCELLED`；含 `checkpoint_id`、`deadline_at`），不新增 schema。
    - 迁移与仓储：`human_interactions` 表 + 仓储端口；run / node 状态复用契约 `WAITING` 词表，**不新增 `WAITING_APPROVAL` 等枚举**。
    - API：`GET /v1/workflows/{workflow_id}/runs/{run_id}/human-interactions`、`POST .../human-interactions/{interaction_id}/submit`。
-   - 控制通道：给 `control-request` 的 `SIGNAL` 补下发、ACK、result 路由（当前只处理 CANCEL/PAUSE/RESUME；NeoTask flow inbound 同样只受理这三类，需两端同窗口联调）。
+   - 控制通道：给 `control-request` 的 `SIGNAL` 补下发、ACK、result 路由（当前只处理 CANCEL/PAUSE/RESUME；NeoTask flow inbound 同样只受理这三类，需两端同窗口联调）；对应 Phase 28 `NF-278: Control SIGNAL Routing`。
    - 超时：`deadline_at` 到期置 `EXPIRED` 并唤醒失败分支，沿用现有 fail-closed 语义。
    - 审计铺垫：提交记录中带授权来源（自动放行 / 人工批准 / 拒绝），供 v0.9 审计投影。
    - 验收：NeoFlow → NeoTask v1.3 park → 人工提交 → `SIGNAL` → `runtime.report` → DAG 继续，全链路含授权来源字段。

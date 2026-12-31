@@ -20,7 +20,7 @@
 | Phase 25（NF-241 ~ NF-252） | 核心范围已完成（NeoFlow 0.3.0 已发布，NeoTask 2.0.0rc1 已预发布） | 契约 0.4.0 已对齐；NeoTask 2.0 Redis Streams 三端口、Lease 续期、Checkpoint、Inventory 主动端口与任务级暂停/恢复通过真实 NeoFlow 0.3 联调（5 例，2026-12-22）；跨仓 CI 工作流、6 节点双进程 DAG 与 6 类跨面故障矩阵验收脚本已交付，本地真实 PostgreSQL/Redis 环境与远端跨仓 CI（Run 51771538763）通过；恢复重排深度对账、检查点生命周期与版本兼容矩阵（NF-252）已补齐；沙箱执行面（隔离运行时）延后至后续版本或伴随组件，不作为 v0.3.0 发布阻塞；NeoFlow 0.3.0 已于 2026-12-25 发布，NeoTask 2.0.0rc1 已预发布（core 仍为 1.13.1，1.14 能力未同步），GA 待发布；原 v0.2.1 最小闭环并入 v0.3 |
 | Phase 26（NF-253 ~ NF-262） | 规划中 | 内嵌 React 控制台（v2.0 里程碑，随 v2.0 交付）：M1 只读运行控制台（go:embed 管线、本机访问边界、只读查询 API、运行 / 时间线 / 恢复视图、前端质量门）→ M2 审批与定义 → M3 运维治理 → M4 拖拽编排；v0.4 ~ v1.0 不交付 UI；详见 `docs/evolution-roadmap.md` |
 | Phase 27（NF-263 ~ NF-268） | 规划中 | 沙箱执行面闭环（v0.4，承接 v0.3 遗留）：Phase 19 指标计数器补齐、恢复后策略保持、neotask-sandbox 1.0 + flow 沙箱桥接、Linux 跨面 E2E |
-| Phase 28（NF-269 ~ NF-277） | 规划中 | 数字员工能力对齐（v0.4 ~ v1.0）：`agent_version`、`on_failure`、run_context 契约与持久化、Blackboard/Session flow bridge、evaluation-result 与 Evals projection、受控反思循环、budget 契约、跨面 E2E；NeoTask 2.x 同步 1.14 core 为跨面前置 |
+| Phase 28（NF-269 ~ NF-278） | 规划中 | 数字员工能力对齐（v0.4 ~ v1.0）：`agent_version`、`on_failure`、run_context 契约与持久化、Blackboard/Session flow bridge、evaluation-result 与 Evals projection、受控反思循环、budget 契约、control-request `SIGNAL` 路由、跨面 E2E；NeoTask 2.x 同步 1.14 core 为跨面前置 |
 | Outbox 重试/退避/死信（Phase 13 部分） | 已实现 | 迁移 0008；死信查询/重放 CLI 与 `/metrics` 投递计数已交付 |
 | 活动 Lease 过期回收（Phase 7 部分） | 已实现 | 有重试额度且 ReplaySafety 为 `SAFE`、无未完成人工恢复时退回 READY；不安全/未知安全级别或额度耗尽 fail-closed 终止运行；Lease 续租已交付 |
 | 取消/暂停/恢复控制闭环（Phase 25 控制通道部分） | 已实现 | CANCEL/PAUSE/RESUME 下发；ACK/result 跟踪；PAUSE 结果完成后进入 PAUSED；拒绝/失败/超时 fail-closed 终止运行；真实 NeoTask 2.0 已通过取消控制与暂停/恢复（含检查点续跑）闭环联调 |
@@ -1910,7 +1910,7 @@ neoflow/
 - NF-242：NeoTask TaskConsumer。消费 Shared Contracts assignment，映射为 NeoTask 本地 Task；保证 task_id/attempt/idempotency_key 稳定。
 - NF-243：NeoTask EventReporter。把 `task.progress/completed/failed/checkpointed/waiting` 映射为 `execution.progress/result` 与 checkpoint/human 消息。
 - NF-244：Assignment / Lease / Fencing Bridge。传递 assignment_id、lease_id、fencing_token；续租、过期、撤销与旧结果拒绝在执行面生效。
-- NF-245：Control Channel。取消/暂停/恢复/重试指令携带 assignment_id + fencing_token；旧指令不得影响新授权。
+- NF-245：Control Channel。取消/暂停/恢复/重试指令携带 assignment_id + fencing_token；旧指令不得影响新授权（`SIGNAL` 下发/ACK/result 路由见 Phase 28 NF-278）。
 - NF-246：Checkpoint / Recovery Mapping。NeoTask 本地 checkpoint/恢复能力映射为契约引用；控制面拥有全局恢复决策。
 - NF-247：Sandbox Attestation Adapter。NeoTask 注册上报真实 sandbox_support；结果携带 attestation 或明确不支持。
 - NF-248：Capability / Version Registration。注册 worker_version、task_type_version、能力与资源报告；建立兼容矩阵。
@@ -1922,7 +1922,7 @@ neoflow/
 依赖：
 
 - NF-241 先于所有跨面实现；NF-242/243 先于 NF-244/245；NF-250 覆盖 NF-242 ~ NF-249。
-- 原 v0.2.1 并入 v0.3：v0.3 要求 NF-241 ~ NF-245 + NF-250 的最小跨面闭环，并包含 NF-244/246；v0.4 要求 NF-243/246/248；v0.5 要求 NF-249；v1.0 要求 NF-251/252。
+- 原 v0.2.1 并入 v0.3：v0.3 要求 NF-241 ~ NF-245 + NF-250 的最小跨面闭环，并包含 NF-244/246；v0.4 要求 NF-243/246/248；v0.5 要求 NF-249 与 Phase 28 NF-278；v1.0 要求 NF-251/252。
 - NeoTask 2.0 已启动，跨面实现统一落在 NeoTask 2.0 的 `neotask[flow]` 适配包，不再新建独立 bridge；不得改变 NeoTask 1.x 公开 API，也不得让适配层成为第二套控制面。
 
 验收：
@@ -2015,11 +2015,12 @@ neoflow/
 - NF-275：Evals 只读 Projection（v1.0）。NeoFlow 仅做跨 run / 跨节点 / 租户隔离的只读聚合，按 `task_type` / `session` / `group` 汇总评分、成功率、重试率、成本与 bad case，冷启动沿用 `min_samples=20` / `cold_start` 口径；单机 `neotask analytics` 留在 NeoTask，不重复实现；初期不参与调度。
 - NF-276：Budget Contract & Cost Aggregation（v0.9）。`execution-context` 增加 `budget`（`max_cost` / `max_tokens` / `currency`，语义对齐 NeoTask 既有字段）；NeoFlow 聚合 `cost_tracking` 与运行时回传做 run / 租户预算终止或降级；任务级强制继续由 NeoTask budget guard 承担。
 - NF-277：Digital Employee Cross-Plane E2E & Acceptance（v1.0）。真实 NeoFlow（PostgreSQL + Redis）+ NeoTask 2.x（已同步 1.14 core）联调：run_context 跨 worker 读写与 revision 冲突、`workflow_run_id` → `session_id` 聚合、evaluation 上报与 projection、checkpoint 回退映射为可见 attempt/progress、budget 超限终止；所有跨面消息通过 Shared Contracts Schema 校验，不以 mock 替代。
+- NF-278：Control SIGNAL Routing（v0.5）。为 `control-request` 的 `SIGNAL` 补齐 NeoFlow 侧下发、ACK、result 路由与幂等/过期授权校验（复用 `assignment_id` + `fencing_token`），与 NeoTask flow inbound `SIGNAL`、`WAITING` 上报及 NF-249 Human Signal Bridge 同窗口联调；不新增独立审批状态机，沿用 `human-interaction` 与 `WAITING` 词表。
 
 依赖：
 
-- 契约评审先于实现：NF-269（`agent_version`）、NF-271（memory）、NF-270（`on_failure`）、NF-273（`evaluation-result`，v0.5 先评审）、NF-276（`budget`，v0.5 可选评审）。
-- 跨面前置：NeoTask 2.0.0 GA 与 **NeoTask 2.x 同步 1.14 core**；NF-272 依赖 NF-271 与 2.x 同步；NF-273 / NF-274 依赖 NF-270 与 2.x 同步；NF-275 依赖 NF-273 与 Phase 20 的 NF-189 / Outbox；NF-276 依赖 Phase 22 / 23 的配额与身份；NF-277 依赖上述任务与 NF-250 真实跨面基座。
+- 契约评审先于实现：NF-269（`agent_version`）、NF-271（memory）、NF-270（`on_failure`）、NF-273（`evaluation-result`，v0.5 先评审）、NF-276（`budget`，v0.5 可选评审）；NF-278 复用已冻结的 `control-request` / `human-interaction` 契约，无需新增 schema。
+- 跨面前置：NeoTask 2.0.0 GA 与 **NeoTask 2.x 同步 1.14 core**；NF-272 依赖 NF-271 与 2.x 同步；NF-273 / NF-274 依赖 NF-270 与 2.x 同步；NF-275 依赖 NF-273 与 Phase 20 的 NF-189 / Outbox；NF-276 依赖 Phase 22 / 23 的配额与身份；NF-277 依赖上述任务与 NF-250 真实跨面基座；NF-278 依赖 NF-245、NF-249 与 NeoTask flow inbound `SIGNAL` 联调窗口。
 - NF-269 ~ NF-271 / NF-276 可在 NeoFlow 侧先于 NeoTask 2.x 同步启动；NF-272 ~ NF-275 / NF-277 不得在 2.x 同步前宣称支持 1.14 能力。
 
 验收：
@@ -2029,6 +2030,7 @@ neoflow/
 - evaluation 经契约 / outbound 到达 NeoFlow，projection 与 NeoTask 本地 `neotask analytics` 口径一致且不重复；评分只读、不参与调度。
 - 反思重跑对控制面可见并受上限约束；隐藏内部循环被测试判定为违规。
 - 真实跨面 E2E 通过：run_context、session 聚合、evaluation、checkpoint 回退与 budget 终止均完成契约校验。
+- `SIGNAL` 下发/ACK/result 路由在旧授权与过期代际下拒绝，人工提交后 WAITING 任务按 `human-interaction-submission` 唤醒并经 `runtime.report` 回到 DAG。
 
 ---
 
@@ -2189,7 +2191,7 @@ sequenceDiagram
 | NF-241 ~ NF-252 | NeoTask Execution Bridge & Cross-Plane Closure | Phase 25（v0.3 ~ v1.0） |
 | NF-253 ~ NF-262 | Embedded Web UI (React) & Read Model | Phase 26（v2.0；M1 ~ M4 里程碑） |
 | NF-263 ~ NF-268 | Sandbox Execution Plane Closure | Phase 27（v0.4） |
-| NF-269 ~ NF-277 | Digital Employee Capability Alignment | Phase 28（v0.4 ~ v1.0；前置 NeoTask 2.x 同步 1.14） |
+| NF-269 ~ NF-278 | Digital Employee Capability Alignment | Phase 28（v0.4 ~ v1.0；前置 NeoTask 2.x 同步 1.14） |
 
 任务可以并行，但必须遵守依赖关系及数据库、领域模型的变更约束。
 
